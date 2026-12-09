@@ -1,0 +1,43 @@
+"""layout.json 과 평면도를 만든다.  python Tools/layout/build.py"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import equip as E
+import plant as P
+import facility as S
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+def build():
+    return dict(
+        meta=dict(takt=P.TAKT, pitch=P.PITCH, line_speed=P.V_LINE, unit="m", up="z"),
+        building=S.building(),
+        exits=S.exits(),
+        zones=S.zones(),
+        stations=P.stations(),
+        tracks=P.tracks(),
+        robots=E.robots(),
+        robot_spec=E.ROBOT_SPEC,
+        fences=[list(f) for f in E.fences()[0]],
+        workers=E.workers(),
+        props=S.props(),
+        catalog={k: list(v) for k, v in S.CATALOG.items()},
+    )
+
+
+if __name__ == "__main__":
+    layout = build()
+    os.makedirs(os.path.join(ROOT, "Content", "Data"), exist_ok=True)
+    with open(os.path.join(ROOT, "Content", "Data", "layout.json"), "w", encoding="utf-8") as f:
+        json.dump(layout, f, ensure_ascii=False, separators=(",", ":"))
+    for tid, tr in layout["tracks"].items():
+        print(f"{tid:16s} {tr['count']:3d}대  주기 {tr['period']:6.0f}s  키 {len(tr['keys'])}")
+    print(f"로봇 {len(layout['robots'])}  작업자 {len(layout['workers'])}  설비 {len(layout['props'])}  펜스 {len(layout['fences'])}")
+    try:
+        import plan
+        plan.draw(layout, os.path.join(ROOT, "Docs", "layout-plan.png"))
+    except ImportError:
+        print("Pillow 가 없어 평면도는 건너뜀")
