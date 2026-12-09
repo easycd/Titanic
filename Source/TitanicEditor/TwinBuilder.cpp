@@ -151,11 +151,13 @@ UMaterialInterface* FTwinBuilder::Material(const FTwinGlbMaterial& Source)
 	const FString Name = TEXT("MI_") + Source.Name;
 	const FString PackageName = TEXT("/Game/Materials/") + Name;
 	UMaterialInstanceConstant* Instance = LoadExisting<UMaterialInstanceConstant>(PackageName, Name);
+	// 마스터 재질을 만드는 동안 GC 가 돌 수 있어서, 빈 패키지와 팩토리는 그 뒤에 만든다
+	UMaterial* Parent = Instance ? nullptr : MasterMaterial(Source.bTranslucent);
 	UPackage* Package = Instance ? Instance->GetPackage() : CreatePackage(*PackageName);
 	if (!Instance)
 	{
 		UMaterialInstanceConstantFactoryNew* Factory = NewObject<UMaterialInstanceConstantFactoryNew>();
-		Factory->InitialParent = MasterMaterial(Source.bTranslucent);
+		Factory->InitialParent = Parent;
 		Instance = CastChecked<UMaterialInstanceConstant>(Factory->FactoryCreateNew(
 			UMaterialInstanceConstant::StaticClass(), Package, *Name, RF_Public | RF_Standalone, nullptr, GWarn));
 		FAssetRegistryModule::AssetCreated(Instance);
