@@ -7,7 +7,6 @@ import plant as P
 # 에셋별 외곽 치수 (x 길이, y 길이, 높이). 원점은 바닥 중심이고 +X 가 정면이다.
 CATALOG = {
     "rack_flow": (2.4, 0.9, 2.0),
-    "rack_pallet": (2.7, 1.1, 4.5),
     "workbench": (1.6, 0.7, 0.9),
     "cabinet_tool": (0.9, 0.5, 1.8),
     "robot_controller": (0.6, 0.8, 1.4),
@@ -24,14 +23,14 @@ CATALOG = {
     "robot_riser_50": (0.6, 0.6, 0.5),
     "stand_battery": (3.0, 1.9, 0.9),
     "stand_pe_module": (2.0, 1.4, 1.0),
-    "jib_crane": (0.6, 0.6, 4.5),
+    "jib_crane": (0.6, 0.6, 2.5),
     "fill_station": (1.6, 0.9, 2.6),
     "vision_gate": (0.6, 5.0, 3.4),
     "assist_arm": (0.8, 0.8, 3.2),
-    "ok_alignment_rig": (6.4, 3.6, 0.35),
+    "ok_alignment_rig": (6.4, 3.6, 0.9),
     "ok_adas_frame": (1.2, 5.4, 3.6),
-    "ok_roll_brake": (6.0, 3.4, 0.3),
-    "ok_bsr_drum": (6.0, 3.4, 0.3),
+    "ok_roll_brake": (6.0, 3.4, 1.3),
+    "ok_bsr_drum": (6.0, 3.4, 1.3),
     "ok_wind_booth": (13.0, 7.0, 4.2),
     "ok_vision_tunnel": (8.0, 5.0, 3.4),
     "ok_light_tunnel": (12.0, 6.0, 3.6),
@@ -41,8 +40,8 @@ CATALOG = {
     "drop_lifter": (2.6, 2.6, 8.4),
     "charger_amr": (0.9, 0.5, 1.3),
     "car_lift": (4.6, 3.0, 2.0),
-    "room_start_lounge": (16.0, 14.0, 3.4),
-    "room_onoff_lounge": (16.0, 14.0, 6.8),
+    "room_start_lounge": (9.4, 14.0, 3.4),
+    "room_onoff_lounge": (10.0, 12.0, 6.8),
     "stair_mezz": (9.0, 1.6, 6.0),
     "fire_extinguisher": (0.3, 0.3, 0.6),
     "fire_hydrant_box": (0.7, 0.25, 1.3),
@@ -55,6 +54,13 @@ CATALOG = {
     "aed_box": (0.4, 0.2, 0.5),
     "light_curtain_post": (0.1, 0.1, 2.0),
 }
+
+Z_ANDON = 4.2        # 안돈 밑변 높이
+JIB_REACH = 2.6      # 지브 크레인 붐 길이
+WALL_T = 0.3         # 외벽 두께. 안쪽 면이 좌표 0 과 BX, BY 에 온다
+
+MEZZ_COL_Y = 10.0
+LIFTERS = [(93.0, 16.4), (122.0, 16.4)]     # 중이층 리프터. 기둥 사이 칸에 둔다
 
 MEZZ = dict(x0=20.0, x1=160.0, y0=0.0, y1=18.0, z=P.Z_MEZZ)
 
@@ -81,12 +87,20 @@ OPENINGS = [
 
 def building():
     cols = [dict(x=x, y=y) for x in P.COL_X for y in P.COL_Y]
-    mezz_cols = [dict(x=x, y=9.0) for x in P.COL_X if MEZZ["x0"] <= x <= MEZZ["x1"]]
-    mezz_cols += [dict(x=x, y=y) for x in range(30, 160, 20) for y in (0.0, 9.0, 18.0)]
+    # 가운데 기둥 열은 자동 창고 랙 사이(y 10)에 선다
+    mezz_cols = [dict(x=x, y=MEZZ_COL_Y) for x in P.COL_X if MEZZ["x0"] <= x <= MEZZ["x1"]]
+    mezz_cols += [dict(x=x, y=y) for x in range(30, 160, 20) for y in (0.45, MEZZ_COL_Y, 17.45)]
+    lift = CATALOG["drop_lifter"]
+    holes = [[x - lift[0] / 2 - 0.1, y - lift[1] / 2 - 0.1, x + lift[0] / 2 + 0.1, y + lift[1] / 2 + 0.1] for x, y in LIFTERS]
+    east = STAIRS[1]
+    tab = [MEZZ["x1"], east["y"] + CATALOG["stair_mezz"][0] / 2, east["x"] + CATALOG["stair_mezz"][1] / 2,
+           east["y"] + CATALOG["stair_mezz"][0] / 2 + 1.6]
     return dict(
         size=[P.BX, P.BY], col_x=P.COL_X, col_y=P.COL_Y, col_size=P.COL_SIZE,
         z_truss=P.Z_TRUSS, z_roof=P.Z_ROOF, columns=cols,
-        mezzanine=dict(MEZZ, columns=mezz_cols),
+        wall_t=WALL_T,
+        mezzanine=dict(MEZZ, columns=mezz_cols, col_size=0.3, holes=holes, tab=tab,
+                       stairs=[dict(s, length=CATALOG["stair_mezz"][0], width=CATALOG["stair_mezz"][1]) for s in STAIRS]),
         openings=[dict(wall=w, pos=c, width=wd, height=h, sill=s, kind=k) for w, c, wd, h, s, k in OPENINGS],
         skylights=[dict(x=x + 10.0, y=y + 9.0, w=12.0, d=3.0) for x in P.COL_X[:-1] for y in P.COL_Y[1:-1]],
         window_band=dict(z0=7.2, z1=10.2, walls=["N", "S"]),
@@ -150,6 +164,33 @@ def _rect(x, y, lx, ly, yaw):
     return pts
 
 
+STAIRS = [dict(x=15.5, y=5.0, yaw=0.0), dict(x=161.1, y=9.0, yaw=90.0)]    # 꼭대기가 중이층 가장자리에 닿는다
+BAKED = ["bldg_floor", "bldg_shell", "bldg_roof", "bldg_mezzanine", "bldg_services", "fences", "rails"]
+
+
+def wall_mount(add, asset, wall, pos, z):
+    """벽에 붙는 설비. 모델의 +Y 가 벽을 본다."""
+    d = CATALOG[asset][1] / 2
+    x, y, yaw = {"W": (d, pos, 90.0), "E": (P.BX - d, pos, -90.0), "S": (pos, d, 180.0), "N": (pos, P.BY - d, 0.0)}[wall]
+    add(asset, x, y, yaw, z=z, tag="FIRE")
+
+
+def _free_x(asset, xc, dx, y, blocked):
+    """공정 칸 안에서 막힌 구역을 피한 x. 자리가 없으면 None."""
+    lx, ly, _ = CATALOG[asset]
+    half = P.PITCH / 2 - lx / 2 - 0.1
+    for step in range(0, 60):
+        for sgn in (1, -1):
+            d = dx + sgn * step * 0.1
+            if abs(d) > half:
+                continue
+            x = xc + d
+            r = (x - lx / 2 - 0.15, y - ly / 2, x + lx / 2 + 0.15, y + ly / 2)
+            if not any(r[0] < b[2] and b[0] < r[2] and r[1] < b[3] and b[1] < r[3] for b in blocked):
+                return round(x, 3)
+    return None
+
+
 def props():
     out = []
     n = {}
@@ -160,7 +201,9 @@ def props():
         out.append(dict(id=f"{asset}-{n[asset]:03d}", asset=asset, x=round(x, 3), y=round(y, 3), z=round(z, 3),
                         yaw=yaw, tag=tag, footprint=_rect(x, y, lx, ly, yaw)))
 
-    # 공정별 설비
+    # 공정별 설비. 로봇 셀과 AGV 가 라인에 드나드는 길은 비운다
+    blocked = [(c["x0"] - 0.25, c["y0"], c["x1"] + 0.25, c["y1"]) for c in E.robot_cells()]
+    blocked.append((130.4, P.Y_CH, 135.4, P.Y_SUB + 1.2))        # 매리지 AGV 진입로
     for line, table in (("trim", P.TRIM), ("chassis", P.CHASSIS), ("foh", P.FOH)):
         ln = E.LINES[line]
         yl = ln["y"]
@@ -168,12 +211,15 @@ def props():
         for i, (sid, name, kind) in enumerate(table, 1):
             xc = ln["xs"](i)
             if kind in ("manual", "semi"):
-                add("rack_flow", xc - 1.3, yl + lat, 180.0, tag=sid)
-                add("rack_flow", xc - 1.3, yl - lat, 0.0, tag=sid)
-                add("cabinet_tool", xc + 1.6, yl + lat + 0.1, 180.0, tag=sid)
-                add("workbench", xc + 1.4, yl - lat, 0.0, tag=sid)
+                for asset, dx, y, yaw in (("rack_flow", -1.3, yl + lat, 180.0), ("rack_flow", -1.3, yl - lat, 0.0),
+                                          ("cabinet_tool", 1.6, yl + lat + 0.1, 180.0), ("workbench", 1.4, yl - lat, 0.0)):
+                    x = _free_x(asset, xc, dx, y, blocked)
+                    if x is not None:
+                        add(asset, x, y, yaw, tag=sid)
+                        w = CATALOG[asset]
+                        blocked.append((x - w[0] / 2, y - w[1] / 2, x + w[0] / 2, y + w[1] / 2))
             if i % 4 == 2:
-                add("andon_board", xc, yl + 2.9, 90.0, z=4.2, tag=sid)
+                add("andon_board", xc, yl + 2.9, 90.0, z=Z_ANDON, tag=sid)
 
     for r in E.robots():                                   # 로봇 제어반은 펜스 밖에 둔다
         ln = E.LINES[E.line_of(r["station"])]
@@ -195,7 +241,8 @@ def props():
     for sy in (1, -1):
         add("fill_station", f(8), P.Y_FOH + sy * 3.1, 90.0 * -sy, tag="F08")
     add("assist_arm", f(2) - 2.9, P.Y_FOH + 2.9, tag="F02")
-    add("vision_gate", P.X_F0 + 10 * P.PITCH + 0.6, P.Y_FOH, 0.0, tag="F11")
+    door_cell = next(c for c in E.robot_cells() if c["id"].startswith("F09"))
+    add("vision_gate", door_cell["x1"] + 0.5, P.Y_FOH, 0.0, tag="F11")      # 도어 셀을 나온 바로 뒤
 
     # 로봇이 부품을 집는 거치대, 주행축, 받침대
     for fx in E.FIXTURES:
@@ -216,7 +263,7 @@ def props():
     add("stand_pe_module", 116.0, P.Y_SUB + 2.0, 0.0, tag="SUB")
     add("stand_pe_module", 122.0, P.Y_SUB + 2.0, 0.0, tag="SUB")
     for x in (108.0, 114.0, 124.0):
-        add("jib_crane", x, P.Y_SUB + 1.6, tag="SUB")
+        add("jib_crane", x, P.Y_SUB + 1.6, -90.0, tag="SUB")   # 붐이 AGV 통로 위로 뻗는다
 
     # 검차 라인
     for asset, i, dx in (("ok_alignment_rig", 0, 0.0), ("ok_adas_frame", 1, -4.6), ("ok_roll_brake", 2, 0.0),
@@ -229,7 +276,7 @@ def props():
         add("asrs_rack", 58.0, y, 0.0, tag="ASRS")
     for y in (6.8, 13.2):
         add("asrs_crane", 40.0 if y < 10 else 70.0, y, 0.0, tag="ASRS")
-    for x in (96.0, 104.0):
+    for x in (98.0, 104.5):
         add("conveyor_roller", x, 16.9, 0.0, tag="ASRS")
     for j in range(8):
         add("rack_flow", 100.0 + j * 6.0, 6.2, 90.0, tag="KIT")
@@ -239,8 +286,8 @@ def props():
     for j in range(4):
         add("rack_flow", 170.0 + j * 2.6, 75.2, 90.0, tag="FKIT")
         add("kit_cart", 169.5 + j * 2.2, 86.2, 90.0, tag="FKIT")
-    add("drop_lifter", 60.0, 16.4, 0.0, tag="DOCK")
-    add("drop_lifter", 122.0, 16.4, 0.0, tag="DOCK")
+    for x, y in LIFTERS:
+        add("drop_lifter", x, y, 0.0, tag="DOCK")
     for j in range(6):
         add("charger_amr", 167.5 + j * 1.8, 1.0, 90.0, tag="AMR")
 
@@ -249,42 +296,42 @@ def props():
     add("car_lift", 168.5, 102.0, 0.0, tag="SPECIAL")
     for j in range(3):
         add("rack_flow", 176.6, 94.0 + j * 4.0, 180.0, tag="SPECIAL")
-    add("room_start_lounge", 170.0, 46.0, 0.0, tag="LOUNGE")
-    add("room_onoff_lounge", 12.5, 27.5, 0.0, tag="LOUNGE")
-    add("stair_mezz", 12.0, 5.0, 0.0, tag="MEZZ")
-    add("stair_mezz", 168.0, 8.5, 180.0, tag="MEZZ")
+    add("room_start_lounge", 170.9, 46.0, 0.0, tag="LOUNGE")       # AMR 통로와 동쪽 보행로 사이
+    add("room_onoff_lounge", 15.2, 27.0, 0.0, tag="LOUNGE")
+    for s in STAIRS:
+        add("stair_mezz", s["x"], s["y"], s["yaw"], tag="MEZZ")
 
     # 라이트 커튼
     _, curtains = E.fences()
     for cu in curtains:
         for sy in (1, -1):
-            add("light_curtain_post", cu["x"], cu["y"] + sy * cu["half"], tag="FENCE")
+            add("light_curtain_post", cu["x"], cu["y"] + sy * (cu["half"] - 0.07), tag="FENCE")
 
-    # 소방: 기둥마다 소화기, 한 칸 건너 옥내 소화전과 경보기
+    # 소방: 기둥마다 소화기, 한 칸 건너 옥내 소화전. 발신기 세트는 소화전함 위에 얹는다
+    box_d = CATALOG["fire_hydrant_box"][1] / 2 + 0.005
     for ix, x in enumerate(P.COL_X):
         for iy, y in enumerate(P.COL_Y):
             edge_x, edge_y = x in (0.0, P.BX), y in (0.0, P.BY)
-            ex = x + (0.45 if x < P.BX else -0.45)
-            ey = y + (0.45 if y < P.BY else -0.45)
-            add("fire_extinguisher", ex, ey, tag="FIRE")
-            if (ix % 2 == 1 and iy % 2 == 1) or (edge_x and iy % 2 == 1) or (edge_y and ix % 2 == 1):
-                hx = x + (0.38 if not edge_x else (0.2 if x == 0 else -0.2))
-                hy = y - 0.45 if not edge_y else (y + 0.5 if y == 0 else y - 0.5)
-                if edge_x and not edge_y:
-                    hy = y + 0.9
-                add("fire_hydrant_box", hx, hy, 90.0 if edge_x else 0.0, tag="FIRE")
-                add("fire_alarm", hx, hy, 90.0 if edge_x else 0.0, z=1.9, tag="FIRE")
+            add("fire_extinguisher", x + (0.45 if x < P.BX else -0.45), y + (0.45 if y < P.BY else -0.45), tag="FIRE")
+            if edge_x and iy % 2 == 1:
+                hx, hy, yaw = (box_d, y + 0.9, 90.0) if x == 0 else (P.BX - box_d, y + 0.9, -90.0)
+            elif edge_y and not edge_x and ix % 2 == 1:
+                hx, hy, yaw = (x + 0.9, box_d, 180.0) if y == 0 else (x + 0.9, P.BY - box_d, 0.0)
+            elif not edge_x and not edge_y and ix % 2 == 1 and iy % 2 == 1:
+                hx, hy, yaw = x, y - P.COL_SIZE / 2 - box_d, 0.0
+            else:
+                continue
+            add("fire_hydrant_box", hx, hy, yaw, tag="FIRE")
+            add("fire_alarm", hx, hy, yaw, z=CATALOG["fire_hydrant_box"][2], tag="FIRE")
     for ex in exits():
-        yaw = {"W": 0.0, "E": 180.0, "S": 90.0, "N": -90.0}[ex["wall"]]
-        dx = {"W": 0.12, "E": -0.12}.get(ex["wall"], 0.0)
-        dy = {"S": 0.12, "N": -0.12}.get(ex["wall"], 0.0)
-        add("exit_sign", ex["x"] + dx, ex["y"] + dy, yaw, z=2.5, tag="FIRE")
-        add("emergency_light", ex["x"] + dx, ex["y"] + dy, yaw, z=2.9, tag="FIRE")
+        wall_mount(add, "exit_sign", ex["wall"], ex["x"] if ex["wall"] in "SN" else ex["y"], 2.5)
+        wall_mount(add, "emergency_light", ex["wall"], ex["x"] if ex["wall"] in "SN" else ex["y"], 2.9)
     add("fire_blanket_box", 106.0, P.Y_SUB + 2.4, 0.0, tag="FIRE")
     add("fire_blanket_box", 118.0, 57.0, 0.0, tag="FIRE")
     add("immersion_tank", 150.0, 70.0, 0.0, tag="FIRE")
-    add("eyewash", f(8) + 2.4, P.Y_FOH + 4.9, tag="FIRE")
+    add("eyewash", f(8) - 1.6, P.Y_FOH + 4.9, tag="FIRE")
     add("eyewash", 126.5, P.Y_SUB + 2.4, tag="FIRE")
-    add("aed_box", 162.2, 46.0, 0.0, z=1.2, tag="FIRE")
-    add("aed_box", 20.6, 27.5, 0.0, z=1.2, tag="FIRE")
+    d = CATALOG["aed_box"][1] / 2
+    add("aed_box", 170.9 - CATALOG["room_start_lounge"][0] / 2 - d, 46.0, -90.0, z=1.2, tag="FIRE")
+    add("aed_box", 15.2 + CATALOG["room_onoff_lounge"][0] / 2 + d, 29.0, 90.0, z=1.2, tag="FIRE")
     return out

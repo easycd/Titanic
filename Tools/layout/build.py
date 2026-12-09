@@ -33,6 +33,7 @@ def build():
         fences=[list(f) for f in E.fences()[0]],
         workers=E.workers(),
         props=S.props(),
+        baked=S.BAKED,
         catalog={k: list(v) for k, v in S.CATALOG.items()},
     )
 

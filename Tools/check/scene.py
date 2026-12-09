@@ -249,8 +249,9 @@ def worker_instances(layout, assets, t):
         if "worker" in assets:
             a = assets["worker"]
             root = pose_matrix(x, y, 0.0, yaw)
+            joints = a.meta["poses"].get(state, {})
             for part in a.parts:
-                insts.append(Inst("worker:" + w["id"], "worker", part.name, root @ a.world(part.name), 1.0,
+                insts.append(Inst("worker:" + w["id"], "worker", part.name, root @ a.world(part.name, joints), 1.0,
                                   ("worker", w["id"], state)))
     return insts
 

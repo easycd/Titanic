@@ -316,7 +316,8 @@ def workers():
             add(f"W-D{side}-{j + 1}", x, y + sgn * 1.1, -90.0 * sgn, "도어 트림", f"D{side}")
 
     for i, (sid, name, kind) in enumerate(P.OK_CELLS):
-        add(f"W-{sid}-1", P.OK_X[i] + 1.0, P.Y_OK - 3.2, 90.0, name, sid, pose="inspect")
+        lat = 4.3 if sid == "K05" else 3.2               # 수밀 부스는 벽 밖에서 본다
+        add(f"W-{sid}-1", P.OK_X[i] + 1.0, P.Y_OK - lat, 90.0, name, sid, pose="inspect")
     add("W-K07-2", P.OK_X[6] - 1.5, P.Y_OK + 3.0, -90.0, "OK 테스트", "K07", pose="inspect")
     add("W-K07-3", P.OK_X[6] + 3.6, P.Y_OK + 2.2, -135.0, "OK 테스트", "K07", pose="inspect")
 

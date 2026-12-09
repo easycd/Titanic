@@ -20,7 +20,6 @@ SHRINK = 0.006          # 껍질을 줄이는 길이
 SEATED = 0.50           # 든 부품이 제자리와 같은 방향으로 이 거리 안에 있으면 끼우는 중으로 본다
 PULL_OUT = 0.45         # 공구를 축 방향으로 빼는 동안 허용하는 거리
 GRIPPED = 0.03          # 공구가 부품을 잡는 자세에서 이 거리 안이면 잡고 있는 것으로 본다
-FENCE_H = 2.0
 WORKER_BOX = (0.44, 0.50, 1.76)
 
 _lib = None
@@ -71,14 +70,8 @@ class Hulls:
 
 
 def static_insts(layout, assets):
-    insts = S.prop_instances(layout, assets)
-    extra = []
-    for k, (x0, y0, x1, y1) in enumerate(layout["fences"]):
-        ln = math.hypot(x1 - x0, y1 - y0)
-        sx, sy = (ln, 0.05) if abs(x1 - x0) > abs(y1 - y0) else (0.05, ln)
-        extra.append(("fence", ("fence", k), shrink(box_hull(sx, sy, FENCE_H, ((x0 + x1) / 2, (y0 + y1) / 2,
-                                                                                 FENCE_H / 2 + 0.05)), SHRINK)))
-    return insts, extra
+    """고정물. 펜스와 건물은 layout 의 baked 에셋에서 온다."""
+    return S.prop_instances(layout, assets), []
 
 
 def dynamic_insts(layout, assets, t):
