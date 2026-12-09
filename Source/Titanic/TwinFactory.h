@@ -53,6 +53,7 @@ public:
 	int32 GetNumEvacuated() const { return Evacuation.NumArrived(); }
 
 	// 엔진 안의 충돌체 위치가 배치 데이터와 같은지 여러 시각에서 대조한다. 어긋난 개수를 돌려준다.
+	// 첫 시각에서는 충돌체 껍질마다 트레이스를 쏴서 물리 충돌체가 실제로 만들어졌는지도 본다.
 	// 배치 데이터는 간섭 검사를 통과한 것이므로, 여기서 0 이 나오면 엔진 안에서도 겹치는 물체가 없다.
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	int32 Verify();
@@ -83,7 +84,7 @@ private:
 
 	void SpawnUnits();
 	void Apply();
-	int32 VerifyFrame(double Time, bool bStatics, int32& Checked);
+	int32 VerifyFrame(double Time, bool bStatics, int32& Checked, int32& Traced);
 	UStaticMesh* FindMesh(const FString& MeshName);
 
 	UPROPERTY(Transient)

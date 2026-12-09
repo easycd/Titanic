@@ -75,6 +75,41 @@ bool SameBox(const FBox& A, const FBox& B)
 	return A.IsValid && B.IsValid && A.Min.Equals(B.Min, VerifyTolerance) && A.Max.Equals(B.Max, VerifyTolerance);
 }
 
+// 껍질마다 그 중심을 지나는 수직선을 쏴서 실제 물리 충돌체에 맞는지 본다. 안 맞은 껍질 수를 돌려준다.
+int32 MissedHulls(UStaticMeshComponent* Component, const std::vector<Twin::FHull>& Hulls, const Twin::FSlotState& State, int32& Traced)
+{
+	int32 Missed = 0;
+	const Twin::FMat4& W = State.World;
+	for (const Twin::FHull& Hull : Hulls)
+	{
+		if (Hull.Points.empty())
+		{
+			continue;
+		}
+		FBox Box(ForceInit);
+		FVector Center = FVector::ZeroVector;
+		for (const Twin::FVec3& P : Hull.Points)
+		{
+			const double Z = P.Z * State.ScaleZ;
+			const FVector Point = TwinData::ToPoint(
+				W.M[0][0] * P.X + W.M[0][1] * P.Y + W.M[0][2] * Z + W.M[0][3],
+				W.M[1][0] * P.X + W.M[1][1] * P.Y + W.M[1][2] * Z + W.M[1][3],
+				W.M[2][0] * P.X + W.M[2][1] * P.Y + W.M[2][2] * Z + W.M[2][3]);
+			Box += Point;
+			Center += Point;
+		}
+		Center /= static_cast<double>(Hull.Points.size());
+		FHitResult Hit;
+		++Traced;
+		const FVector Start(Center.X, Center.Y, Box.Max.Z + 10.0), End(Center.X, Center.Y, Box.Min.Z - 10.0);
+		if (!Component->LineTraceComponent(Hit, Start, End, FCollisionQueryParams()))
+		{
+			++Missed;
+		}
+	}
+	return Missed;
+}
+
 // 한 프레임에 이만큼(m) 넘게 움직이면 순간이동으로 본다 (라인을 한 바퀴 돈 차량이 처음으로 돌아갈 때)
 const double JumpDistance = 2.0;
 
@@ -323,7 +358,7 @@ void ATwinFactory::EndEvacuation()
 	EvacuationTime = 0.0;
 }
 
-int32 ATwinFactory::VerifyFrame(double Time, bool bStatics, int32& Checked)
+int32 ATwinFactory::VerifyFrame(double Time, bool bStatics, int32& Checked, int32& Traced)
 {
 	const std::vector<Twin::FGroup>& Groups = Scene.Groups();
 	const std::vector<Twin::FSlot>& Slots = Scene.Slots();
@@ -346,7 +381,7 @@ int32 ATwinFactory::VerifyFrame(double Time, bool bStatics, int32& Checked)
 		const FString GroupName = UTF8_TO_TCHAR(Group.Name.c_str());
 		for (int32 S = Group.FirstSlot; S < Group.FirstSlot + Group.NumSlots; ++S)
 		{
-			const UStaticMeshComponent* Component = Views[S].Component.Get();
+			UStaticMeshComponent* Component = Views[S].Component.Get();
 			const Twin::FSlotState& State = Frame.Slots[static_cast<size_t>(S)];
 			const FString Label = GroupName + TEXT(" / ") + UTF8_TO_TCHAR(Slots[static_cast<size_t>(S)].Label.c_str());
 			++Checked;
@@ -364,6 +399,10 @@ int32 ATwinFactory::VerifyFrame(double Time, bool bStatics, int32& Checked)
 			{
 				Report(Label + TEXT(": 충돌체 위치가 데이터와 다름"));
 			}
+			else if (bStatics && State.bVisible && MissedHulls(Component, Scene.Hulls(Slots[static_cast<size_t>(S)]), State, Traced) > 0)
+			{
+				Report(Label + TEXT(": 트레이스에 안 잡히는 충돌체가 있음"));
+			}
 		}
 	}
 	if (!bStatics)
@@ -372,16 +411,16 @@ int32 ATwinFactory::VerifyFrame(double Time, bool bStatics, int32& Checked)
 	}
 
 	// 고정물은 레벨에 놓인 스태틱 메시 액터와 짝을 맞춘다
-	TMultiMap<FName, const UStaticMeshComponent*> Placed;
+	TMultiMap<FName, UStaticMeshComponent*> Placed;
 	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
 	{
-		const UStaticMeshComponent* Component = It->GetStaticMeshComponent();
+		UStaticMeshComponent* Component = It->GetStaticMeshComponent();
 		if (Component && Component->GetStaticMesh())
 		{
 			Placed.Add(Component->GetStaticMesh()->GetFName(), Component);
 		}
 	}
-	TArray<const UStaticMeshComponent*> Candidates;
+	TArray<UStaticMeshComponent*> Candidates;
 	for (size_t G = 0; G < Groups.size(); ++G)
 	{
 		const Twin::FGroup& Group = Groups[G];
@@ -396,8 +435,8 @@ int32 ATwinFactory::VerifyFrame(double Time, bool bStatics, int32& Checked)
 			const FBox Expected = ExpectedBox(Scene.Hulls(Slot), Frame.Slots[static_cast<size_t>(S)]);
 			Candidates.Reset();
 			Placed.MultiFind(MeshName, Candidates);
-			const UStaticMeshComponent* Match = nullptr;
-			for (const UStaticMeshComponent* Candidate : Candidates)
+			UStaticMeshComponent* Match = nullptr;
+			for (UStaticMeshComponent* Candidate : Candidates)
 			{
 				if (SameBox(CollisionBox(Candidate), Expected))
 				{
@@ -409,6 +448,10 @@ int32 ATwinFactory::VerifyFrame(double Time, bool bStatics, int32& Checked)
 			if (Match)
 			{
 				Placed.RemoveSingle(MeshName, Match);
+				if (MissedHulls(Match, Scene.Hulls(Slot), Frame.Slots[static_cast<size_t>(S)], Traced) > 0)
+				{
+					Report(FString(UTF8_TO_TCHAR(Group.Name.c_str())) + TEXT(": 트레이스에 안 잡히는 충돌체가 있음"));
+				}
 			}
 			else
 			{
@@ -430,7 +473,7 @@ int32 ATwinFactory::Verify()
 	const bool bWasEvacuating = Evacuation.IsActive();
 	Evacuation.Clear();
 
-	int32 Bad = 0, Checked = 0;
+	int32 Bad = 0, Checked = 0, Traced = 0;
 	const double Takt = Scene.Takt();
 	const double Times[] = {0.0, Takt * 0.13, Takt * 0.37, Takt * 0.5, Takt * 0.71, Takt * 0.93, Takt * 7.25, Saved};
 	bool bStatics = true;
@@ -439,7 +482,7 @@ int32 ATwinFactory::Verify()
 		SimTime = Time;
 		Scene.Evaluate(SimTime, Frame, false);
 		Apply();
-		Bad += VerifyFrame(Time, bStatics, Checked);
+		Bad += VerifyFrame(Time, bStatics, Checked, Traced);
 		bStatics = false;
 	}
 
@@ -450,7 +493,7 @@ int32 ATwinFactory::Verify()
 	{
 		StartEvacuation();
 	}
-	UE_LOG(LogTitanic, Display, TEXT("검증 완료: %d건 확인, 어긋남 %d건"), Checked, Bad);
+	UE_LOG(LogTitanic, Display, TEXT("검증 완료: 위치 %d건, 충돌체 트레이스 %d건 확인, 어긋남 %d건"), Checked, Traced, Bad);
 	if (GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(INDEX_NONE, 8.0f, Bad == 0 ? FColor::Green : FColor::Red,
