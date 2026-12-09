@@ -28,6 +28,18 @@ UnrealEditor-Cmd.exe Titanic.uproject -run=TitanicBuild
 
 `Titanic.Verify`는 플레이 중에 여러 시각으로 옮겨 가며 모든 물체의 충돌체 위치를 배치 데이터와 대조한다. 배치 데이터는 간섭 검사를 통과한 것이라, 여기서 어긋남이 0건이면 엔진 안에서도 겹치는 물체가 없다.
 
+`Titanic.Tour`는 정해 둔 시점 14곳을 돌며 스크린샷(`Saved/Screenshots/Tour/`)과 프레임 시간을 남기고, 대피를 한 번 돌린 뒤 `Titanic.Verify`까지 실행한다. 에디터 없이 한 번에 돌리려면:
+
+```
+UnrealEditor-Cmd.exe Titanic.uproject -game -windowed -ResX=1600 -ResY=900 -ExecCmds="Titanic.Tour 5 quit"
+```
+
+## 렌더링
+
+- DX12, SM6. 조명은 전부 동적이고 Lumen을 쓴다. 하드웨어 레이 트레이싱을 지원하는 GPU에서는 그쪽으로 추적한다 (RTX 3060 기준 소프트웨어 추적보다 빠르다).
+- 천장등은 그림자를 끈 스포트라이트라 아래로만 비춘다. 해와 하늘빛은 천창과 고측창으로 들어온다.
+- 프레임은 RTX 3060 노트북, 1600×900에서 약 50 fps. 병목은 GPU가 아니라 움직이는 충돌체 4,164개의 위치 갱신이다 (라인이 멈추는 대피 중에는 100 fps 안팎).
+
 ## 구조
 
 - `Source/Titanic/Core/` 엔진과 무관한 계산 코드. 배치 데이터를 읽어 시각 t의 모든 물체 위치를 낸다. `Tools/check/scene.py`와 같은 규칙이며 `Tools/check/core_test/compare.py`가 둘의 결과를 대조한다.

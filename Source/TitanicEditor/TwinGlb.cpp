@@ -141,6 +141,7 @@ bool LoadTwinGlb(const FString& Path, FTwinGlb& Out, FString& OutError)
 			Prim.Normals[I] = FVector3f(N[0], N[2], N[1]);
 			Prim.UVs[I] = FVector2f(T[0], T[1]);
 		}
+		// 좌표계가 뒤집히지만 언리얼은 앞면 감기 방향도 glTF 와 반대라서 인덱스 순서는 그대로 둔다
 		Prim.Indices.SetNumUninitialized(Idx.Count);
 		FMemory::Memcpy(Prim.Indices.GetData(), Idx.Data, static_cast<SIZE_T>(Idx.Count) * 4);
 		for (int32 I = 0; I + 2 < Idx.Count; I += 3)
@@ -151,7 +152,6 @@ bool LoadTwinGlb(const FString& Path, FTwinGlb& Out, FString& OutError)
 				OutError = TEXT("인덱스가 정점 범위를 벗어났습니다");
 				return false;
 			}
-			Swap(Prim.Indices[I + 1], Prim.Indices[I + 2]);        // 좌표계를 뒤집었으니 감기 방향도 뒤집는다
 		}
 	}
 	if (Out.Primitives.Num() == 0)

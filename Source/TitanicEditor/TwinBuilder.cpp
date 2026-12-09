@@ -2,14 +2,17 @@
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/DirectionalLightComponent.h"
-#include "Components/PointLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Editor.h"
 #include "Engine/DirectionalLight.h"
-#include "Engine/PointLight.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
+#include "Engine/SpotLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
@@ -412,9 +415,11 @@ void FTwinBuilder::PlaceEnvironment(UWorld* World)
 	Tagged(World->SpawnActor<ATwinFactory>(ATwinFactory::StaticClass(), FTransform::Identity, Params), TEXT("TwinFactory"), TEXT("Twin"));
 
 	// 햇빛은 남쪽 높은 곳에서 들어온다. 남쪽이 -Y(공장) 라 언리얼에서는 +Y 쪽이다.
+	// 조명 액터는 기본 회전이 있어서 스폰 변환에 넣으면 그 위에 겹친다. 방향은 스폰 뒤에 따로 준다.
 	if (ADirectionalLight* Sun = Tagged(World->SpawnActor<ADirectionalLight>(ADirectionalLight::StaticClass(),
-		FTransform(FRotator(-52.0, -110.0, 0.0), TwinData::ToPoint(SizeX * 0.5, SizeY * 0.5, 60.0)), Params), TEXT("Sun"), Folder))
+		FTransform(TwinData::ToPoint(SizeX * 0.5, SizeY * 0.5, 60.0)), Params), TEXT("Sun"), Folder))
 	{
+		Sun->SetActorRotation(FRotator(-52.0, -110.0, 0.0));
 		Sun->GetLightComponent()->SetMobility(EComponentMobility::Movable);
 		Sun->GetLightComponent()->SetIntensity(8.0f);
 	}
@@ -426,12 +431,31 @@ void FTwinBuilder::PlaceEnvironment(UWorld* World)
 		Sky->GetLightComponent()->MarkRenderStateDirty();
 	}
 	Tagged(World->SpawnActor<ASkyAtmosphere>(ASkyAtmosphere::StaticClass(), FTransform::Identity, Params), TEXT("SkyAtmosphere"), Folder);
+	// 부지 밖은 지면이 없어서 안개로 지평선까지 메운다. 건물 안에는 끼지 않게 멀리서 시작한다.
+	if (AExponentialHeightFog* Fog = Tagged(World->SpawnActor<AExponentialHeightFog>(AExponentialHeightFog::StaticClass(),
+		FTransform(TwinData::ToPoint(SizeX * 0.5, SizeY * 0.5, 0.0)), Params), TEXT("Fog"), Folder))
+	{
+		Fog->GetComponent()->SetFogDensity(0.02f);
+		Fog->GetComponent()->SetFogHeightFalloff(0.2f);
+		Fog->GetComponent()->SetStartDistance(25000.0f);
+		Fog->GetComponent()->SetFogInscatteringColor(FLinearColor(0.32f, 0.33f, 0.31f));
+	}
+
+	// 자동 노출의 기본 보정(+1 스톱)을 빼서 햇빛 든 바닥이 하얗게 날아가지 않게 한다
+	if (APostProcessVolume* Post = Tagged(World->SpawnActor<APostProcessVolume>(APostProcessVolume::StaticClass(), FTransform::Identity, Params), TEXT("Exposure"), Folder))
+	{
+		Post->bUnbound = true;
+		Post->Settings.bOverride_AutoExposureBias = true;
+		Post->Settings.AutoExposureBias = 0.0f;
+	}
 
 	// 천장 조명. 등기구는 건물 모델에 들어 있고, 빛은 기둥 간격 한 칸에 하나씩만 둔다.
+	// 그림자를 끈 빛이라 지붕과 벽을 뚫는다. 아래로만 비추고 닿는 거리를 줄여 밖으로 새지 않게 한다.
 	const Twin::JValue& Building = Scene.Layout()["building"];
 	const Twin::JValue& ColX = Building["col_x"];
 	const Twin::JValue& ColY = Building["col_y"];
 	const double LampZ = Building["lights"]["z"].AsNum(10.0) - 0.4;
+	const Twin::JValue& Mezzanine = Building["mezzanine"];
 	int32 Lamps = 0;
 	for (size_t IX = 0; IX + 1 < ColX.Size(); ++IX)
 	{
@@ -439,14 +463,19 @@ void FTwinBuilder::PlaceEnvironment(UWorld* World)
 		{
 			const double X = (ColX[IX].AsNum() + ColX[IX + 1].AsNum()) * 0.5;
 			const double Y = (ColY[IY].AsNum() + ColY[IY + 1].AsNum()) * 0.5;
-			APointLight* Lamp = Tagged(World->SpawnActor<APointLight>(APointLight::StaticClass(),
+			ASpotLight* Lamp = Tagged(World->SpawnActor<ASpotLight>(ASpotLight::StaticClass(),
 				FTransform(TwinData::ToPoint(X, Y, LampZ)), Params), FString::Printf(TEXT("Lamp %02d"), Lamps), TEXT("Twin/Environment/Lamps"));
-			if (UPointLightComponent* Light = Lamp ? Cast<UPointLightComponent>(Lamp->GetLightComponent()) : nullptr)
+			if (USpotLightComponent* Light = Lamp ? Cast<USpotLightComponent>(Lamp->GetLightComponent()) : nullptr)
 			{
+				Lamp->SetActorRotation(FRotator(-90.0, 0.0, 0.0));
 				Light->SetMobility(EComponentMobility::Movable);
 				Light->SetIntensityUnits(ELightUnits::Candelas);
-				Light->SetIntensity(250.0f);
-				Light->SetAttenuationRadius(3200.0f);
+				// 2층 하역장 위는 바닥이 가까워서 같은 밝기면 하얗게 뜬다
+				const bool bOverMezzanine = X > Mezzanine["x0"].AsNum() && X < Mezzanine["x1"].AsNum() && Y > Mezzanine["y0"].AsNum() && Y < Mezzanine["y1"].AsNum();
+				Light->SetIntensity(bOverMezzanine ? 200.0f : 550.0f);
+				Light->SetAttenuationRadius(1500.0f);
+				Light->SetInnerConeAngle(25.0f);
+				Light->SetOuterConeAngle(65.0f);
 				Light->SetSourceRadius(80.0f);
 				Light->SetCastShadows(false);
 				++Lamps;

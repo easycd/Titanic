@@ -44,6 +44,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Twin")
 	int32 GetNumWorkers() const { return Scene.NumWorkers(); }
 
+	// 직전 프레임에 위치 계산과 컴포넌트 이동에 쓴 시간 (ms)
+	double GetEvaluateMs() const { return EvaluateMs; }
+	double GetApplyMs() const { return ApplyMs; }
+
 	// 집결지에 도착한 작업자 수
 	UFUNCTION(BlueprintPure, Category = "Twin")
 	int32 GetNumEvacuated() const { return Evacuation.NumArrived(); }
@@ -95,5 +99,6 @@ private:
 	TArray<Twin::FMat4> Roots;
 	double SimTime = 0.0;
 	double EvacuationTime = 0.0;
+	double EvaluateMs = 0.0, ApplyMs = 0.0;
 	bool bReady = false;
 };

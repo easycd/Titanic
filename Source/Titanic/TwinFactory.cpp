@@ -208,6 +208,7 @@ void ATwinFactory::Tick(float DeltaSeconds)
 		return;
 	}
 	const double Step = bPaused ? 0.0 : static_cast<double>(DeltaSeconds) * TimeScale;
+	const double T0 = FPlatformTime::Seconds();
 	if (Evacuation.IsActive())
 	{
 		EvacuationTime += Step;
@@ -219,7 +220,10 @@ void ATwinFactory::Tick(float DeltaSeconds)
 		SimTime += Step;
 		Scene.Evaluate(SimTime, Frame, false);
 	}
+	const double T1 = FPlatformTime::Seconds();
 	Apply();
+	EvaluateMs = (T1 - T0) * 1000.0;
+	ApplyMs = (FPlatformTime::Seconds() - T1) * 1000.0;
 
 	if (bShowStatus && GEngine)
 	{
