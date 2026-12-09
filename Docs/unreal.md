@@ -26,6 +26,8 @@ UnrealEditor-Cmd.exe Titanic.uproject -run=TitanicBuild
 
 콘솔 명령: `Titanic.Evacuate`, `Titanic.Resume`, `Titanic.TimeScale 10`, `Titanic.Time 600`, `Titanic.Pause`.
 
+`Titanic.Verify`는 플레이 중에 여러 시각으로 옮겨 가며 모든 물체의 충돌체 위치를 배치 데이터와 대조한다. 배치 데이터는 간섭 검사를 통과한 것이라, 여기서 어긋남이 0건이면 엔진 안에서도 겹치는 물체가 없다.
+
 ## 구조
 
 - `Source/Titanic/Core/` 엔진과 무관한 계산 코드. 배치 데이터를 읽어 시각 t의 모든 물체 위치를 낸다. `Tools/check/scene.py`와 같은 규칙이며 `Tools/check/core_test/compare.py`가 둘의 결과를 대조한다.

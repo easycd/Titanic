@@ -4,8 +4,10 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "Titanic.h"
 #include "TwinData.h"
 #include "TwinUnit.h"
@@ -25,6 +27,52 @@ bool SameMatrix(const Twin::FMat4& A, const Twin::FMat4& B)
 		}
 	}
 	return true;
+}
+
+// 충돌체 꼭짓점을 월드로 옮긴 상자 (cm)
+FBox CollisionBox(const UStaticMeshComponent* Component)
+{
+	FBox Box(ForceInit);
+	const UStaticMesh* Mesh = Component->GetStaticMesh();
+	const UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
+	if (Body)
+	{
+		const FTransform& Transform = Component->GetComponentTransform();
+		for (const FKConvexElem& Elem : Body->AggGeom.ConvexElems)
+		{
+			for (const FVector& Point : Elem.VertexData)
+			{
+				Box += Transform.TransformPosition(Point);
+			}
+		}
+	}
+	return Box;
+}
+
+// 배치 데이터로 계산한 같은 상자
+FBox ExpectedBox(const std::vector<Twin::FHull>& Hulls, const Twin::FSlotState& State)
+{
+	FBox Box(ForceInit);
+	const Twin::FMat4& W = State.World;
+	for (const Twin::FHull& Hull : Hulls)
+	{
+		for (const Twin::FVec3& P : Hull.Points)
+		{
+			const double Z = P.Z * State.ScaleZ;
+			Box += TwinData::ToPoint(
+				W.M[0][0] * P.X + W.M[0][1] * P.Y + W.M[0][2] * Z + W.M[0][3],
+				W.M[1][0] * P.X + W.M[1][1] * P.Y + W.M[1][2] * Z + W.M[1][3],
+				W.M[2][0] * P.X + W.M[2][1] * P.Y + W.M[2][2] * Z + W.M[2][3]);
+		}
+	}
+	return Box;
+}
+
+const double VerifyTolerance = 0.2;                        // cm
+
+bool SameBox(const FBox& A, const FBox& B)
+{
+	return A.IsValid && B.IsValid && A.Min.Equals(B.Min, VerifyTolerance) && A.Max.Equals(B.Max, VerifyTolerance);
 }
 
 // 한 프레임에 이만큼(m) 넘게 움직이면 순간이동으로 본다 (라인을 한 바퀴 돈 차량이 처음으로 돌아갈 때)
@@ -269,4 +317,140 @@ void ATwinFactory::EndEvacuation()
 {
 	Evacuation.Clear();
 	EvacuationTime = 0.0;
+}
+
+int32 ATwinFactory::VerifyFrame(double Time, bool bStatics, int32& Checked)
+{
+	const std::vector<Twin::FGroup>& Groups = Scene.Groups();
+	const std::vector<Twin::FSlot>& Slots = Scene.Slots();
+	int32 Bad = 0;
+	const auto Report = [&Bad, Time](const FString& What)
+	{
+		if (++Bad <= 30)
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("검증 t=%.1f: %s"), Time, *What);
+		}
+	};
+
+	for (int32 G = 0; G < Units.Num(); ++G)
+	{
+		const Twin::FGroup& Group = Groups[static_cast<size_t>(G)];
+		if (Group.bStatic)
+		{
+			continue;
+		}
+		const FString GroupName = UTF8_TO_TCHAR(Group.Name.c_str());
+		for (int32 S = Group.FirstSlot; S < Group.FirstSlot + Group.NumSlots; ++S)
+		{
+			const UStaticMeshComponent* Component = Views[S].Component.Get();
+			const Twin::FSlotState& State = Frame.Slots[static_cast<size_t>(S)];
+			const FString Label = GroupName + TEXT(" / ") + UTF8_TO_TCHAR(Slots[static_cast<size_t>(S)].Label.c_str());
+			++Checked;
+			if (!Component || !Component->GetStaticMesh())
+			{
+				Report(Label + TEXT(": 컴포넌트나 메시가 없음"));
+				continue;
+			}
+			const bool bCollides = Component->GetCollisionEnabled() != ECollisionEnabled::NoCollision;
+			if (Component->IsVisible() != State.bVisible || bCollides != State.bVisible)
+			{
+				Report(Label + TEXT(": 보임/충돌 상태가 데이터와 다름"));
+			}
+			else if (State.bVisible && !SameBox(CollisionBox(Component), ExpectedBox(Scene.Hulls(Slots[static_cast<size_t>(S)]), State)))
+			{
+				Report(Label + TEXT(": 충돌체 위치가 데이터와 다름"));
+			}
+		}
+	}
+	if (!bStatics)
+	{
+		return Bad;
+	}
+
+	// 고정물은 레벨에 놓인 스태틱 메시 액터와 짝을 맞춘다
+	TMultiMap<FName, const UStaticMeshComponent*> Placed;
+	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+	{
+		const UStaticMeshComponent* Component = It->GetStaticMeshComponent();
+		if (Component && Component->GetStaticMesh())
+		{
+			Placed.Add(Component->GetStaticMesh()->GetFName(), Component);
+		}
+	}
+	TArray<const UStaticMeshComponent*> Candidates;
+	for (size_t G = 0; G < Groups.size(); ++G)
+	{
+		const Twin::FGroup& Group = Groups[G];
+		if (!Group.bStatic)
+		{
+			continue;
+		}
+		for (int32 S = Group.FirstSlot; S < Group.FirstSlot + Group.NumSlots; ++S)
+		{
+			const Twin::FSlot& Slot = Slots[static_cast<size_t>(S)];
+			const FName MeshName(*(TEXT("SM_") + FString(UTF8_TO_TCHAR(Scene.MeshName(Slot).c_str()))));
+			const FBox Expected = ExpectedBox(Scene.Hulls(Slot), Frame.Slots[static_cast<size_t>(S)]);
+			Candidates.Reset();
+			Placed.MultiFind(MeshName, Candidates);
+			const UStaticMeshComponent* Match = nullptr;
+			for (const UStaticMeshComponent* Candidate : Candidates)
+			{
+				if (SameBox(CollisionBox(Candidate), Expected))
+				{
+					Match = Candidate;
+					break;
+				}
+			}
+			++Checked;
+			if (Match)
+			{
+				Placed.RemoveSingle(MeshName, Match);
+			}
+			else
+			{
+				Report(FString(UTF8_TO_TCHAR(Group.Name.c_str())) + TEXT(": 레벨에 없거나 위치가 다름 (Titanic.Build level 을 다시 실행)"));
+			}
+		}
+	}
+	return Bad;
+}
+
+int32 ATwinFactory::Verify()
+{
+	if (!bReady)
+	{
+		UE_LOG(LogTitanic, Error, TEXT("검증: 공장 데이터가 준비되지 않았습니다 (플레이 중에 실행하세요)"));
+		return -1;
+	}
+	const double Saved = SimTime;
+	const bool bWasEvacuating = Evacuation.IsActive();
+	Evacuation.Clear();
+
+	int32 Bad = 0, Checked = 0;
+	const double Takt = Scene.Takt();
+	const double Times[] = {0.0, Takt * 0.13, Takt * 0.37, Takt * 0.5, Takt * 0.71, Takt * 0.93, Takt * 7.25, Saved};
+	bool bStatics = true;
+	for (const double Time : Times)
+	{
+		SimTime = Time;
+		Scene.Evaluate(SimTime, Frame, false);
+		Apply();
+		Bad += VerifyFrame(Time, bStatics, Checked);
+		bStatics = false;
+	}
+
+	SimTime = Saved;
+	Scene.Evaluate(SimTime, Frame, false);
+	Apply();
+	if (bWasEvacuating)
+	{
+		StartEvacuation();
+	}
+	UE_LOG(LogTitanic, Display, TEXT("검증 완료: %d건 확인, 어긋남 %d건"), Checked, Bad);
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(INDEX_NONE, 8.0f, Bad == 0 ? FColor::Green : FColor::Red,
+			FString::Printf(TEXT("검증: %d건 확인, 어긋남 %d건"), Checked, Bad));
+	}
+	return Bad;
 }

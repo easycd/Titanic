@@ -59,6 +59,13 @@ FAutoConsoleCommandWithWorldAndArgs GCmdTime(
 		}
 	}));
 
+FAutoConsoleCommandWithWorldAndArgs GCmdVerify(
+	TEXT("Titanic.Verify"), TEXT("엔진 안의 충돌체 위치가 배치 데이터와 같은지 대조한다. 플레이 중에 실행한다."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
+	{
+		WithFactory(World, [](ATwinFactory& F) { F.Verify(); });
+	}));
+
 FAutoConsoleCommandWithWorldAndArgs GCmdPause(
 	TEXT("Titanic.Pause"), TEXT("시뮬레이션을 멈추거나 다시 돌린다."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)

@@ -48,6 +48,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Twin")
 	int32 GetNumEvacuated() const { return Evacuation.NumArrived(); }
 
+	// 엔진 안의 충돌체 위치가 배치 데이터와 같은지 여러 시각에서 대조한다. 어긋난 개수를 돌려준다.
+	// 배치 데이터는 간섭 검사를 통과한 것이므로, 여기서 0 이 나오면 엔진 안에서도 겹치는 물체가 없다.
+	UFUNCTION(BlueprintCallable, Category = "Twin")
+	int32 Verify();
+
 	// 시작 시각 (초). 라인은 택트 주기로 반복되므로 0 부터 정상 가동 상태다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin")
 	double StartTime = 0.0;
@@ -74,6 +79,7 @@ private:
 
 	void SpawnUnits();
 	void Apply();
+	int32 VerifyFrame(double Time, bool bStatics, int32& Checked);
 	UStaticMesh* FindMesh(const FString& MeshName);
 
 	UPROPERTY(Transient)

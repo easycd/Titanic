@@ -209,6 +209,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 
 	TArray<FStaticMaterial> StaticMaterials;
 	TArray<FVertexInstanceID> Corners;
+	int32 NumTriangles = 0;
 	for (const FTwinGlbPrimitive& Prim : Glb.Primitives)
 	{
 		const FTwinGlbMaterial& Source = Glb.Materials[Prim.Material];
@@ -239,6 +240,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 			}
 			const FVertexInstanceID Triangle[3] = {Corners[A], Corners[B], Corners[C]};
 			Desc.CreateTriangle(Group, MakeArrayView(Triangle, 3));
+			++NumTriangles;
 		}
 	}
 
@@ -279,6 +281,10 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	Body->InvalidatePhysicsData();
 	Mesh->PostEditChange();                                // 렌더 데이터와 충돌 데이터를 만든다
 	Body->CreatePhysicsMeshes();
+	if (Mesh->GetNumTriangles(0) != NumTriangles)
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("%s: 삼각형 수가 달라졌습니다 (GLB %d, 빌드 후 %d)"), *MeshName, NumTriangles, Mesh->GetNumTriangles(0));
+	}
 
 	if (bNew)
 	{
