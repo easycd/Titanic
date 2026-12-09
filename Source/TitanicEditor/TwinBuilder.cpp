@@ -161,14 +161,15 @@ UMaterialInterface* FTwinBuilder::Material(const FTwinGlbMaterial& Source)
 		FAssetRegistryModule::AssetCreated(Instance);
 	}
 	// 값은 Tools/modeling/materials.py 의 팔레트를 따른다
+	const EMaterialParameterAssociation Global = EMaterialParameterAssociation::GlobalParameter;
 	UMaterialEditingLibrary::SetMaterialInstanceVectorParameterValue(Instance, TEXT("BaseColor"),
-		FLinearColor(Source.Color.R, Source.Color.G, Source.Color.B, 1.0f));
-	UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Metallic"), Source.Metallic);
-	UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Roughness"), Source.Roughness);
-	UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Emissive"), Source.Emissive);
+		FLinearColor(Source.Color.R, Source.Color.G, Source.Color.B, 1.0f), Global);
+	UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Metallic"), Source.Metallic, Global);
+	UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Roughness"), Source.Roughness, Global);
+	UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Emissive"), Source.Emissive, Global);
 	if (Source.bTranslucent)
 	{
-		UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Opacity"), Source.Color.A);
+		UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Opacity"), Source.Color.A, Global);
 	}
 	UMaterialEditingLibrary::UpdateMaterialInstance(Instance);
 	Package->MarkPackageDirty();
@@ -190,7 +191,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	{
 		Mesh = NewObject<UStaticMesh>(Package, *AssetName, RF_Public | RF_Standalone);
 		Mesh->InitResources();
-		Mesh->SetLightingGuid();
+		Mesh->SetLightingGuid(FGuid::NewGuid());
 	}
 	else
 	{
@@ -250,7 +251,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	Settings.bGenerateLightmapUVs = false;                 // 조명은 전부 동적이다
 	Settings.bBuildReversedIndexBuffer = false;
 	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
-	Mesh->CommitMeshDescription(0);
+	Mesh->CommitMeshDescription(0, UStaticMesh::FCommitMeshDescriptionParams());
 	Mesh->SetStaticMaterials(StaticMaterials);
 	Mesh->ImportVersion = EImportStaticMeshVersion::LastVersion;
 
