@@ -5,9 +5,14 @@
 #include <utility>
 #include <vector>
 
+// 언리얼 모듈로 빌드할 때는 Titanic.Build.cs 가 DLL 내보내기 매크로로 바꿔 준다
+#ifndef TWIN_API
+#define TWIN_API
+#endif
+
 namespace Twin
 {
-struct JValue
+struct TWIN_API JValue
 {
 	enum EType { Null, Bool, Number, String, Array, Object };
 
@@ -35,5 +40,5 @@ struct JValue
 };
 
 // 실패하면 false 를 돌려주고 Error 에 위치를 적는다
-bool ParseJson(const std::string& Text, JValue& Out, std::string& Error);
+TWIN_API bool ParseJson(const std::string& Text, JValue& Out, std::string& Error);
 }

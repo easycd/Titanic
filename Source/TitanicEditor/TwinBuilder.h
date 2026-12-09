@@ -1,0 +1,35 @@
+// 모델 임포트와 레벨 생성. 에디터 콘솔의 Titanic.Build 와 TitanicBuild 커맨드렛이 같이 쓴다.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "TwinScene.h"
+
+class UMaterial;
+class UMaterialInterface;
+class UPackage;
+class UStaticMesh;
+class UWorld;
+struct FTwinGlb;
+struct FTwinGlbMaterial;
+
+class FTwinBuilder
+{
+public:
+	// bMeshes: SourceArt/Models 의 GLB 를 /Game/Meshes 로 임포트한다 (재질은 /Game/Materials)
+	// bLevel:  /Game/Maps/Factory 에 건물과 고정 설비, 조명, TwinFactory 를 놓는다
+	bool Run(bool bMeshes, bool bLevel);
+
+private:
+	bool ImportMeshes();
+	bool BuildLevel();
+
+	UMaterial* MasterMaterial(bool bTranslucent);
+	UMaterialInterface* Material(const FTwinGlbMaterial& Source);
+	UStaticMesh* ImportMesh(const FString& MeshName, const FTwinGlb& Glb, const Twin::FPartDef* Part);
+	void PlaceStatics(UWorld* World);
+	void PlaceEnvironment(UWorld* World);
+
+	Twin::FScene Scene;
+	TMap<FString, UMaterialInterface*> Materials;
+	TArray<UPackage*> Touched;
+};

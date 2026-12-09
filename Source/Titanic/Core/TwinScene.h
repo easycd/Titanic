@@ -68,7 +68,7 @@ struct FComponentDef
 	FMat4 Local = FMat4::Identity();
 };
 
-struct FAssetDef
+struct TWIN_API FAssetDef
 {
 	std::string Name;
 	std::string Kind;
@@ -142,7 +142,7 @@ struct IWorkerOverride
 	virtual bool WorkerPose(int Worker, FWorkerPose& Out) const = 0;
 };
 
-class FScene
+class TWIN_API FScene
 {
 public:
 	bool Load(const std::string& LayoutText, const std::string& AssetsText, std::string& Error);
@@ -265,10 +265,10 @@ private:
 };
 
 // 파이썬의 % 와 같은 양수 나머지
-double PosMod(double A, double B);
+TWIN_API double PosMod(double A, double B);
 // 키 사이를 선형 보간한다. Stride 는 키 하나의 길이, Out 은 Stride - 1 개
-void SampleKeys(const std::vector<double>& Keys, int Stride, double T, double* Out);
+TWIN_API void SampleKeys(const std::vector<double>& Keys, int Stride, double T, double* Out);
 // 관절값을 넣어 파트별 변환을 구한다. Move, Joints 는 파트 수만큼이거나 nullptr
-void PartWorlds(const FAssetDef& Asset, const FMat4& Root, const FVec3* Move, const double* Joints,
+TWIN_API void PartWorlds(const FAssetDef& Asset, const FMat4& Root, const FVec3* Move, const double* Joints,
 	std::vector<FMat4>& Out);
 }

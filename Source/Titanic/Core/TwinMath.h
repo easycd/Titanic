@@ -93,6 +93,24 @@ inline FMat4 Pose(double X, double Y, double Z, double Yaw)
 	return R;
 }
 
+// 회전과 이동만 있는 변환의 역
+inline FMat4 RigidInverse(const FMat4& A)
+{
+	FMat4 R = FMat4::Identity();
+	for (int I = 0; I < 3; ++I)
+	{
+		for (int J = 0; J < 3; ++J)
+		{
+			R.M[I][J] = A.M[J][I];
+		}
+	}
+	for (int I = 0; I < 3; ++I)
+	{
+		R.M[I][3] = -(R.M[I][0] * A.M[0][3] + R.M[I][1] * A.M[1][3] + R.M[I][2] * A.M[2][3]);
+	}
+	return R;
+}
+
 // 임의 축 회전 (로드리게스)
 inline FMat4 AxisAngle(double Ax, double Ay, double Az, double Deg)
 {

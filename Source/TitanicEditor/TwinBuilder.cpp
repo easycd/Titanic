@@ -1,0 +1,491 @@
+#include "TwinBuilder.h"
+
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Editor.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/PointLight.h"
+#include "Engine/SkyLight.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Factories/MaterialFactoryNew.h"
+#include "Factories/MaterialInstanceConstantFactoryNew.h"
+#include "FileHelpers.h"
+#include "GameFramework/PlayerStart.h"
+#include "HAL/FileManager.h"
+#include "MaterialEditingLibrary.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionVectorParameter.h"
+#include "Materials/MaterialInstanceConstant.h"
+#include "MeshDescription.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
+#include "Misc/ScopedSlowTask.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "StaticMeshAttributes.h"
+#include "Titanic.h"
+#include "TwinData.h"
+#include "TwinFactory.h"
+#include "TwinGlb.h"
+#include "UObject/Package.h"
+
+#define LOCTEXT_NAMESPACE "TwinBuilder"
+
+namespace
+{
+const TCHAR* MapPackage = TEXT("/Game/Maps/Factory");
+const FName GeneratedTag(TEXT("TwinGenerated"));         // 다시 만들 때 이 태그가 붙은 액터만 지운다
+
+template <typename T>
+T* LoadExisting(const FString& PackageName, const FString& AssetName)
+{
+	if (!FPackageName::DoesPackageExist(PackageName))
+	{
+		return nullptr;
+	}
+	return LoadObject<T>(nullptr, *(PackageName + TEXT(".") + AssetName));
+}
+
+template <typename T>
+T* Tagged(T* Actor, const FString& Label, const TCHAR* Folder)
+{
+	if (Actor)
+	{
+		Actor->Tags.AddUnique(GeneratedTag);
+		Actor->SetActorLabel(Label, false);
+		Actor->SetFolderPath(Folder);
+	}
+	return Actor;
+}
+}
+
+bool FTwinBuilder::Run(bool bMeshes, bool bLevel)
+{
+	FString Error;
+	if (!TwinData::LoadScene(Scene, Error))
+	{
+		UE_LOG(LogTitanic, Error, TEXT("공장 데이터를 읽지 못했습니다: %s"), *Error);
+		return false;
+	}
+	bool bOk = true;
+	if (bMeshes)
+	{
+		bOk = ImportMeshes() && bOk;
+	}
+	if (bLevel)
+	{
+		bOk = BuildLevel() && bOk;
+	}
+	UE_LOG(LogTitanic, Display, TEXT("Titanic.Build %s"), bOk ? TEXT("완료") : TEXT("실패 (위 로그 참고)"));
+	return bOk;
+}
+
+// ---------------------------------------------------------------- 재질
+
+UMaterial* FTwinBuilder::MasterMaterial(bool bTranslucent)
+{
+	const FString Name = bTranslucent ? TEXT("M_TwinGlass") : TEXT("M_Twin");
+	const FString PackageName = TEXT("/Game/Materials/") + Name;
+	if (UMaterial* Existing = LoadExisting<UMaterial>(PackageName, Name))
+	{
+		return Existing;                                   // 손으로 고친 재질은 그대로 둔다
+	}
+
+	UPackage* Package = CreatePackage(*PackageName);
+	UMaterialFactoryNew* Factory = NewObject<UMaterialFactoryNew>();
+	UMaterial* Mat = CastChecked<UMaterial>(Factory->FactoryCreateNew(
+		UMaterial::StaticClass(), Package, *Name, RF_Public | RF_Standalone, nullptr, GWarn));
+
+	const auto Scalar = [Mat](const TCHAR* ParamName, float Default, int32 Y)
+	{
+		UMaterialExpressionScalarParameter* Node = CastChecked<UMaterialExpressionScalarParameter>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionScalarParameter::StaticClass(), -500, Y));
+		Node->ParameterName = ParamName;
+		Node->DefaultValue = Default;
+		return Node;
+	};
+
+	UMaterialExpressionVectorParameter* Color = CastChecked<UMaterialExpressionVectorParameter>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionVectorParameter::StaticClass(), -500, 0));
+	Color->ParameterName = TEXT("BaseColor");
+	Color->DefaultValue = FLinearColor(0.5f, 0.5f, 0.5f, 1.0f);
+	UMaterialEditingLibrary::ConnectMaterialProperty(Color, FString(), MP_BaseColor);
+	UMaterialEditingLibrary::ConnectMaterialProperty(Scalar(TEXT("Metallic"), 0.0f, 250), FString(), MP_Metallic);
+	UMaterialEditingLibrary::ConnectMaterialProperty(Scalar(TEXT("Roughness"), 0.5f, 350), FString(), MP_Roughness);
+
+	UMaterialExpressionMultiply* Glow = CastChecked<UMaterialExpressionMultiply>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionMultiply::StaticClass(), -250, 500));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(Color, FString(), Glow, TEXT("A"));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(Scalar(TEXT("Emissive"), 0.0f, 550), FString(), Glow, TEXT("B"));
+	UMaterialEditingLibrary::ConnectMaterialProperty(Glow, FString(), MP_EmissiveColor);
+
+	if (bTranslucent)
+	{
+		Mat->BlendMode = BLEND_Translucent;
+		Mat->TwoSided = true;
+		Mat->TranslucencyLightingMode = TLM_Surface;
+		UMaterialEditingLibrary::ConnectMaterialProperty(Scalar(TEXT("Opacity"), 0.3f, 700), FString(), MP_Opacity);
+	}
+	UMaterialEditingLibrary::RecompileMaterial(Mat);
+
+	FAssetRegistryModule::AssetCreated(Mat);
+	Package->MarkPackageDirty();
+	Touched.AddUnique(Package);
+	return Mat;
+}
+
+UMaterialInterface* FTwinBuilder::Material(const FTwinGlbMaterial& Source)
+{
+	if (UMaterialInterface** Found = Materials.Find(Source.Name))
+	{
+		return *Found;
+	}
+	const FString Name = TEXT("MI_") + Source.Name;
+	const FString PackageName = TEXT("/Game/Materials/") + Name;
+	UMaterialInstanceConstant* Instance = LoadExisting<UMaterialInstanceConstant>(PackageName, Name);
+	UPackage* Package = Instance ? Instance->GetPackage() : CreatePackage(*PackageName);
+	if (!Instance)
+	{
+		UMaterialInstanceConstantFactoryNew* Factory = NewObject<UMaterialInstanceConstantFactoryNew>();
+		Factory->InitialParent = MasterMaterial(Source.bTranslucent);
+		Instance = CastChecked<UMaterialInstanceConstant>(Factory->FactoryCreateNew(
+			UMaterialInstanceConstant::StaticClass(), Package, *Name, RF_Public | RF_Standalone, nullptr, GWarn));
+		FAssetRegistryModule::AssetCreated(Instance);
+	}
+	// 값은 Tools/modeling/materials.py 의 팔레트를 따른다
+	UMaterialEditingLibrary::SetMaterialInstanceVectorParameterValue(Instance, TEXT("BaseColor"),
+		FLinearColor(Source.Color.R, Source.Color.G, Source.Color.B, 1.0f));
+	UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Metallic"), Source.Metallic);
+	UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Roughness"), Source.Roughness);
+	UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Emissive"), Source.Emissive);
+	if (Source.bTranslucent)
+	{
+		UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, TEXT("Opacity"), Source.Color.A);
+	}
+	UMaterialEditingLibrary::UpdateMaterialInstance(Instance);
+	Package->MarkPackageDirty();
+	Touched.AddUnique(Package);
+	Materials.Add(Source.Name, Instance);
+	return Instance;
+}
+
+// ---------------------------------------------------------------- 메시
+
+UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& Glb, const Twin::FPartDef* Part)
+{
+	const FString AssetName = TEXT("SM_") + MeshName;
+	const FString PackageName = TwinData::MeshPackage(MeshName);
+	UStaticMesh* Mesh = LoadExisting<UStaticMesh>(PackageName, AssetName);
+	UPackage* Package = Mesh ? Mesh->GetPackage() : CreatePackage(*PackageName);
+	const bool bNew = Mesh == nullptr;
+	if (bNew)
+	{
+		Mesh = NewObject<UStaticMesh>(Package, *AssetName, RF_Public | RF_Standalone);
+		Mesh->InitResources();
+		Mesh->SetLightingGuid();
+	}
+	else
+	{
+		Mesh->Modify();
+	}
+
+	FMeshDescription Desc;
+	FStaticMeshAttributes Attributes(Desc);
+	Attributes.Register();
+	TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
+	TVertexInstanceAttributesRef<FVector3f> Normals = Attributes.GetVertexInstanceNormals();
+	TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
+	TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
+	TPolygonGroupAttributesRef<FName> SlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
+
+	TArray<FStaticMaterial> StaticMaterials;
+	TArray<FVertexInstanceID> Corners;
+	for (const FTwinGlbPrimitive& Prim : Glb.Primitives)
+	{
+		const FTwinGlbMaterial& Source = Glb.Materials[Prim.Material];
+		const FName SlotName(*Source.Name);
+		StaticMaterials.Add(FStaticMaterial(Material(Source), SlotName, SlotName));
+		const FPolygonGroupID Group = Desc.CreatePolygonGroup();
+		SlotNames[Group] = SlotName;
+
+		Corners.Reset(Prim.Positions.Num());
+		for (int32 I = 0; I < Prim.Positions.Num(); ++I)
+		{
+			const FVertexID Vertex = Desc.CreateVertex();
+			Positions[Vertex] = Prim.Positions[I];
+			const FVertexInstanceID Corner = Desc.CreateVertexInstance(Vertex);
+			Normals[Corner] = Prim.Normals[I];
+			UVs.Set(Corner, 0, Prim.UVs[I]);
+			Colors[Corner] = FVector4f(1.0f, 1.0f, 1.0f, 1.0f);
+			Corners.Add(Corner);
+		}
+		for (int32 I = 0; I + 2 < Prim.Indices.Num(); I += 3)
+		{
+			const int32 A = static_cast<int32>(Prim.Indices[I]);
+			const int32 B = static_cast<int32>(Prim.Indices[I + 1]);
+			const int32 C = static_cast<int32>(Prim.Indices[I + 2]);
+			if (A == B || B == C || A == C)
+			{
+				continue;
+			}
+			const FVertexInstanceID Triangle[3] = {Corners[A], Corners[B], Corners[C]};
+			Desc.CreateTriangle(Group, MakeArrayView(Triangle, 3));
+		}
+	}
+
+	Mesh->SetNumSourceModels(1);
+	FMeshBuildSettings& Settings = Mesh->GetSourceModel(0).BuildSettings;
+	Settings.bRecomputeNormals = false;                    // 모델러가 준 법선을 그대로 쓴다
+	Settings.bRecomputeTangents = true;
+	Settings.bUseMikkTSpace = true;
+	Settings.bRemoveDegenerates = true;
+	Settings.bGenerateLightmapUVs = false;                 // 조명은 전부 동적이다
+	Settings.bBuildReversedIndexBuffer = false;
+	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
+	Mesh->CommitMeshDescription(0);
+	Mesh->SetStaticMaterials(StaticMaterials);
+	Mesh->ImportVersion = EImportStaticMeshVersion::LastVersion;
+
+	// 충돌체는 모델러가 만든 볼록 껍질을 그대로 쓴다 (간섭 검사에 쓴 것과 같은 모양)
+	Mesh->CreateBodySetup();
+	UBodySetup* Body = Mesh->GetBodySetup();
+	Body->Modify();
+	Body->RemoveSimpleCollision();
+	Body->CollisionTraceFlag = CTF_UseSimpleAsComplex;
+	if (Part)
+	{
+		for (const Twin::FHull& Hull : Part->Hulls)
+		{
+			FKConvexElem Elem;
+			Elem.VertexData.Reserve(static_cast<int32>(Hull.Points.size()));
+			for (const Twin::FVec3& P : Hull.Points)
+			{
+				Elem.VertexData.Add(TwinData::ToPoint(P.X, P.Y, P.Z));
+			}
+			Elem.UpdateElemBox();
+			Body->AggGeom.ConvexElems.Add(Elem);
+		}
+	}
+	Mesh->bCustomizedCollision = true;
+	Body->InvalidatePhysicsData();
+	Mesh->PostEditChange();                                // 렌더 데이터와 충돌 데이터를 만든다
+	Body->CreatePhysicsMeshes();
+
+	if (bNew)
+	{
+		FAssetRegistryModule::AssetCreated(Mesh);
+	}
+	Package->MarkPackageDirty();
+	Touched.AddUnique(Package);
+	return Mesh;
+}
+
+bool FTwinBuilder::ImportMeshes()
+{
+	const FString SourceDir = FPaths::Combine(FPaths::ProjectDir(), TEXT("SourceArt"), TEXT("Models"));
+	TArray<FString> Files;
+	IFileManager::Get().FindFiles(Files, *FPaths::Combine(SourceDir, TEXT("*.glb")), true, false);
+	Files.Sort();
+	if (Files.Num() == 0)
+	{
+		UE_LOG(LogTitanic, Error, TEXT("GLB 파일이 없습니다: %s (git lfs pull 을 했는지 확인하세요)"), *SourceDir);
+		return false;
+	}
+
+	// 메시 이름 -> 충돌체를 가진 파트
+	TMap<FString, const Twin::FPartDef*> Parts;
+	for (const Twin::FAssetDef& Asset : Scene.Assets())
+	{
+		for (const Twin::FPartDef& Part : Asset.Parts)
+		{
+			Parts.Add(UTF8_TO_TCHAR(Part.Mesh.c_str()), &Part);
+		}
+	}
+
+	int32 Failed = 0, NoHull = 0;
+	FScopedSlowTask Task(static_cast<float>(Files.Num()), LOCTEXT("Import", "GLB 모델 임포트"));
+	Task.MakeDialog();
+	for (const FString& File : Files)
+	{
+		Task.EnterProgressFrame(1.0f, FText::FromString(File));
+		const FString MeshName = FPaths::GetBaseFilename(File);
+		FTwinGlb Glb;
+		FString Error;
+		if (!LoadTwinGlb(FPaths::Combine(SourceDir, File), Glb, Error))
+		{
+			UE_LOG(LogTitanic, Error, TEXT("%s: %s"), *File, *Error);
+			++Failed;
+			continue;
+		}
+		const Twin::FPartDef* const* Part = Parts.Find(MeshName);
+		if (!Part)
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("%s: assets.json 에 없는 메시라 충돌체 없이 임포트합니다"), *File);
+			++NoHull;
+		}
+		ImportMesh(MeshName, Glb, Part ? *Part : nullptr);
+	}
+	for (const TPair<FString, const Twin::FPartDef*>& Pair : Parts)
+	{
+		if (!Files.Contains(Pair.Key + TEXT(".glb")))
+		{
+			UE_LOG(LogTitanic, Error, TEXT("assets.json 의 메시 %s 에 해당하는 GLB 가 없습니다"), *Pair.Key);
+			++Failed;
+		}
+	}
+
+	const bool bSaved = UEditorLoadingAndSavingUtils::SavePackages(Touched, false);
+	UE_LOG(LogTitanic, Display, TEXT("메시 %d개 임포트, 재질 %d개, 실패 %d개, 충돌체 없음 %d개, 저장 %s"),
+		Files.Num() - Failed, Materials.Num(), Failed, NoHull, bSaved ? TEXT("성공") : TEXT("실패"));
+	return Failed == 0 && bSaved;
+}
+
+// ---------------------------------------------------------------- 레벨
+
+void FTwinBuilder::PlaceStatics(UWorld* World)
+{
+	Twin::FFrame Frame;
+	Scene.Evaluate(0.0, Frame);
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	int32 Placed = 0, Missing = 0;
+	for (const Twin::FGroup& Group : Scene.Groups())
+	{
+		if (!Group.bStatic)
+		{
+			continue;
+		}
+		const FString GroupName = UTF8_TO_TCHAR(Group.Name.c_str());
+		const TCHAR* Folder = Group.Kind == Twin::EGroupKind::Site ? TEXT("Twin/Building") : TEXT("Twin/Props");
+		for (int32 S = Group.FirstSlot; S < Group.FirstSlot + Group.NumSlots; ++S)
+		{
+			const Twin::FSlot& Slot = Scene.Slots()[static_cast<size_t>(S)];
+			const FString MeshName = UTF8_TO_TCHAR(Scene.MeshName(Slot).c_str());
+			UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *TwinData::MeshObjectPath(MeshName));
+			if (!Mesh)
+			{
+				UE_LOG(LogTitanic, Error, TEXT("%s: 메시 %s 가 없습니다"), *GroupName, *MeshName);
+				++Missing;
+				continue;
+			}
+			const FTransform Transform = TwinData::ToTransform(Frame.Slots[static_cast<size_t>(S)].World);
+			AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), Transform, Params);
+			if (!Actor)
+			{
+				continue;
+			}
+			const FString Label = Group.NumSlots > 1 ? GroupName + TEXT(" ") + UTF8_TO_TCHAR(Slot.Label.c_str()) : GroupName;
+			Tagged(Actor, Label, Folder);
+			Actor->GetStaticMeshComponent()->SetStaticMesh(Mesh);
+			Actor->GetStaticMeshComponent()->SetCollisionProfileName(TEXT("BlockAll"));
+			++Placed;
+		}
+	}
+	UE_LOG(LogTitanic, Display, TEXT("고정물 %d개 배치, 메시 없음 %d개"), Placed, Missing);
+}
+
+void FTwinBuilder::PlaceEnvironment(UWorld* World)
+{
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	const TCHAR* Folder = TEXT("Twin/Environment");
+	const double SizeX = Scene.SizeX(), SizeY = Scene.SizeY();
+
+	Tagged(World->SpawnActor<ATwinFactory>(ATwinFactory::StaticClass(), FTransform::Identity, Params), TEXT("TwinFactory"), TEXT("Twin"));
+
+	// 햇빛은 남쪽 높은 곳에서 들어온다. 남쪽이 -Y(공장) 라 언리얼에서는 +Y 쪽이다.
+	if (ADirectionalLight* Sun = Tagged(World->SpawnActor<ADirectionalLight>(ADirectionalLight::StaticClass(),
+		FTransform(FRotator(-52.0, -110.0, 0.0), TwinData::ToPoint(SizeX * 0.5, SizeY * 0.5, 60.0)), Params), TEXT("Sun"), Folder))
+	{
+		Sun->GetLightComponent()->SetMobility(EComponentMobility::Movable);
+		Sun->GetLightComponent()->SetIntensity(8.0f);
+	}
+	if (ASkyLight* Sky = Tagged(World->SpawnActor<ASkyLight>(ASkyLight::StaticClass(),
+		FTransform(TwinData::ToPoint(SizeX * 0.5, SizeY * 0.5, 40.0)), Params), TEXT("SkyLight"), Folder))
+	{
+		Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable);
+		Sky->GetLightComponent()->bRealTimeCapture = true;
+		Sky->GetLightComponent()->MarkRenderStateDirty();
+	}
+	Tagged(World->SpawnActor<ASkyAtmosphere>(ASkyAtmosphere::StaticClass(), FTransform::Identity, Params), TEXT("SkyAtmosphere"), Folder);
+
+	// 천장 조명. 등기구는 건물 모델에 들어 있고, 빛은 기둥 간격 한 칸에 하나씩만 둔다.
+	const Twin::JValue& Building = Scene.Layout()["building"];
+	const Twin::JValue& ColX = Building["col_x"];
+	const Twin::JValue& ColY = Building["col_y"];
+	const double LampZ = Building["lights"]["z"].AsNum(10.0) - 0.4;
+	int32 Lamps = 0;
+	for (size_t IX = 0; IX + 1 < ColX.Size(); ++IX)
+	{
+		for (size_t IY = 0; IY + 1 < ColY.Size(); ++IY)
+		{
+			const double X = (ColX[IX].AsNum() + ColX[IX + 1].AsNum()) * 0.5;
+			const double Y = (ColY[IY].AsNum() + ColY[IY + 1].AsNum()) * 0.5;
+			APointLight* Lamp = Tagged(World->SpawnActor<APointLight>(APointLight::StaticClass(),
+				FTransform(TwinData::ToPoint(X, Y, LampZ)), Params), FString::Printf(TEXT("Lamp %02d"), Lamps), TEXT("Twin/Environment/Lamps"));
+			if (UPointLightComponent* Light = Lamp ? Cast<UPointLightComponent>(Lamp->GetLightComponent()) : nullptr)
+			{
+				Light->SetMobility(EComponentMobility::Movable);
+				Light->SetIntensityUnits(ELightUnits::Candelas);
+				Light->SetIntensity(250.0f);
+				Light->SetAttenuationRadius(3200.0f);
+				Light->SetSourceRadius(80.0f);
+				Light->SetCastShadows(false);
+				++Lamps;
+			}
+		}
+	}
+
+	// 시작 위치: 서쪽 통로 위에서 라인을 내려다본다
+	Tagged(World->SpawnActor<APlayerStart>(APlayerStart::StaticClass(),
+		FTransform(FRotator(-12.0, 25.0, 0.0), TwinData::ToPoint(12.0, 52.0, 5.0)), Params), TEXT("PlayerStart"), Folder);
+	UE_LOG(LogTitanic, Display, TEXT("조명 %d개 배치"), Lamps);
+}
+
+bool FTwinBuilder::BuildLevel()
+{
+	UWorld* World = FPackageName::DoesPackageExist(MapPackage)
+		? UEditorLoadingAndSavingUtils::LoadMap(MapPackage)
+		: UEditorLoadingAndSavingUtils::NewBlankMap(false);
+	if (!World)
+	{
+		UE_LOG(LogTitanic, Error, TEXT("레벨을 열지 못했습니다: %s"), MapPackage);
+		return false;
+	}
+
+	// 전에 만든 액터만 지우고, 손으로 추가한 액터는 남긴다
+	TArray<AActor*> Old;
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (It->Tags.Contains(GeneratedTag))
+		{
+			Old.Add(*It);
+		}
+	}
+	for (AActor* Actor : Old)
+	{
+		World->EditorDestroyActor(Actor, false);
+	}
+
+	PlaceStatics(World);
+	PlaceEnvironment(World);
+
+	if (!UEditorLoadingAndSavingUtils::SaveMap(World, MapPackage))
+	{
+		UE_LOG(LogTitanic, Error, TEXT("레벨을 저장하지 못했습니다: %s"), MapPackage);
+		return false;
+	}
+	UE_LOG(LogTitanic, Display, TEXT("레벨 저장: %s (이전 액터 %d개 교체)"), MapPackage, Old.Num());
+	return true;
+}
+
+#undef LOCTEXT_NAMESPACE

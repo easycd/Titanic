@@ -1,0 +1,93 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "TwinWalk.h"
+#include "TwinFactory.generated.h"
+
+class ATwinUnit;
+class UStaticMesh;
+class UStaticMeshComponent;
+
+// 공장을 움직이는 액터. 레벨에 하나 둔다.
+// 차량, 캐리어, 로봇, 작업자를 만들고 매 프레임 배치 데이터대로 옮긴다. 건물과 고정 설비는 레벨에 이미 놓여 있다.
+UCLASS()
+class TITANIC_API ATwinFactory : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ATwinFactory();
+
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	static ATwinFactory* Find(UWorld* World);
+
+	// 라인을 그 자리에 세우고 작업자를 가까운 비상구로 보낸다
+	UFUNCTION(BlueprintCallable, Category = "Twin")
+	void StartEvacuation();
+
+	// 작업자를 제자리로 돌려보내고 라인을 다시 돌린다
+	UFUNCTION(BlueprintCallable, Category = "Twin")
+	void EndEvacuation();
+
+	UFUNCTION(BlueprintPure, Category = "Twin")
+	bool IsEvacuating() const { return Evacuation.IsActive(); }
+
+	UFUNCTION(BlueprintPure, Category = "Twin")
+	double GetSimTime() const { return SimTime; }
+
+	UFUNCTION(BlueprintCallable, Category = "Twin")
+	void SetSimTime(double Seconds);
+
+	UFUNCTION(BlueprintPure, Category = "Twin")
+	int32 GetNumWorkers() const { return Scene.NumWorkers(); }
+
+	// 집결지에 도착한 작업자 수
+	UFUNCTION(BlueprintPure, Category = "Twin")
+	int32 GetNumEvacuated() const { return Evacuation.NumArrived(); }
+
+	// 시작 시각 (초). 라인은 택트 주기로 반복되므로 0 부터 정상 가동 상태다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin")
+	double StartTime = 0.0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin", meta = (ClampMin = "0.0", ClampMax = "120.0"))
+	float TimeScale = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin")
+	bool bPaused = false;
+
+	// 화면 왼쪽 위에 시각과 상태를 적는다
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin")
+	bool bShowStatus = true;
+
+private:
+	struct FSlotView
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Component;
+		Twin::FMat4 Local = Twin::FMat4::Identity();
+		double ScaleZ = 1.0;
+		bool bVisible = true;
+		bool bPlaced = false;
+	};
+
+	void SpawnUnits();
+	void Apply();
+	UStaticMesh* FindMesh(const FString& MeshName);
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<ATwinUnit>> Units;                   // 묶음 번호 순서, 고정물 자리는 비어 있다
+
+	UPROPERTY(Transient)
+	TMap<FString, TObjectPtr<UStaticMesh>> Meshes;
+
+	Twin::FScene Scene;
+	Twin::FFrame Frame;
+	Twin::FEvacuation Evacuation;
+	TArray<FSlotView> Views;                               // 슬롯 번호 순서
+	TArray<Twin::FMat4> Roots;
+	double SimTime = 0.0;
+	double EvacuationTime = 0.0;
+	bool bReady = false;
+};

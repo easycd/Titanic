@@ -8,7 +8,7 @@
 
 namespace Twin
 {
-struct FWalkGrid
+struct TWIN_API FWalkGrid
 {
 	double X0 = 0.0, Y0 = 0.0, Cell = 0.25;
 	int NX = 0, NY = 0;
@@ -37,7 +37,7 @@ struct FRoute
 	double ArrivalTime() const { return Delay + Length() / Speed; }
 };
 
-class FEvacuation : public IWorkerOverride
+class TWIN_API FEvacuation : public IWorkerOverride
 {
 public:
 	// Frame 은 경보가 울린 순간의 장면, T 는 그 시각. 설비는 그 자리에 멈춘다고 본다.

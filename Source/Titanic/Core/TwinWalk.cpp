@@ -277,7 +277,7 @@ void FEvacuation::Plan(const FScene& Scene, const FFrame& Frame, double T)
 	// 3. 작업자별 경로
 	const int NumWorkers = Scene.NumWorkers();
 	Routes.resize(static_cast<size_t>(NumWorkers));
-	std::vector<FPt> Path, Short;
+	std::vector<FPt> Path, Trimmed;
 	for (int I = 0; I < NumWorkers; ++I)
 	{
 		FRoute& Route = Routes[static_cast<size_t>(I)];
@@ -367,23 +367,23 @@ void FEvacuation::Plan(const FScene& Scene, const FFrame& Frame, double T)
 		}
 
 		// 꺾이는 곳만 남긴다. 첫 구간은 장애물 옆에서 빠져나오는 길이라 그대로 둔다.
-		Short.clear();
-		Short.push_back(Path[0]);
+		Trimmed.clear();
+		Trimmed.push_back(Path[0]);
 		size_t At = 1;
-		Short.push_back(Path[At]);
+		Trimmed.push_back(Path[At]);
 		while (At + 1 < Path.size())
 		{
-			size_t Far = At + 1;
+			size_t Reach = At + 1;
 			for (size_t J = Path.size() - 1; J > At + 1; --J)
 			{
 				if (Grid.Clear(Path[At].X, Path[At].Y, Path[J].X, Path[J].Y))
 				{
-					Far = J;
+					Reach = J;
 					break;
 				}
 			}
-			Short.push_back(Path[Far]);
-			At = Far;
+			Trimmed.push_back(Path[Reach]);
+			At = Reach;
 		}
 
 		// 문밖에서는 집결지의 자기 자리로 간다
@@ -398,24 +398,24 @@ void FEvacuation::Plan(const FScene& Scene, const FFrame& Frame, double T)
 			const double Ring = 0.9 * std::sqrt(static_cast<double>(Order) + 0.5);
 			const double Angle = 2.39996323 * Order;
 			const FPt Center{Exits[E].X + Normal[E].X * AssemblyOut, Exits[E].Y + Normal[E].Y * AssemblyOut};
-			Short.push_back(FPt{Center.X + Ring * std::cos(Angle), Center.Y + Ring * std::sin(Angle)});
+			Trimmed.push_back(FPt{Center.X + Ring * std::cos(Angle), Center.Y + Ring * std::sin(Angle)});
 			Route.EndYaw = std::atan2(-Normal[E].Y, -Normal[E].X) * 180.0 / 3.14159265358979323846;
 		}
 
 		double Sum = 0.0;
-		for (size_t K = 0; K < Short.size(); ++K)
+		for (size_t K = 0; K < Trimmed.size(); ++K)
 		{
 			if (K > 0)
 			{
-				const double Step = std::hypot(Short[K].X - Short[K - 1].X, Short[K].Y - Short[K - 1].Y);
+				const double Step = std::hypot(Trimmed[K].X - Trimmed[K - 1].X, Trimmed[K].Y - Trimmed[K - 1].Y);
 				if (Step < 1e-6)
 				{
 					continue;
 				}
 				Sum += Step;
 			}
-			Route.Points.push_back(Short[K].X);
-			Route.Points.push_back(Short[K].Y);
+			Route.Points.push_back(Trimmed[K].X);
+			Route.Points.push_back(Trimmed[K].Y);
 			Route.Along.push_back(Sum);
 		}
 	}

@@ -1,0 +1,36 @@
+# 언리얼 프로젝트
+
+## 처음 여는 순서
+
+1. `git lfs install` 후 저장소를 받는다. `SourceArt/Models/*.glb`가 몇 KB 이상인지 확인한다 (130바이트쯤이면 LFS 포인터만 받은 것이니 `git lfs pull`).
+2. `Titanic.uproject`를 우클릭해 Visual Studio 프로젝트를 만들고 `Development Editor`로 빌드한다. 더블클릭해서 에디터가 빌드하게 해도 된다.
+3. 에디터 콘솔(`` ` `` 키)에서 `Titanic.Build`를 실행한다. GLB를 `/Game/Meshes`로 임포트하고 `/Game/Maps/Factory` 레벨을 만든다.
+4. 플레이를 누르면 라인이 돈다.
+
+에디터를 띄우지 않고 3번을 하려면:
+
+```
+UnrealEditor-Cmd.exe Titanic.uproject -run=TitanicBuild
+```
+
+모델이나 배치를 바꾼 뒤에는 `Titanic.Build meshes` 또는 `Titanic.Build level`만 다시 돌리면 된다. 레벨을 다시 만들 때는 `TwinGenerated` 태그가 붙은 액터만 교체하므로 직접 추가한 액터는 남는다.
+
+## 조작
+
+| 키 | 동작 |
+| --- | --- |
+| W A S D, 마우스 | 카메라 이동 |
+| E | 대피 시작 / 복귀 |
+| P | 일시정지 |
+| = / - | 배속 올림 / 내림 |
+
+콘솔 명령: `Titanic.Evacuate`, `Titanic.Resume`, `Titanic.TimeScale 10`, `Titanic.Time 600`, `Titanic.Pause`.
+
+## 구조
+
+- `Source/Titanic/Core/` 엔진과 무관한 계산 코드. 배치 데이터를 읽어 시각 t의 모든 물체 위치를 낸다. `Tools/check/scene.py`와 같은 규칙이며 `Tools/check/core_test/compare.py`가 둘의 결과를 대조한다.
+- `ATwinFactory` 레벨에 하나 있는 액터. 시작할 때 차량, 캐리어, 로봇, 작업자를 `ATwinUnit` 액터로 만들고 매 프레임 위치를 옮긴다. 블루프린트에서 `StartEvacuation`, `SetSimTime` 등을 부를 수 있다.
+- `ATwinUnit` 같이 움직이는 묶음 하나. 차량 한 대, 로봇 한 대, 작업자 한 명이 각각 액터다.
+- `FTwinBuilder` (에디터) GLB를 읽어 스태틱 메시를 만들고, 간섭 검사에 쓴 볼록 껍질을 충돌체로 넣는다. 건물과 고정 설비는 레벨에 스태틱 메시 액터로 놓는다.
+
+움직이는 물체는 물리 시뮬레이션이 아니라 배치 데이터대로 움직이는 키네마틱 물체다. 모두 충돌체가 있어서 물리 시뮬레이션하는 물체를 레벨에 추가하면 부딪힌다.

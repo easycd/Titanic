@@ -1,0 +1,18 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.8",
+	"Category": "",
+	"Description": "현대자동차 울산 EV 공장 의장 공정 디지털 트윈",
+	"Modules": [
+		{
+			"Name": "Titanic",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "TitanicEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	]
+}

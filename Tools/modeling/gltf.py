@@ -6,6 +6,8 @@ import numpy as np
 
 import materials
 
+EMISSIVE = "KHR_materials_emissive_strength"
+
 
 def _to_gltf(v):
     return np.stack([v[:, 0], v[:, 2], -v[:, 1]], axis=1).astype(np.float32)
@@ -48,8 +50,9 @@ def write_glb(path, mesh, name="mesh"):
                                                            roughnessFactor=rough))
             if rgba[3] < 1.0:
                 m["alphaMode"] = "BLEND"
-            if any(emis):
-                m["emissiveFactor"] = [min(1.0, c) for c in emis]
+            if any(emis):                                  # 색은 그대로 두고 세기는 확장 항목에 적는다
+                m["emissiveFactor"] = rgba[:3]
+                m["extensions"] = {EMISSIVE: dict(emissiveStrength=max(emis) / max(max(rgba[:3]), 1e-6))}
             mat_index[mname] = len(mats)
             mats.append(m)
         prims.append(dict(attributes=dict(POSITION=a0, NORMAL=a0 + 1, TEXCOORD_0=a0 + 2), indices=a0 + 3,
@@ -61,6 +64,8 @@ def write_glb(path, mesh, name="mesh"):
         meshes=[dict(name=name, primitives=prims)], materials=mats,
         accessors=accessors, bufferViews=views, buffers=[dict(byteLength=offset)],
     )
+    if any("extensions" in m for m in mats):
+        doc["extensionsUsed"] = [EMISSIVE]
     js = json.dumps(doc, separators=(",", ":")).encode()
     js += b" " * ((4 - len(js) % 4) % 4)
     body = b"".join(bin_chunks)
