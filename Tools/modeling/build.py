@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "layout"))
 import gltf
 import render
 
-MODULES = ["a_robots", "a_vehicle", "a_carriers"]
+MODULES = ["a_robots", "a_tools", "a_vehicle", "a_carriers", "a_fixtures"]
 OUT_GLB = os.path.join(ROOT, "SourceArt", "Models")
 OUT_PREVIEW = os.path.join(ROOT, "Docs", "previews")
 OUT_JSON = os.path.join(ROOT, "Content", "Data", "assets.json")
@@ -52,6 +52,14 @@ def main():
         print(f"{a.name:28s} 파트 {len(a.parts):2d}  삼각형 {tris:6d}  크기 {size}")
     with open(OUT_JSON, "w", encoding="utf-8") as f:
         json.dump(table, f, ensure_ascii=False, separators=(",", ":"))
+    if not filters:                                        # 이름이 바뀌어 남은 파일은 지운다
+        keep = {pd["mesh"] + ".glb" for d in table.values() for pd in d["parts"]}
+        for fn in os.listdir(OUT_GLB):
+            if fn.endswith(".glb") and fn not in keep:
+                os.remove(os.path.join(OUT_GLB, fn))
+        for fn in os.listdir(OUT_PREVIEW):
+            if fn.endswith(".png") and fn[:-4] not in table:
+                os.remove(os.path.join(OUT_PREVIEW, fn))
     if not filters:                                        # 검사와 미리보기에서 다시 쓰는 캐시
         import pickle
         cache = os.path.join(ROOT, "Intermediate", "modeling")

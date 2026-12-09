@@ -6,7 +6,7 @@
 """
 import math
 
-from path import Path, window
+from path import Path, sample, window
 
 # ---------------------------------------------------------------- 기본 상수
 TAKT = 120.0
@@ -37,7 +37,7 @@ Y_TRIM = 43.5
 Y_TRIM_RET = 51.6
 Y_CH = 61.5
 Y_CH_RET = 68.5
-Y_SUB = 69.0
+Y_SUB = 69.5
 Y_FOH = 79.5
 Y_FOH_RET = 87.6
 Y_OK = 97.5
@@ -329,10 +329,11 @@ def parking_robot_path(veh, axle_x):
     p.move(X_FU + axle_x, Y_FOH, until=6040.0)
     p.wait(until=6046.0, aux=1.0)
     # 차량과 같이 움직인다. 차량이 돌면 로봇 위치도 차량 기준으로 돈다.
-    for k in window(veh.keys, 6046.0, T_OK_IN):
-        yaw = math.radians(k[4])
-        p.keys.append([k[0], k[1] + axle_x * math.cos(yaw), k[2] + axle_x * math.sin(yaw), 0.0, k[4],
-                       k[3], 1.0])
+    times = sorted({k[0] for k in window(veh.keys, 6046.0, T_OK_IN)} | set(range(6047, int(T_OK_IN))))
+    for t in times:                                        # 차량이 도는 동안은 1초 간격으로 축 위치를 따라간다
+        x, y, z, yaw_deg, _, _ = sample(veh.keys, t)
+        yaw = math.radians(yaw_deg)
+        p.keys.append([float(t), x + axle_x * math.cos(yaw), y + axle_x * math.sin(yaw), 0.0, yaw_deg, z, 1.0])
     p.wait(dur=5.0, aux=0.0)
     # 차량 뒤쪽(동쪽)으로 빠져나와 대기 위치로 돌아간다.
     p.move(X_PARK + 6.0 + (0.0 if axle_x > 0 else 1.8), Y_OK, speed=1.0)
@@ -343,9 +344,9 @@ def parking_robot_path(veh, axle_x):
 def marriage_agv_path(veh):
     """매리지 AGV. 서브 라인에서 섀시 모듈을 싣고 C02 에서 차체 밑으로 들어가 C06 에서 빠진다.
     lift: 팔레트 상승량 (0~1)."""
-    x_join = 130.0
+    x_join = 132.6                                         # 로봇 셀 동쪽 펜스 밖에서 라인에 든다
     t_join = t_ch(2) + (X_C0 - PITCH - x_join) / V_LINE
-    t_up, t_down, t_leave = t_ch(3) + 25.0, t_ch(6) - 12.0, t_ch(6) + 20.0
+    t_up, t_down, t_leave = t_ch(3) + 25.0, t_ch(6) - 12.0, t_ch(6) + 78.0     # 셀 서쪽 펜스를 지난 뒤 빠진다
     p = Path(t_join - 14.0, x_join, Y_SUB, yaw=180.0)
     p.move(x_join, Y_CH, until=t_join)
     p.extend(follow(veh, t_join, t_leave, lift_from_z=False)[1:])
@@ -380,13 +381,13 @@ def foh_kit_agv_path():
     """FOH 키트 AGV. 차량 뒤 1.3m 틈에서 키트 카트를 싣고 같이 이동한다."""
     off = CAR_TAIL - 0.66
     p = Path(T_F0 - 40.0, 22.0, Y_FOH_RET, yaw=0.0)
-    p.move(X_F0 + off, 84.5, until=T_F0 - 10.0)
-    p.move(X_F0 + off, Y_FOH, until=T_F0)
+    p.move(X_F0 + off, 84.5, until=T_F0 + 2.0)
+    p.move(X_F0 + off + V_LINE * 12.0, Y_FOH, until=T_F0 + 12.0)      # 차량이 앞으로 빠진 뒤 뒤에 붙는다
     p.move(X_F1 + off, Y_FOH, until=T_F1)
     p.move(X_F1 + off + 3.0, Y_FOH - 3.2, speed=0.6)
     p.move(166.0, Y_FOH - 3.2, speed=1.0)
     p.move(166.0, 83.0, speed=1.0)                         # 키트 존에서 카트 교체
-    p.wait(dur=60.0)
+    p.wait(dur=75.0)                                       # 복귀 통로를 건너는 주차 로봇과 엇갈리게 출발한다
     p.move(166.0, Y_FOH_RET, speed=1.0, yaw=180.0)
     p.move(22.0, Y_FOH_RET, speed=1.2)
     p.wait(dur=5.0, yaw=0.0)
@@ -394,10 +395,10 @@ def foh_kit_agv_path():
 
 
 # 도어 캐리어 정지 위치
-X_DOOR_REAR = trim_x(3)     # 57.1
-X_DOOR_FRONT = trim_x(2)    # 50.5
-X_DOOR_ON_REAR = foh_x(10)  # 96.7
-X_DOOR_ON_FRONT = foh_x(9)  # 90.1
+X_DOOR_REAR = trim_x(3) + 1.25     # 탈거 로봇의 하류 쪽 뒤. 도어를 거는 동안 로봇 1축이 뒤쪽 한계를 넘지 않는다
+X_DOOR_FRONT = trim_x(2) + 0.9
+X_DOOR_ON_REAR = 93.4      # 장착 로봇의 상류 쪽 뒤. 공정 초반에 닿는다
+X_DOOR_ON_FRONT = 86.55
 DOOR_LINE_X = (52.0, 108.0)  # 도어 라인에서 도어를 내려 작업하는 구간
 R_ARC = 3.7
 
@@ -443,13 +444,13 @@ def door_carrier_path(side):
         x_w, x_e, x_back = 47.0, 126.5, 70.0
     else:
         y_a, y_line, y_b = Y_TRIM + 5.6, Y_DOOR_L, Y_FOH + 5.6
-        x_w, x_e, x_back = 39.7, 130.3, 64.0
+        x_w, x_e, x_back = 39.7, 130.3, 65.6
     r = R_ARC
     hi, lo = Z_DOOR_HIGH, Z_DOOR_LOW
     p = Path(t_rear_off - 5.0, x_back - r, y_a, yaw=180.0, z=Z_RAIL_DOOR, lift=hi)
     p.move(X_DOOR_REAR, y_a, until=t_rear_off + 5.0)
     p.wait(until=t_rear_off + 15.0, lift=lo)
-    p.wait(until=t_rear_off + 105.0)
+    p.wait(until=t_rear_off + 115.0)                       # 앞 캐리어가 프런트 자리를 비울 때까지 기다린다
     p.move(X_DOOR_FRONT, y_a, until=t_front_off + 10.0)
     p.wait(until=t_front_off + 105.0)
     p.wait(until=t_front_off + 120.0, lift=hi)
@@ -471,21 +472,28 @@ def door_carrier_path(side):
         ("line", X_DOOR_ON_REAR + 4.0, y_b),
     ]
     _creep(p, pts, t_rear_on - 25.0)
+    p.wait(until=t_rear_on - 6.0)
     p.move(X_DOOR_ON_REAR, y_b, until=t_rear_on + 5.0)
     p.wait(until=t_rear_on + 15.0, lift=lo)
-    p.wait(until=t_rear_on + 105.0)
+    p.wait(until=t_rear_on + 112.0)
     p.move(X_DOOR_ON_FRONT, y_b, until=t_front_on + 10.0)
     p.wait(until=t_front_on + 105.0)
     p.wait(until=t_front_on + 120.0, lift=hi)
     p.move(x_back + r, y_b, speed=0.5)
     p.arc(x_back + r, y_b - r, 90.0, speed=0.5)
     p.move(x_back, y_a + r, speed=0.5)
+    arrive = p.t + math.pi / 2 * r / 0.5
+    phase = (arrive - p.keys[0][0]) % TAKT                  # 앞 캐리어가 출발 자리를 떠난 뒤에 들어간다
+    if phase < 15.0:
+        p.wait(dur=15.0 - phase)
     p.arc(x_back - r, y_a + r, -90.0, speed=0.5)
     return p
 
 
 # ---------------------------------------------------------------- 부품 시각표
 T_PLACE = 62.0      # 로봇 공정에서 부품이 차량에 붙는 시각 (공정 진입 기준)
+T_PLACE_HEAD = 42.0 # 헤드라이닝
+T_PLACE_SEAT = 66.0 # 시트
 T_GRAB = 45.0       # 도어 탈거 로봇이 도어를 차량에서 떼는 시각
 T_HANG = 88.0       # 도어를 캐리어에 거는 시각
 T_UNHOOK = 30.0     # 도어 장착 로봇이 캐리어에서 도어를 떼는 시각
@@ -504,7 +512,7 @@ def bom():
         on[f"door_f{side}"] = [[-INF, t_trim(2) + T_GRAB], [t_foh(9) + T_PLACE, INF]]
         on[f"door_r{side}"] = [[-INF, t_trim(3) + T_GRAB], [t_foh(10) + T_PLACE, INF]]
     since("carpet", t_trim(6) + 60.0)
-    since("headliner", t_trim(7) + T_PLACE)
+    since("headliner", t_trim(7) + T_PLACE_HEAD)
     since("crashpad", t_trim(9) + T_PLACE)
     since("console", t_trim(10) + 60.0)
     since("windshield", t_trim(12) + T_PLACE)
@@ -517,10 +525,10 @@ def bom():
     for w in ("wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"):
         since(w, t_ch(13) + T_PLACE)
     since("seat_3", t_foh(2) + 70.0)
-    since("seat_2l", t_foh(3) + T_PLACE)
-    since("seat_2r", t_foh(3) + T_PLACE)
-    since("seat_fl", t_foh(4) + T_PLACE)
-    since("seat_fr", t_foh(4) + T_PLACE)
+    since("seat_2l", t_foh(3) + T_PLACE_SEAT)
+    since("seat_2r", t_foh(3) + T_PLACE_SEAT)
+    since("seat_fl", t_foh(4) + T_PLACE_SEAT)
+    since("seat_fr", t_foh(4) + T_PLACE_SEAT)
     since("steering", t_foh(6) + 60.0)
     return on
 

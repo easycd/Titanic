@@ -11,11 +11,13 @@ import numpy as np
 
 import mesh as M
 import plant as P
+import tasks as TK
 from asset import Asset
 
 BLUE, DARK, YEL = "paint_blue", "steel_dark", "safety_yellow"
 JACK_X = (1.00, -1.05)        # 차체를 받치는 지점 (차량 기준 x)
 JACK_Z = 0.24                 # 로커 하단 높이 (차량 기준)
+AGV_JACK_X = (0.50, -0.55)    # 차체 AGV 의 받침 위치. 행거 암이 드는 자리(JACK_X)와 어긋나게 둔다
 KIT_X = P.CAR_TAIL - 0.66     # 키트 카트 중심 (차량 기준 x)
 
 
@@ -55,7 +57,7 @@ def agv_body():
     p = a.part()
     _agv_shell(p, 4.3, 1.6, 0.30)
     top = P.Z_TRIM + JACK_Z
-    for jx in JACK_X:
+    for jx in AGV_JACK_X:
         p.add(M.box(0.30, 2.06, 0.08, DARK, 0.01, at=(jx, 0, 0.34)))
         for sy in (1, -1):
             p.add(M.box(0.16, 0.14, top - 0.38 - 0.02, YEL, 0.01, at=(jx, sy * 0.955, (top - 0.02 + 0.38) / 2)))
@@ -96,10 +98,22 @@ def agv_marriage():
     pl = a.part("pallet", "stage", joint=dict(type="prismatic", axis=(0, 0, 1), lo=0, hi=MARRIAGE_STROKE / 2))
     for sx in (-1.2, 1.2):
         pl.add(M.box(0.30, 0.70, 0.22, "chrome", 0.01, at=(sx, 0, 0.47)))
-    pl.add(M.box(4.3, 1.66, 0.06, YEL, 0.01, at=(0, 0, top - 0.06)))
-    for sx in (-0.9, 0.0, 0.9):
+    # 팔레트는 사다리 틀이다. 체결 로봇이 밑에서 볼트에 닿도록 받침 사이를 비운다.
+    rest = MARRIAGE_REST
+    for sy in (-0.30, 0.30):
+        pl.add(M.box(4.2, 0.10, 0.06, YEL, 0.01, at=(0, sy, rest + 0.115)))
+    for sx in (-0.9, 0.0, 0.9):                              # 배터리 받침
+        pl.add(M.box(0.10, 1.40, 0.056, YEL, 0.01, at=(sx, 0, top - 0.032)))
         for sy in (-0.6, 0.6):
-            pl.add(M.box(0.16, 0.16, 0.03, "rubber", at=(sx, sy, top - 0.015)), hull=False)
+            pl.add(M.box(0.10, 0.14, 0.004, "rubber", at=(sx, sy, top - 0.002)), hull=False)
+    for sx in (-P.WHEELBASE / 2, P.WHEELBASE / 2):          # 서브프레임 받침
+        pl.add(M.box(0.12, 0.90, 0.076, YEL, 0.01, at=(sx, 0, rest + 0.183)))
+    lx, ly, lz = TK.PALLET_LOCATOR                           # 정렬 로봇이 누르는 기준 블록
+    for sx in (-lx, lx):
+        for sy in (-ly, ly):
+            pl.add(M.box(0.12, 0.12, 0.12, "steel", 0.01, at=(sx, sy, rest + lz)))
+            pl.add(M.box(0.10, abs(sy) - 0.30, 0.05, YEL, at=(sx, (abs(sy) + 0.30) / 2 * (1 if sy > 0 else -1) - 0.03 * (1 if sy > 0 else -1), rest + 0.11)),
+                   hull=False)
     return a
 
 
@@ -204,17 +218,19 @@ def hanger_tire():
     _belts(a, [(1.4, 0.5), (1.4, -0.5), (-1.4, 0.5), (-1.4, -0.5)])
     f = a.part("frame", "trolley", joint=dict(type="prismatic", axis=(0, 0, 1), lo=-10, hi=10))
     zc = FRAME_TOP - 0.08
+    xp = xc + 0.45                                           # 기둥은 휠보다 바깥에 세워 도어 개구부 옆을 비운다
     for sy in (-0.95, 0.95):
-        f.add(M.box(2 * xc + 0.3, 0.12, 0.16, "safety_orange", 0.02, at=(0, sy, zc)))
-    for sx in (xc, -xc):
+        f.add(M.box(2 * xp + 0.3, 0.12, 0.16, "safety_orange", 0.02, at=(0, sy, zc)))
+    for sx in (xp, -xp):
         f.add(M.box(0.16, 4.3, 0.14, "safety_orange", 0.02, at=(sx, 0, zc)))
     f.add(M.box(2.6, 1.2, 0.10, DARK, 0.02, at=(0, 0, zc + 0.02)))
     for side, sy in (("l", 1), ("r", -1)):
         arm = a.part(f"arm_{side}", "frame", joint=dict(type="prismatic", axis=(0, 1, 0), lo=-open_y, hi=open_y))
         y = sy * 1.32
         for sx in (xc, -xc):
-            arm.add(M.box(0.12, 0.10, zc - 0.02, "safety_orange", 0.015, at=(sx, y, (zc + 0.02) / 2 + 0.02)))
-            arm.add(M.box(0.66, 0.10, 0.07, "safety_orange", 0.01, at=(sx, y, 0.075)))
+            sp = sx + (0.45 if sx > 0 else -0.45)
+            arm.add(M.box(0.12, 0.10, zc - 0.02, "safety_orange", 0.015, at=(sp, y, (zc + 0.02) / 2 + 0.02)))
+            arm.add(M.box(0.33 + 0.51, 0.10, 0.07, "safety_orange", 0.01, at=((sx + sp) / 2 - (0.135 if sx > 0 else -0.135), y, 0.075)))
             for dx in (-0.27, 0.27):
                 arm.add(M.cyl(0.035, 0.66, "steel", seg=10, axis="y", at=(sx + dx, y - sy * 0.33, 0.060)))
     return a

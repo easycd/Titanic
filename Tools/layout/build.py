@@ -7,19 +7,28 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import equip as E
 import plant as P
 import facility as S
+import tasks as TK
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
 def build():
+    tracks = P.tracks()
+    robots = E.robots()
+    fixtures, errors = TK.build(robots, tracks["vehicle"]["keys"])
+    E.FIXTURES[:] = fixtures
+    for e in errors:
+        print("로봇 프로그램 오류:", e)
     return dict(
         meta=dict(takt=P.TAKT, pitch=P.PITCH, line_speed=P.V_LINE, unit="m", up="z"),
         building=S.building(),
         exits=S.exits(),
         zones=S.zones(),
         stations=P.stations(),
-        tracks=P.tracks(),
-        robots=E.robots(),
+        tracks=tracks,
+        robots=robots,
+        fixtures=fixtures,
+        h_track=E.H_TRACK,
         robot_spec=E.ROBOT_SPEC,
         fences=[list(f) for f in E.fences()[0]],
         workers=E.workers(),

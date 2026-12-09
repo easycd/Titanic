@@ -116,6 +116,18 @@ def carrier_instances(layout, assets, t, only=None):
     return insts
 
 
+def steady_time(layout):
+    """모든 캐리어가 주기 운행에 들어간 시각. 경로가 주기 함수라서 0 부터 정상 상태다."""
+    return 0.0
+
+
+def vehicle_root(layout, i, t):
+    tr = layout["tracks"]["vehicle"]
+    tau = fleet_time(t, i, layout["meta"]["takt"], tr["t_start"], tr["period"])
+    x, y, z, yaw, _, _ = sample(tr["keys"], tau)
+    return pose_matrix(x, y, z, yaw)
+
+
 def vehicle_instances(layout, assets, t):
     takt = layout["meta"]["takt"]
     tr = layout["tracks"]["vehicle"]
@@ -136,9 +148,6 @@ def vehicle_instances(layout, assets, t):
     return insts
 
 
-READY = (0.0, -35.0, -20.0, 0.0, 55.0, 0.0)     # 로봇 대기 자세
-
-
 def robot_base_x(r, t):
     tr = r["track"]
     if tr is None:
@@ -150,24 +159,37 @@ def robot_base_x(r, t):
     elif tau < b:
         f = (tau - a) / tr["t_track"]
     else:
-        f = max(0.0, 1.0 - (tau - b) / 18.0)
+        f = max(0.0, 1.0 - (tau - b) / tr["t_return"])
     return r["x"] + tr["dir"] * tr["length"] * f
 
 
-def robot_joints(r, t):
-    prog = r.get("program")
-    if not prog:
-        return READY
-    tau = (t - r["track"]["t_in"]) % r["track"]["period"] if r["track"] else (t - prog["t_in"]) % prog["period"]
-    keys = prog["keys"]
+def robot_tau(layout, r, t):
+    """공정에 차량이 들어온 뒤 지난 시간."""
+    period = r["program"]["period"]
+    return (t - r["t_in"]) % period
+
+
+def robot_joints(r, tau):
+    """프로그램 키 사이를 선형으로 잇는다. 키는 이미 가감속이 들어간 표본이다."""
+    keys = r["program"]["keys"]
     if tau <= keys[0][0]:
         return keys[0][1:7]
     for a, b in zip(keys, keys[1:]):
         if a[0] <= tau <= b[0]:
             f = (tau - a[0]) / max(b[0] - a[0], 1e-9)
-            f = f * f * (3 - 2 * f)
             return [a[k] + (b[k] - a[k]) * f for k in range(1, 7)]
     return keys[-1][1:7]
+
+
+def _m34(v):
+    m = np.eye(4)
+    m[:3, :] = np.asarray(v, float).reshape(3, 4)
+    return m
+
+
+def _between(tau, a, b):
+    """주기를 넘어가는 구간도 다룬다."""
+    return a <= tau < b if a <= b else (tau >= a or tau < b)
 
 
 def robot_instances(layout, assets, t):
@@ -176,22 +198,60 @@ def robot_instances(layout, assets, t):
         asset = assets[f"robot_{r['model']}"]
         x = robot_base_x(r, t)
         g = f"robot:{r['id']}"
+        tag = ("robot", r["id"])
         if r["mount"] == "gantry":
             root = M.xform((x, r["y"], r["z"]), M.rot("z", r["yaw"]) @ M.rot("x", 180.0))
         else:
             root = pose_matrix(x, r["y"], r["z"], r["yaw"])
-        q = robot_joints(r, t)
-        joints = {f"j{k + 1}": q[k] for k in range(6)}
-        worlds = part_worlds(asset, root, joints=joints)
+        tau = robot_tau(layout, r, t)
+        q = robot_joints(r, tau)
+        worlds = part_worlds(asset, root, joints={f"j{k + 1}": q[k] for k in range(6)})
         for p in asset.parts:
-            insts.append(Inst(g, asset.name, p.name, worlds[p.name], 1.0, ("robot", r["id"])))
-        tool = f"tool_{r['tool']}"
-        if tool in assets:
-            insts.append(Inst(g, tool, "body", worlds["j6"], 1.0, ("robot", r["id"])))
-        if r["track"] is not None and r["mount"] != "gantry" and "robot_carriage" in assets:
-            base_z = layout.get("h_track", 0.30)
-            insts.append(Inst(g, "robot_carriage", "body", pose_matrix(x, r["y"], base_z, r["yaw"]), 1.0,
-                              ("robot", r["id"])))
+            insts.append(Inst(g, asset.name, p.name, worlds[p.name], 1.0, tag + (p.name,)))
+        insts.append(Inst(g, f"tool_{r['tool']}", "body", worlds["j6"], 1.0, tag + ("tool",)))
+        for e in r["extras"]:
+            insts.append(Inst(g, e["asset"], "body", pose_matrix(x, r["y"], e["z"], r["yaw"]), 1.0, tag + ("base",)))
+        for pl in r["payload"]:
+            if _between(tau, pl["t_on"], pl["t_off"]):
+                insts.append(Inst(g, pl["asset"], "body", worlds["j6"] @ _m34(pl["grip"]), 1.0,
+                                  ("held", r["id"], pl["asset"])))
+            elif pl["stage"] is not None and _between(tau, pl["stage_from"], pl["t_on"]):
+                insts.append(Inst(f"staged:{r['id']}", pl["asset"], "body", _m34(pl["stage"]), 1.0,
+                                  ("staged", r["id"], pl["asset"])))
+    return insts
+
+
+WALK_BACK = 1.2      # 작업자가 공정 시작점으로 돌아가는 속도 (m/s)
+
+
+def worker_pose(w, t):
+    """작업자의 (x, y, yaw, 상태). 이동 라인에서는 차량을 따라 걷고 남는 시간에 돌아온다."""
+    wk = w["walk"]
+    if not wk:
+        return w["x"], w["y"], w["yaw"], w["pose"]
+    tau = (t - wk["t_in"]) % wk["period"]
+    dist = wk["speed"] * wk["t_work"]
+    a, b = wk["t_start"], wk["t_start"] + wk["t_work"]
+    if tau < a:
+        return w["x"], w["y"], w["yaw"], "idle"
+    if tau < b:
+        return w["x"] + wk["dir"] * dist * (tau - a) / wk["t_work"], w["y"], w["yaw"], "work"
+    f = 1.0 - (tau - b) * WALK_BACK / max(dist, 1e-6)
+    if f <= 0.0:
+        return w["x"], w["y"], w["yaw"], "idle"
+    return w["x"] + wk["dir"] * dist * f, w["y"], 90.0 - 90.0 * wk["dir"] + 180.0, "walk"
+
+
+def worker_instances(layout, assets, t):
+    insts = []
+    for w in layout["workers"]:
+        x, y, yaw, state = worker_pose(w, t)
+        if "worker" in assets:
+            a = assets["worker"]
+            root = pose_matrix(x, y, 0.0, yaw)
+            for part in a.parts:
+                insts.append(Inst("worker:" + w["id"], "worker", part.name, root @ a.world(part.name), 1.0,
+                                  ("worker", w["id"], state)))
     return insts
 
 

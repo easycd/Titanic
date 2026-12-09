@@ -529,3 +529,42 @@ def grid_hulls(points, cell=(0.6, 0.5, 0.5), min_pts=4):
             _, _, vt = np.linalg.svd(g - c)
             out.append(np.vstack([g + vt[-1] * 0.01, g - vt[-1] * 0.01]))
     return out
+
+
+def poly_hulls(verts, polys, cell=(0.4, 0.45, 0.35), thickness=0.03):
+    """판 형상의 충돌체. 면을 격자 칸으로 나누고 칸 안에서 이어진 면끼리 묶어, 두께를 준 점 묶음을 돌려준다.
+    개구부 맞은편 테두리가 한 덩어리로 묶여 구멍이 막히는 일을 줄인다."""
+    verts = np.asarray(verts, float)
+    nrm = np.zeros_like(verts)
+    for p in polys:
+        fn = np.cross(verts[p[1]] - verts[p[0]], verts[p[2]] - verts[p[0]])
+        for i in p:
+            nrm[i] += fn
+    ln = np.linalg.norm(nrm, axis=1, keepdims=True)
+    nrm = nrm / np.where(ln > 1e-12, ln, 1.0)
+    lo = verts[sorted({i for p in polys for i in p})].min(axis=0)
+    cells = {}
+    for p in polys:
+        key = tuple(np.floor((verts[list(p)].mean(axis=0) - lo) / np.asarray(cell, float)).astype(int))
+        cells.setdefault(key, []).append(p)
+    out = []
+    for group in cells.values():
+        parent = {}
+
+        def find(i):
+            while parent.setdefault(i, i) != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        for p in group:
+            r = find(p[0])
+            for i in p[1:]:
+                parent[find(i)] = r
+        comps = {}
+        for p in group:
+            comps.setdefault(find(p[0]), set()).update(p)
+        for idx in comps.values():
+            idx = sorted(idx)
+            out.append(np.vstack([verts[idx], verts[idx] - nrm[idx] * thickness]))
+    return out

@@ -10,15 +10,18 @@ CATALOG = {
     "rack_pallet": (2.7, 1.1, 4.5),
     "workbench": (1.6, 0.7, 0.9),
     "cabinet_tool": (0.9, 0.5, 1.8),
-    "robot_controller": (0.8, 0.6, 1.4),
+    "robot_controller": (0.6, 0.8, 1.4),
     "andon_board": (1.8, 0.2, 0.7),
     "kit_cart": (0.8, 1.6, 1.1),
-    "pallet_headliner": (3.2, 1.7, 1.2),
-    "pallet_crashpad": (2.0, 1.2, 1.4),
-    "stand_glass": (1.8, 1.2, 1.5),
-    "pallet_fem": (2.2, 1.2, 1.3),
-    "conveyor_wheel": (3.0, 1.0, 1.0),
-    "pallet_seat": (1.4, 1.2, 1.3),
+    "feeder_headliner": (2.7, 1.3, 1.95),
+    "stand_crashpad": (0.7, 1.9, 1.25),
+    "stand_glass_f": (1.2, 1.5, 1.75),
+    "stand_glass_r": (0.8, 1.4, 1.75),
+    "stand_fem": (0.7, 0.9, 1.5),
+    "conveyor_wheel": (1.4, 0.8, 0.7),
+    "stand_seat": (0.7, 0.6, 0.52),
+    "gantry_headliner": (7.2, 7.4, 5.6),
+    "robot_riser_50": (0.6, 0.6, 0.5),
     "stand_battery": (3.0, 1.9, 0.9),
     "stand_pe_module": (2.0, 1.4, 1.0),
     "jib_crane": (0.6, 0.6, 4.5),
@@ -120,8 +123,8 @@ def zones():
     add("AGV-KIT-N", 20.0, P.Y_FOH_RET - 0.8, 168.0, P.Y_FOH_RET + 0.8, "agv", blue)
     add("AMR-W", 6.5, 20.5, 9.5, 92.0, "agv", blue)
     add("AMR-E", 162.5, 2.0, 165.5, 72.0, "agv", blue)
-    add("AMR-TRIM-S", 9.5, 36.9, 162.5, 38.9, "agv", blue)
-    add("AMR-CH-S", 9.5, 55.0, 100.0, 56.6, "agv", blue)
+    add("AMR-TRIM-S", 9.5, 33.6, 162.5, 35.6, "agv", blue)
+    add("AMR-CH-S", 9.5, 53.0, 100.0, 54.6, "agv", blue)
     add("ASRS", 26.0, 3.0, 92.0, 16.0, "storage")
     add("KIT", 94.0, 2.5, 150.0, 16.5, "kit")
     add("KIT-FOH", 167.0, 74.0, 178.0, 88.0, "kit")
@@ -133,6 +136,10 @@ def zones():
     for c in E.robot_cells():
         add("CELL-" + c["id"], c["x0"], c["y0"], c["x1"], c["y1"], "robot_cell", (230, 150, 0))
     return z
+
+
+def track_asset(seg):
+    return f"robot_track_{int(seg['width'] * 100)}_{int(round((seg['x1'] - seg['x0']) * 100))}"
 
 
 def _rect(x, y, lx, ly, yaw):
@@ -173,30 +180,36 @@ def props():
         cell = next(c for c in E.robot_cells() if c["x0"] - 0.1 <= ln["xs"](E.station_index(r["station"])) <= c["x1"] + 0.1
                     and c["line"] == E.line_of(r["station"]))
         north = r["y"] >= ln["y"]
-        y = cell["y1"] + 0.55 if north else cell["y0"] - 0.55
+        y = cell["y1"] + 0.40 if north else cell["y0"] - 0.40
         k = sum(1 for p in out if p["asset"] == "robot_controller" and p["tag"] == r["station"] and (p["y"] > ln["y"]) == north)
-        xc = ln["xs"](E.station_index(r["station"]))
-        add("robot_controller", xc - 2.4 + 1.0 * k, y, -90.0 if north else 90.0, tag=r["station"])
+        x = ln["xs"](E.station_index(r["station"])) - 2.4 + 1.0 * k
+        if E.line_of(r["station"]) == "foh" and not north and 106.0 < x < 124.6:
+            x = 125.2 + 1.0 * k                            # 섀시 서브 라인 작업대를 피한다
+        add("robot_controller", x, y, 90.0 if north else -90.0, tag=r["station"])
 
-    t = P.trim_x
-    add("pallet_headliner", t(7), P.Y_TRIM - 5.1, 0.0, tag="T07")
-    add("pallet_crashpad", t(9) + 0.9, P.Y_TRIM - 5.5, 0.0, tag="T09")
-    add("stand_glass", t(12) + 0.1, P.Y_TRIM - 5.3, 0.0, tag="T12")
-    add("stand_glass", t(13) - 0.8, P.Y_TRIM - 5.3, 0.0, tag="T13")
     c = P.ch_x
-    add("pallet_fem", c(10) - 2.6, P.Y_CH - 3.6, 0.0, tag="C10")
     for sy in (1, -1):
-        for dx in (1.62, -1.62):
-            add("conveyor_wheel", c(13) + dx, P.Y_CH + sy * 4.75, 90.0, tag="C13")
         add("assist_arm", c(11) - 1.5, P.Y_CH + sy * 2.9, tag="C11")
         add("assist_arm", c(12) + 1.5, P.Y_CH + sy * 2.9, tag="C12")
     f = P.foh_x
     for sy in (1, -1):
-        add("pallet_seat", f(3) - 0.2, P.Y_FOH + sy * 5.5, 0.0, tag="F03")
-        add("pallet_seat", f(4) + 0.6, P.Y_FOH + sy * 5.5, 0.0, tag="F04")
         add("fill_station", f(8), P.Y_FOH + sy * 3.1, 90.0 * -sy, tag="F08")
     add("assist_arm", f(2) - 2.9, P.Y_FOH + 2.9, tag="F02")
     add("vision_gate", P.X_F0 + 10 * P.PITCH + 0.6, P.Y_FOH, 0.0, tag="F11")
+
+    # 로봇이 부품을 집는 거치대, 주행축, 받침대
+    for fx in E.FIXTURES:
+        add(fx["asset"], fx["x"], fx["y"], fx["yaw"], tag=fx["tag"])
+    for seg in E.track_segments():
+        name = track_asset(seg)
+        CATALOG[name] = (seg["x1"] - seg["x0"], seg["width"] + 0.3, 0.3)
+        add(name, (seg["x0"] + seg["x1"]) / 2, seg["y"], 0.0 if seg["cable"] < 0 else 180.0, tag="TRACK")
+    for r in E.robots():
+        if r["mount"] == "fixed":
+            add("robot_riser_50", r["x"], r["y"], r["yaw"], tag=r["station"])
+        if r["mount"] == "gantry":
+            add("gantry_headliner", r["x"] + r["track"]["dir"] * r["track"]["length"] / 2, P.Y_TRIM, 0.0,
+                tag=r["station"])
 
     # 섀시 모듈 서브 라인
     add("stand_battery", 110.0, P.Y_SUB + 2.05, 0.0, tag="SUB")

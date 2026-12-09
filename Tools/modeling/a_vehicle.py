@@ -8,6 +8,7 @@ import numpy as np
 
 import mesh as M
 import plant as P
+import tasks as TK
 from asset import Asset, hull_of
 
 XC = P.WHEELBASE / 2          # 축 위치
@@ -105,9 +106,15 @@ def _tag(xm, t, side):
         return "bumper_f"
     if xm < -XC - R_ARCH and t <= 3:
         return "bumper_r"
+    if t <= 1 and not X_FLOOR[0] < xm < X_FLOOR[1]:
+        return "open"                                      # 구동 모듈이 올라오는 자리는 밑이 뚫려 있다
     if t <= 2:
         return "body:under"
     return "body"
+
+
+X_FLOOR = (-1.22, 1.15)       # 낮은 실내 바닥의 앞뒤 끝
+Z_REAR_FLOOR = 0.70           # 3열과 적재 공간 바닥 높이
 
 
 def body_cage():
@@ -216,7 +223,7 @@ def chassis():
     for xc, sign in ((XC, 1), (-XC, -1)):
         p.add(M.box(0.95, 1.10, 0.09, "steel_dark", 0.02, at=(xc, 0, 0.27)))                 # 서브프레임
         p.add(M.cyl(0.19, 0.44, "aluminum", seg=20, axis="y", at=(xc, 0, 0.44), bevel=0.02))   # 모터
-        p.add(M.box(0.36, 0.40, 0.13, "aluminum", 0.02, at=(xc + sign * 0.02, 0, 0.67)))     # 인버터
+        p.add(M.box(0.36, 0.40, 0.07, "aluminum", 0.02, at=(xc + sign * 0.02, 0, 0.645)))    # 인버터
         p.add(M.cyl(0.03, 1.56, "steel", seg=10, axis="y", at=(xc, 0, P.WHEEL_R)), hull=False)  # 구동축
         for sy in (1, -1):
             p.add(M.cyl(0.20, 0.03, "steel", seg=24, axis="y", at=(xc, sy * 0.70, P.WHEEL_R)), hull=False)
@@ -231,18 +238,19 @@ def chassis():
 
 
 def seat(kind):
-    """시트. 원점은 바닥 중심, +X 가 앞."""
+    """시트. 원점은 바닥 중심, +X 가 앞. 3열은 바닥이 높아 등받이가 낮다."""
     width = {"front": 0.56, "second": 0.58, "third": 1.24}[kind]
+    hb = 0.46 if kind == "third" else 0.66
     a = Asset(f"gv90_seat_{kind}")
     p = a.part()
     p.add(M.box(0.50, width * 0.86, 0.10, "plastic_black", 0.02, at=(0, 0, 0.07)))
     p.add(M.box(0.54, width, 0.15, "leather", 0.05, at=(0.02, 0, 0.21)))
-    back = M.box(0.14, width, 0.66, "leather", 0.05).turn(pitch=-14.0).move(-0.27, 0, 0.56)
+    back = M.box(0.14, width, hb, "leather", 0.05).turn(pitch=-14.0).move(-0.27 + (0.66 - hb) * 0.12, 0, 0.23 + hb / 2)
     p.add(back)
     n_head = 3 if kind == "third" else 1
     for k in range(n_head):
         y = 0.0 if n_head == 1 else (k - 1) * 0.40
-        p.add(M.box(0.11, 0.24, 0.18, "leather", 0.04).turn(pitch=-10.0).move(-0.37, y, 0.99))
+        p.add(M.box(0.11, 0.24, 0.18, "leather", 0.04).turn(pitch=-10.0).move(-0.37 + (0.66 - hb) * 0.2, y, 0.33 + hb))
     if kind != "third":
         for sy in (1, -1):
             p.add(M.box(0.34, 0.06, 0.07, "leather", 0.02, at=(-0.06, sy * (width / 2 + 0.01), 0.42)), hull=False)
@@ -291,28 +299,35 @@ def vehicle_assets():
     out = []
     comps = []
 
-    def emit(name, m, origin=(0.0, 0.0, 0.0), hull_cell=(0.55, 0.5, 0.45), step=None, hull_src=None):
+    def emit(name, m, origin=(0.0, 0.0, 0.0), hull_cell=(0.55, 0.5, 0.45), skin=None):
+        """skin=(면 선택 함수, 두께) 를 주면 충돌체를 바깥 면에서 만든다."""
         m.move(-origin[0], -origin[1], -origin[2])
         a = Asset(f"gv90_{name}")
         p = a.part()
         p.add(m, hull=False)
-        src = m.v if hull_src is None else hull_src - np.asarray(origin)
-        for g in M.grid_hulls(src, hull_cell):
+        if skin is None:
+            groups = M.grid_hulls(m.v, hull_cell)
+        else:
+            sel = [q for q, t in zip(polys, tags) if skin[0](t)]
+            groups = [g - np.asarray(origin) for g in M.poly_hulls(verts, sel, hull_cell, skin[1])]
+        for g in groups:
             p.hulls.append(hull_of(g, 16))
         out.append(a)
         comps.append(dict(name=name, asset=a.name, pos=[round(float(c), 4) for c in origin], rpy=[0, 0, 0]))
         return a
 
-    def outer_pts(pick):
-        idx = sorted({i for p, t in zip(polys, tags) if pick(t) for i in p})
-        return verts[idx]
-
     is_body = lambda t: t.startswith("body")
     body = _panel(verts, polys, tags, is_body, 0.035, _body_mat)
     _lamps(body, "rear")
-    floor = M.box(4.0, 1.56, 0.02, "car_paint", at=(-0.1, 0, 0.385))      # 실내 바닥
-    body.add(floor)
-    emit("body", body, hull_src=outer_pts(is_body))
+    # 실내 바닥. 뒤 구동 모듈 위는 한 단 높고, 앞 구동 모듈 위(후드 밑)는 비어 있다.
+    floors = [M.box(X_FLOOR[1] - X_FLOOR[0], 1.56, 0.02, "car_paint", at=((X_FLOOR[0] + X_FLOOR[1]) / 2, 0, 0.385)),
+              M.box(X_FLOOR[0] + 2.1, 1.20, 0.02, "car_paint", at=((X_FLOOR[0] - 2.1) / 2, 0, Z_REAR_FLOOR)),
+              M.box(0.02, 1.20, Z_REAR_FLOOR - 0.385, "car_paint", at=(X_FLOOR[0], 0, (Z_REAR_FLOOR + 0.385) / 2))]
+    for f in floors:
+        body.add(f)
+    a = emit("body", body, hull_cell=(0.4, 0.45, 0.35), skin=(is_body, 0.035))
+    for f in floors[:2]:
+        a.parts[0].hulls.append(hull_of(f.v))
 
     for end, x0, x1 in (("f", *X_DOOR_F), ("r", *X_DOOR_R)):
         for side, sy in (("l", 1), ("r", -1)):
@@ -322,16 +337,15 @@ def vehicle_assets():
                            lambda t: "car_paint" if "#in" not in t else "car_interior")
             glass = _panel(verts, polys, tags, lambda t: pick(t) and ":glass" in t, 0.008, lambda t: "glass_dark")
             panel.add(glass)
-            emit(key, panel, origin=((x0 + x1) / 2, sy * 0.95, 0.75), hull_cell=(0.6, 0.3, 0.5),
-                 hull_src=outer_pts(pick))
+            emit(key, panel, origin=((x0 + x1) / 2, sy * 0.95, 0.75), hull_cell=(0.6, 0.4, 0.5), skin=(pick, 0.10))
 
     for key, mat, th in (("windshield", "glass_dark", 0.008), ("glass_rear", "glass_dark", 0.008),
                          ("glass_qtr", "glass_dark", 0.008)):
         pick = lambda t, key=key: t.split("#")[0] == key
-        emit(key, _panel(verts, polys, tags, pick, th, lambda t, mat=mat: mat), hull_src=outer_pts(pick))
+        emit(key, _panel(verts, polys, tags, pick, th, lambda t, mat=mat: mat), skin=(pick, th))
     for key in ("bumper_f", "bumper_r"):
         pick = lambda t, key=key: t.split("#")[0] == key
-        emit(key, _panel(verts, polys, tags, pick, 0.03, lambda t: "car_paint"), hull_src=outer_pts(pick))
+        emit(key, _panel(verts, polys, tags, pick, 0.03, lambda t: "car_paint"), skin=(pick, 0.03))
     pick = lambda t: t.split("#")[0] == "fem"
     fem = _panel(verts, polys, tags, pick, 0.03, lambda t: "car_trim")
     _lamps(fem, "front")
@@ -339,8 +353,9 @@ def vehicle_assets():
     emit("fem", fem, hull_cell=(0.6, 0.9, 0.6))
 
     simple = [
-        ("carpet", M.box(3.1, 1.50, 0.025, "fabric_grey", at=(-0.45, 0, 0.41))),
-        ("headliner", M.slab(2.55, 1.30, 0.025, 0.12, "headliner", at=(-0.93, 0, 1.70))),
+        ("carpet", M.box(X_FLOOR[1] - X_FLOOR[0] - 0.06, 1.50, 0.025, "fabric_grey",
+                         at=((X_FLOOR[0] + X_FLOOR[1]) / 2, 0, 0.41))),
+        ("headliner", M.slab(2.55, TK.HEADLINER["width"], TK.HEADLINER["t"], 0.12, "headliner", at=(-0.935, 0, TK.HEADLINER["z"]))),
         ("console", M.box(1.15, 0.26, 0.34, "car_interior", 0.04, at=(0.30, 0, 0.58))),
     ]
     for name, m in simple:
@@ -354,7 +369,7 @@ def vehicle_assets():
     for name, kind, x, y in (("seat_fl", "front", 0.22, 0.43), ("seat_fr", "front", 0.22, -0.43),
                              ("seat_2l", "second", -0.78, 0.44), ("seat_2r", "second", -0.78, -0.44),
                              ("seat_3", "third", -1.78, 0.0)):
-        comps.append(dict(name=name, asset=f"gv90_seat_{kind}", pos=[x, y, 0.42 if kind != "third" else 0.47],
+        comps.append(dict(name=name, asset=f"gv90_seat_{kind}", pos=[x, y, 0.42 if kind != "third" else Z_REAR_FLOOR + 0.035],
                           rpy=[0, 0, 0]))
     for name, x, y in (("wheel_fl", XC, P.TRACK_W / 2), ("wheel_fr", XC, -P.TRACK_W / 2),
                        ("wheel_rl", -XC, P.TRACK_W / 2), ("wheel_rr", -XC, -P.TRACK_W / 2)):
@@ -367,5 +382,10 @@ def vehicle_assets():
     return out
 
 
+_CACHE = []
+
+
 def assets():
-    return vehicle_assets()
+    if not _CACHE:
+        _CACHE.extend(vehicle_assets())
+    return _CACHE
