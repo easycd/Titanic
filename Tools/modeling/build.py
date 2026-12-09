@@ -1,0 +1,64 @@
+"""모델을 만들어 GLB 와 assets.json, 미리보기를 내보낸다.
+
+    python Tools/modeling/build.py [에셋 이름 일부 ...]
+"""
+import importlib
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "layout"))
+
+import gltf
+import render
+
+MODULES = ["a_robots", "a_vehicle", "a_carriers"]
+OUT_GLB = os.path.join(ROOT, "SourceArt", "Models")
+OUT_PREVIEW = os.path.join(ROOT, "Docs", "previews")
+OUT_JSON = os.path.join(ROOT, "Content", "Data", "assets.json")
+
+
+def collect(filters=()):
+    assets = []
+    for name in MODULES:
+        for a in importlib.import_module(name).assets():
+            if not filters or any(f in a.name for f in filters):
+                assets.append(a)
+    return assets
+
+
+def main():
+    filters = [a for a in sys.argv[1:] if not a.startswith("-")]
+    preview = "--no-preview" not in sys.argv
+    os.makedirs(OUT_GLB, exist_ok=True)
+    os.makedirs(OUT_PREVIEW, exist_ok=True)
+    assets = collect(filters)
+    table = {}
+    if filters and os.path.exists(OUT_JSON):
+        table = json.load(open(OUT_JSON, encoding="utf-8"))
+    for a in assets:
+        d = a.describe()
+        for p, pd in zip(a.parts, d["parts"]):
+            if len(p.mesh.tri):
+                gltf.write_glb(os.path.join(OUT_GLB, pd["mesh"] + ".glb"), p.mesh, pd["mesh"])
+        table[a.name] = d
+        if preview:
+            render.turntable(a, os.path.join(OUT_PREVIEW, a.name + ".png"))
+        tris = sum(len(p.mesh.tri) for p in a.parts)
+        size = [round(float(h - l), 2) for l, h in zip(*a.bounds())]
+        print(f"{a.name:28s} 파트 {len(a.parts):2d}  삼각형 {tris:6d}  크기 {size}")
+    with open(OUT_JSON, "w", encoding="utf-8") as f:
+        json.dump(table, f, ensure_ascii=False, separators=(",", ":"))
+    if not filters:                                        # 검사와 미리보기에서 다시 쓰는 캐시
+        import pickle
+        cache = os.path.join(ROOT, "Intermediate", "modeling")
+        os.makedirs(cache, exist_ok=True)
+        with open(os.path.join(cache, "assets.pkl"), "wb") as f:
+            pickle.dump({a.name: a for a in assets}, f)
+
+
+if __name__ == "__main__":
+    main()

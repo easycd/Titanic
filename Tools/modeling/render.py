@@ -1,0 +1,137 @@
+"""미리보기 렌더러. 모델을 눈으로 확인하는 용도이며 언리얼 화면과는 다르다."""
+import ctypes
+import os
+import subprocess
+
+import numpy as np
+from PIL import Image
+
+import materials
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_LIB = None
+
+
+def _lib():
+    global _LIB
+    if _LIB is None:
+        cache = os.environ.get("TITANIC_CACHE", os.path.join(_HERE, "..", "..", "Intermediate", "modeling"))
+        os.makedirs(cache, exist_ok=True)
+        so = os.path.join(cache, "raster.so")
+        src = os.path.join(_HERE, "raster.c")
+        if not os.path.exists(so) or os.path.getmtime(so) < os.path.getmtime(src):
+            subprocess.check_call(["gcc", "-O3", "-shared", "-fPIC", "-o", so, src, "-lm"])
+        _LIB = ctypes.CDLL(so)
+        _LIB.raster.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
+                                ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    return _LIB
+
+
+def look_at(eye, target, up=(0, 0, 1)):
+    eye, target, up = (np.asarray(a, float) for a in (eye, target, up))
+    f = target - eye
+    f /= np.linalg.norm(f)
+    s = np.cross(f, up)
+    s /= np.linalg.norm(s)
+    u = np.cross(s, f)
+    return np.stack([s, u, -f]), eye
+
+
+def render(items, eye, target, size=(1280, 800), fov=40.0, ortho=None, bg=(0.93, 0.94, 0.95), ss=2,
+           light=(-0.45, -0.6, 0.75)):
+    """items: (v, n, tri, mat) 목록. v 는 월드 좌표. ortho 를 주면 그 폭(m)의 직교 투영."""
+    w, h = size[0] * ss, size[1] * ss
+    rot, pos = look_at(eye, target)
+    opaque_t, opaque_c, blend_t, blend_c = [], [], [], []
+    ldir = np.asarray(light, float)
+    ldir /= np.linalg.norm(ldir)
+    for v, n, tri, mat in items:
+        if len(tri) == 0:
+            continue
+        cam = (v - pos) @ rot.T
+        depth = -cam[:, 2]
+        if ortho:
+            scale = w / ortho
+            sx = cam[:, 0] * scale + w / 2
+            sy = h / 2 - cam[:, 1] * scale
+        else:
+            f = (h / 2) / np.tan(np.radians(fov) / 2)
+            z = np.maximum(depth, 1e-3)
+            sx = cam[:, 0] / z * f + w / 2
+            sy = h / 2 - cam[:, 1] / z * f
+        scr = np.stack([sx, sy, depth], axis=1)
+        t = scr[tri]
+        ok = (depth[tri] > 0.05).all(axis=1)
+        nrm = n[tri].mean(axis=1)
+        ln = np.linalg.norm(nrm, axis=1, keepdims=True)
+        nrm = nrm / np.where(ln > 1e-9, ln, 1)
+        view = pos - v[tri].mean(axis=1)
+        view /= np.linalg.norm(view, axis=1, keepdims=True)
+        facing = (nrm * view).sum(axis=1)
+        nrm = np.where(facing[:, None] < 0, -nrm, nrm)
+        diff = np.clip(nrm @ ldir, 0, 1)
+        fill = np.clip(nrm @ np.array([0.5, 0.4, 0.3]), 0, 1)
+        shade = 0.38 + 0.52 * diff + 0.14 * fill
+        names = np.asarray(mat)
+        cols = np.zeros((len(tri), 4), np.float32)
+        for name in set(mat):
+            sel = names == name
+            base = np.asarray(materials.srgb(name))
+            spec = materials.PALETTE[name]
+            alpha = spec[3] if len(spec) > 3 else 1.0
+            emis = spec[4] if len(spec) > 4 else 0.0
+            sh = shade[sel][:, None] if emis == 0 else np.ones((sel.sum(), 1))
+            cols[sel, :3] = np.clip(base * sh, 0, 1)
+            cols[sel, 3] = alpha
+        t, cols = t[ok], cols[ok]
+        op = cols[:, 3] >= 0.999
+        opaque_t.append(t[op]); opaque_c.append(cols[op])
+        blend_t.append(t[~op]); blend_c.append(cols[~op])
+    color = np.empty((h, w, 3), np.float32)
+    color[:] = bg
+    depth = np.full((h, w), 1e9, np.float32)
+    lib = _lib()
+    for tl, cl, blend in ((opaque_t, opaque_c, 0), (blend_t, blend_c, 1)):
+        if not tl:
+            continue
+        t = np.ascontiguousarray(np.concatenate(tl).reshape(-1, 9), np.float32)
+        c = np.ascontiguousarray(np.concatenate(cl), np.float32)
+        if len(t):
+            lib.raster(t.ctypes.data, c.ctypes.data, len(t), color.ctypes.data, depth.ctypes.data, w, h, blend)
+    img = Image.fromarray((np.clip(color, 0, 1) * 255).astype(np.uint8))
+    if ss > 1:
+        img = img.resize(size, Image.LANCZOS)
+    return img
+
+
+def asset_items(asset, joints=None, at=None):
+    """에셋의 파트들을 월드 좌표 항목으로 바꾼다."""
+    items = []
+    for p in asset.parts:
+        if len(p.mesh.tri) == 0:
+            continue
+        m = asset.world(p.name, joints)
+        if at is not None:
+            m = at @ m
+        v = p.mesh.v @ m[:3, :3].T + m[:3, 3]
+        n = p.mesh.n @ m[:3, :3].T
+        items.append((v, n, p.mesh.tri, p.mesh.mat))
+    return items
+
+
+def turntable(asset, path, joints=None, size=(1400, 700)):
+    """에셋을 두 방향에서 본 미리보기 한 장."""
+    lo, hi = asset.bounds()
+    c = (lo + hi) / 2
+    r = float(np.linalg.norm(hi - lo)) / 2 + 1e-3
+    items = asset_items(asset, joints)
+    half = (size[0] // 2, size[1])
+    views = []
+    for az in (35.0, 215.0):
+        a = np.radians(az)
+        eye = c + np.array([np.cos(a), np.sin(a), 0.55]) * r * 2.6
+        views.append(render(items, eye, c, size=half, fov=38.0))
+    img = Image.new("RGB", size)
+    img.paste(views[0], (0, 0))
+    img.paste(views[1], (half[0], 0))
+    img.save(path)

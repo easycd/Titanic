@@ -484,12 +484,63 @@ def door_carrier_path(side):
     return p
 
 
+# ---------------------------------------------------------------- 부품 시각표
+T_PLACE = 62.0      # 로봇 공정에서 부품이 차량에 붙는 시각 (공정 진입 기준)
+T_GRAB = 45.0       # 도어 탈거 로봇이 도어를 차량에서 떼는 시각
+T_HANG = 88.0       # 도어를 캐리어에 거는 시각
+T_UNHOOK = 30.0     # 도어 장착 로봇이 캐리어에서 도어를 떼는 시각
+INF = 1e9
+
+
+def bom():
+    """차량 부품이 차량에 붙어 있는 시간 구간 (기준 차량 시각)."""
+    on = {}
+
+    def since(name, t):
+        on[name] = [[t, INF]]
+
+    on["body"] = [[-INF, INF]]
+    for side in "lr":
+        on[f"door_f{side}"] = [[-INF, t_trim(2) + T_GRAB], [t_foh(9) + T_PLACE, INF]]
+        on[f"door_r{side}"] = [[-INF, t_trim(3) + T_GRAB], [t_foh(10) + T_PLACE, INF]]
+    since("carpet", t_trim(6) + 60.0)
+    since("headliner", t_trim(7) + T_PLACE)
+    since("crashpad", t_trim(9) + T_PLACE)
+    since("console", t_trim(10) + 60.0)
+    since("windshield", t_trim(12) + T_PLACE)
+    since("glass_rear", t_trim(13) + T_PLACE)
+    since("glass_qtr", t_trim(14) + 60.0)
+    since("chassis", t_ch(3) + 40.0)
+    since("fem", t_ch(10) + T_PLACE)
+    since("bumper_f", t_ch(11) + 60.0)
+    since("bumper_r", t_ch(12) + 60.0)
+    for w in ("wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"):
+        since(w, t_ch(13) + T_PLACE)
+    since("seat_3", t_foh(2) + 70.0)
+    since("seat_2l", t_foh(3) + T_PLACE)
+    since("seat_2r", t_foh(3) + T_PLACE)
+    since("seat_fl", t_foh(4) + T_PLACE)
+    since("seat_fr", t_foh(4) + T_PLACE)
+    since("steering", t_foh(6) + 60.0)
+    return on
+
+
+def door_payload(side):
+    """도어 캐리어가 도어를 걸고 있는 구간 (캐리어 0번 시각). 프런트 도어는 두 대 뒤 차량의 것이다."""
+    s = side.lower()
+    return [
+        dict(asset=f"gv90_door_r{s}", slot="rear", t_on=t_trim(3) + T_HANG, t_off=t_foh(10) + T_UNHOOK),
+        dict(asset=f"gv90_door_f{s}", slot="front", t_on=t_trim(2) + 2 * TAKT + T_HANG,
+             t_off=t_foh(9) + 2 * TAKT + T_UNHOOK),
+    ]
+
+
 # ---------------------------------------------------------------- 묶음
 def tracks():
     veh = vehicle_path()
     out = {}
 
-    def add(tid, path, carrier, count=None, note=""):
+    def add(tid, path, carrier, count=None, payload=None):
         keys = path.cleaned()
         t0, t1 = keys[0][0], keys[-1][0]
         n, period = pool(t0, t1)
@@ -497,7 +548,8 @@ def tracks():
             if count < n:
                 raise ValueError(f"{tid}: {count}대로는 주기를 못 채움 (최소 {n})")
             n, period = count, count * TAKT
-        out[tid] = dict(id=tid, carrier=carrier, count=n, period=period, t_start=t0, keys=keys, note=note)
+        out[tid] = dict(id=tid, carrier=carrier, count=n, period=period, t_start=t0, keys=keys,
+                        payload=payload or [])
 
     add("vehicle", veh, "gv90")
     add("trim_agv", trim_agv_path(veh), "agv_body")
@@ -506,8 +558,13 @@ def tracks():
     add("foh_hanger", foh_hanger_path(veh), "hanger_tire")
     add("park_front", parking_robot_path(veh, WHEELBASE / 2), "parking_robot")
     add("park_rear", parking_robot_path(veh, -WHEELBASE / 2), "parking_robot")
-    add("marriage_agv", marriage_agv_path(veh), "agv_marriage")
+    mp = marriage_agv_path(veh)
+    t_loaded = next(k[0] for k in mp.keys if abs(k[1] - 122.0) < 1e-6 and abs(k[2] - Y_SUB) < 1e-6) + 40.0
+    add("marriage_agv", mp, "agv_marriage",
+        payload=[dict(asset="gv90_chassis", slot="pallet", t_on=t_loaded, t_off=INF),
+                 dict(asset="gv90_chassis", slot="pallet", t_on=-INF, t_off=t_ch(3) + 40.0)])
     add("foh_kit_agv", foh_kit_agv_path(), "agv_kit")
-    add("door_r", door_carrier_path("R"), "door_carrier_r")
-    add("door_l", door_carrier_path("L"), "door_carrier_l")
+    add("door_r", door_carrier_path("R"), "door_carrier_r", payload=door_payload("R"))
+    add("door_l", door_carrier_path("L"), "door_carrier_l", payload=door_payload("L"))
+    out["vehicle"]["bom"] = bom()
     return out
