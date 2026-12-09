@@ -255,7 +255,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
 	Mesh->CommitMeshDescription(0, UStaticMesh::FCommitMeshDescriptionParams());
 	Mesh->SetStaticMaterials(StaticMaterials);
-	Mesh->ImportVersion = EImportStaticMeshVersion::LastVersion;
+	Mesh->SetImportVersion(EImportStaticMeshVersion::LastVersion);
 
 	// 충돌체는 모델러가 만든 볼록 껍질을 그대로 쓴다 (간섭 검사에 쓴 것과 같은 모양)
 	Mesh->CreateBodySetup();
@@ -277,7 +277,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 			Body->AggGeom.ConvexElems.Add(Elem);
 		}
 	}
-	Mesh->bCustomizedCollision = true;
+	Mesh->SetCustomizedCollision(true);
 	Body->InvalidatePhysicsData();
 	Mesh->PostEditChange();                                // 렌더 데이터와 충돌 데이터를 만든다
 	Body->CreatePhysicsMeshes();
