@@ -138,7 +138,6 @@ def zones():
     add("AMR-W", 6.5, 20.5, 9.5, 92.0, "agv", blue)
     add("AMR-E", 162.5, 2.0, 165.5, 72.0, "agv", blue)
     add("AMR-TRIM-S", 9.5, 33.6, 162.5, 35.6, "agv", blue)
-    add("AMR-CH-S", 9.5, 53.0, 100.0, 54.6, "agv", blue)
     add("ASRS", 26.0, 3.0, 92.0, 16.0, "storage")
     add("KIT", 94.0, 2.5, 150.0, 16.5, "kit")
     add("KIT-FOH", 167.0, 74.0, 178.0, 88.0, "kit")

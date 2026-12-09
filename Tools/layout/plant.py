@@ -544,6 +544,32 @@ def door_payload(side):
 
 
 # ---------------------------------------------------------------- 묶음
+AMR_LANE = dict(x_w=(7.25, 8.75), x_e=(163.25, 164.75), y_s=(34.1, 35.1), y_top=90.0, y_home=6.0)
+
+
+def amr_path():
+    """부품 공급 AMR. 키트 존에서 나와 트림 남쪽 통로와 서쪽 통로를 한 방향으로 돈다.
+    통로마다 가는 길과 오는 길이 나뉘어 있어 서로 마주치지 않는다."""
+    L = AMR_LANE
+    v, turn, stop = 1.2, 3.0, 20.0
+    (xw_n, xw_s), (xe_s, xe_n), (y_w, y_e) = L["x_w"], L["x_e"], L["y_s"]
+    p = Path(0.0, xe_n, L["y_home"], yaw=90.0)
+    p.wait(dur=30.0)                                       # 키트 싣기
+    p.move(xe_n, y_w, speed=v).wait(dur=turn, yaw=180.0)
+    for x in (120.0, 80.0, 40.0):                          # 트림 라인 사이드 공급
+        p.move(x, y_w, speed=v).wait(dur=stop)
+    p.move(xw_n, y_w, speed=v).wait(dur=turn, yaw=90.0)
+    for y in (57.0, 75.0):                                 # 섀시, FOH 쪽 공급
+        p.move(xw_n, y, speed=v).wait(dur=stop)
+    p.move(xw_n, L["y_top"], speed=v).wait(dur=turn, yaw=0.0)
+    p.move(xw_s, L["y_top"], speed=v).wait(dur=turn, yaw=-90.0)
+    p.move(xw_s, y_e, speed=v).wait(dur=turn, yaw=0.0)
+    p.move(xe_s, y_e, speed=v).wait(dur=turn, yaw=-90.0)
+    p.move(xe_s, L["y_home"], speed=v).wait(dur=turn, yaw=0.0)
+    p.move(xe_n, L["y_home"], speed=v).wait(dur=turn, yaw=90.0)
+    return p
+
+
 def tracks():
     veh = vehicle_path()
     out = {}
@@ -572,6 +598,7 @@ def tracks():
         payload=[dict(asset="gv90_chassis", slot="pallet", t_on=t_loaded, t_off=INF),
                  dict(asset="gv90_chassis", slot="pallet", t_on=-INF, t_off=t_ch(3) + 40.0)])
     add("foh_kit_agv", foh_kit_agv_path(), "agv_kit")
+    add("amr", amr_path(), "amr")
     add("door_r", door_carrier_path("R"), "door_carrier_r", payload=door_payload("R"))
     add("door_l", door_carrier_path("L"), "door_carrier_l", payload=door_payload("L"))
     out["vehicle"]["bom"] = bom()
