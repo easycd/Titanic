@@ -6,11 +6,11 @@ static inline float edge(float ax, float ay, float bx, float by, float px, float
     return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
 }
 
-// tris: n*9 (x,y,z 화면좌표, z 는 깊이), cols: n*4 (r,g,b,a), color: w*h*3, depth: w*h
+// tris: n*9 (x,y,z 화면좌표, z 는 깊이), cols: n*12 (꼭짓점마다 r,g,b,a), color: w*h*3, depth: w*h
 void raster(const float *tris, const float *cols, int n, float *color, float *depth, int w, int h, int blend) {
     for (int i = 0; i < n; i++) {
         const float *t = tris + i * 9;
-        const float *c = cols + i * 4;
+        const float *c = cols + i * 12;
         float x0 = t[0], y0 = t[1], z0 = t[2], x1 = t[3], y1 = t[4], z1 = t[5], x2 = t[6], y2 = t[7], z2 = t[8];
         float area = edge(x0, y0, x1, y1, x2, y2);
         if (fabsf(area) < 1e-9f) continue;
@@ -31,16 +31,19 @@ void raster(const float *tris, const float *cols, int n, float *color, float *de
                 float z = w0 * z0 + w1 * z1 + w2 * z2;
                 int k = y * w + x;
                 if (z >= depth[k]) continue;
+                float r = w0 * c[0] + w1 * c[4] + w2 * c[8];
+                float g = w0 * c[1] + w1 * c[5] + w2 * c[9];
+                float b = w0 * c[2] + w1 * c[6] + w2 * c[10];
                 if (blend) {
                     float a = c[3];
-                    color[k * 3] = color[k * 3] * (1 - a) + c[0] * a;
-                    color[k * 3 + 1] = color[k * 3 + 1] * (1 - a) + c[1] * a;
-                    color[k * 3 + 2] = color[k * 3 + 2] * (1 - a) + c[2] * a;
+                    color[k * 3] = color[k * 3] * (1 - a) + r * a;
+                    color[k * 3 + 1] = color[k * 3 + 1] * (1 - a) + g * a;
+                    color[k * 3 + 2] = color[k * 3 + 2] * (1 - a) + b * a;
                 } else {
                     depth[k] = z;
-                    color[k * 3] = c[0];
-                    color[k * 3 + 1] = c[1];
-                    color[k * 3 + 2] = c[2];
+                    color[k * 3] = r;
+                    color[k * 3 + 1] = g;
+                    color[k * 3 + 2] = b;
                 }
             }
         }

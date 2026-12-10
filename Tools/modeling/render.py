@@ -1,12 +1,12 @@
 """미리보기 렌더러. 모델을 눈으로 확인하는 용도이며 언리얼 화면과는 다르다."""
 import ctypes
 import os
-import subprocess
 
 import numpy as np
 from PIL import Image
 
 import materials
+import native
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _LIB = None
@@ -19,9 +19,7 @@ def _lib():
         os.makedirs(cache, exist_ok=True)
         so = os.path.join(cache, "raster.so")
         src = os.path.join(_HERE, "raster.c")
-        if not os.path.exists(so) or os.path.getmtime(so) < os.path.getmtime(src):
-            subprocess.check_call(["gcc", "-O3", "-shared", "-fPIC", "-o", so, src, "-lm"])
-        _LIB = ctypes.CDLL(so)
+        _LIB = ctypes.CDLL(native.shared_lib(src, so, ["raster"]))
         _LIB.raster.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
                                 ctypes.c_int, ctypes.c_int, ctypes.c_int]
     return _LIB
@@ -62,29 +60,38 @@ def render(items, eye, target, size=(1280, 800), fov=40.0, ortho=None, bg=(0.93,
         scr = np.stack([sx, sy, depth], axis=1)
         t = scr[tri]
         ok = (depth[tri] > 0.05).all(axis=1)
-        nrm = n[tri].mean(axis=1)
-        ln = np.linalg.norm(nrm, axis=1, keepdims=True)
-        nrm = nrm / np.where(ln > 1e-9, ln, 1)
-        view = pos - v[tri].mean(axis=1)
+        # 꼭짓점 법선으로 음영을 내고 삼각형 안에서 보간한다
+        ln = np.linalg.norm(n, axis=1, keepdims=True)
+        nrm = n / np.where(ln > 1e-9, ln, 1)
+        view = pos - v
         view /= np.linalg.norm(view, axis=1, keepdims=True)
         facing = (nrm * view).sum(axis=1)
         nrm = np.where(facing[:, None] < 0, -nrm, nrm)
         diff = np.clip(nrm @ ldir, 0, 1)
         fill = np.clip(nrm @ np.array([0.5, 0.4, 0.3]), 0, 1)
-        shade = 0.38 + 0.52 * diff + 0.14 * fill
+        sky = 0.5 + 0.5 * nrm[:, 2]
+        half = ldir + view
+        half /= np.linalg.norm(half, axis=1, keepdims=True)
+        ndh = np.clip((nrm * half).sum(axis=1), 0, 1)
+        shade_v = 0.30 + 0.50 * diff + 0.12 * fill + 0.10 * sky
         names = np.asarray(mat)
-        cols = np.zeros((len(tri), 4), np.float32)
+        cols = np.zeros((len(tri), 3, 4), np.float32)
         for name in set(mat):
             sel = names == name
             base = np.asarray(materials.srgb(name))
             spec = materials.PALETTE[name]
             alpha = spec[3] if len(spec) > 3 else 1.0
             emis = spec[4] if len(spec) > 4 else 0.0
-            sh = shade[sel][:, None] if emis == 0 else np.ones((sel.sum(), 1))
-            cols[sel, :3] = np.clip(base * sh, 0, 1)
-            cols[sel, 3] = alpha
+            gloss = (1.0 - spec[2]) ** 2
+            idx = tri[sel]
+            if emis:
+                cols[sel, :, :3] = base
+            else:
+                hl = gloss * (0.25 + 0.5 * spec[1]) * ndh[idx] ** (8.0 + 120.0 * gloss)
+                cols[sel, :, :3] = np.clip(base * shade_v[idx][..., None] + hl[..., None], 0, 1)
+            cols[sel, :, 3] = alpha
         t, cols = t[ok], cols[ok]
-        op = cols[:, 3] >= 0.999
+        op = cols[:, 0, 3] >= 0.999
         opaque_t.append(t[op]); opaque_c.append(cols[op])
         blend_t.append(t[~op]); blend_c.append(cols[~op])
     color = np.empty((h, w, 3), np.float32)
@@ -95,7 +102,7 @@ def render(items, eye, target, size=(1280, 800), fov=40.0, ortho=None, bg=(0.93,
         if not tl:
             continue
         t = np.ascontiguousarray(np.concatenate(tl).reshape(-1, 9), np.float32)
-        c = np.ascontiguousarray(np.concatenate(cl), np.float32)
+        c = np.ascontiguousarray(np.concatenate(cl).reshape(-1, 12), np.float32)
         if len(t):
             lib.raster(t.ctypes.data, c.ctypes.data, len(t), color.ctypes.data, depth.ctypes.data, w, h, blend)
     img = Image.fromarray((np.clip(color, 0, 1) * 255).astype(np.uint8))

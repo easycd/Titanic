@@ -18,9 +18,9 @@ X_DOOR_F = (1.05, -0.10)
 X_DOOR_R = (-0.10, -XC + R_ARCH)
 X_COWL, X_ROOF_F, X_ROOF_R, X_GLASS_R = 1.265, 0.42, -2.32, -2.64
 
-XS = [P.CAR_NOSE, 2.47, 2.30, XC + R_ARCH, 1.98, 1.80, XC, 1.445, X_COWL, XC - R_ARCH, 1.05, 0.75, X_ROOF_F, 0.15,
+XS = [P.CAR_NOSE, P.CAR_NOSE - 0.022, 2.47, 2.30, XC + R_ARCH, 1.98, 1.80, XC, 1.445, X_COWL, XC - R_ARCH, 1.05, 0.75, X_ROOF_F, 0.15,
       -0.04, -0.10, -0.16, -0.45, -0.80, -1.06, -XC + R_ARCH, -1.265, -1.445, -XC, -1.80, -1.98, -XC - R_ARCH,
-      X_ROOF_R, -2.50, X_GLASS_R, P.CAR_TAIL]
+      X_ROOF_R, -2.50, X_GLASS_R, P.CAR_TAIL + 0.022, P.CAR_TAIL]
 GLASS_F = (-0.04, 1.05)       # 도어 유리 범위. 나머지는 필러
 GLASS_R = (-1.06, -0.16)
 GLASS_Q = (-1.98, -1.265)
@@ -46,21 +46,27 @@ Z_SILL = [(-2.7425, 0.36), (-2.50, 0.30), (-1.14, 0.24), (1.14, 0.24), (2.30, 0.
 Z_FLOOR = [(-2.7425, 0.38), (-2.30, 0.36), (2.20, 0.36), (2.5425, 0.38)]
 
 
+NR = 20                       # 단면 고리의 점 수
+W_SHOULDER = 0.012            # 어깨선이 벨트라인보다 바깥으로 나온 폭
+
+
 def _ring(x):
-    """x 위치 단면의 고리 점 16개. 순서: 바닥 중앙, 좌측 아래에서 위로, 지붕 중앙, 우측 위에서 아래로."""
+    """x 위치 단면의 고리 점 20개. 순서: 바닥 중앙, 좌측 아래에서 위로, 지붕 중앙, 우측 위에서 아래로."""
     top = _tab(x, TOP)
     crown = 0.05 if x > X_COWL else 0.09
     if X_ROOF_F < x <= X_COWL or x < X_ROOF_R:
         crown = 0.05
-    we, wm = _tab(x, W_EDGE), _tab(x, W_MAX)
-    zs, zf = _tab(x, Z_SILL), _tab(x, Z_FLOOR)
+    we, wm, wb = _tab(x, W_EDGE), _tab(x, W_MAX), _tab(x, W_BELT)
+    zs, zf, zm, zb = _tab(x, Z_SILL), _tab(x, Z_FLOOR), _tab(x, Z_MID), _tab(x, BELT)
     half = [
         (0.0, zf),
         (0.50, zf),
         (0.80, zf),
         (wm - 0.03, zs),
-        (wm, _tab(x, Z_MID)),
-        (_tab(x, W_BELT), _tab(x, BELT)),
+        (wm - 0.004, zs + 0.07),                           # 로커 윗모서리
+        (wm, zm),
+        (wb + W_SHOULDER, zb - 0.075),                     # 어깨선
+        (wb, zb),
         (we, top - crown),
         (we * 0.82, top - 0.012),
         (0.0, top),
@@ -73,7 +79,8 @@ def _ring(x):
             half[1] = (Y_WELL, zf)
             half[2] = (Y_WELL, max(za, zf))
             half[3] = (wm - 0.03, za)
-            half[4] = (wm, max(half[4][1], za + 0.08))
+            half[4] = (wm - 0.004, za + 0.025)
+            half[5] = (wm, max(half[5][1], za + 0.09))
     if x > 2.40 or x < -2.60:                              # 앞뒤 끝은 바닥을 좁힌다
         half[1] = (0.35, zf)
         half[2] = (0.60, zf)
@@ -83,28 +90,30 @@ def _ring(x):
 
 
 def _seg_type(j):
-    return j if j < 8 else 15 - j
+    return j if j < NR // 2 else NR - 1 - j
 
 
 def _tag(xm, t, side):
-    """단면 사이 면의 부품 태그. t: 0~1 바닥, 2 로커 밑, 3 아랫 옆면, 4 윗 옆면, 5 창, 6~7 윗면."""
-    if t in (3, 4, 5):
+    """단면 사이 면의 부품 태그. t: 0~1 바닥, 2 로커 밑, 3~6 옆면, 7 창, 8~9 윗면."""
+    if 3 <= t <= 7:
         if X_DOOR_F[1] < xm < X_DOOR_F[0]:
-            return f"door_f{side}" + (":glass" if t == 5 and GLASS_F[0] < xm < GLASS_F[1] else "")
+            return f"door_f{side}" + (":glass" if t == 7 and GLASS_F[0] < xm < GLASS_F[1] else "")
         if X_DOOR_R[1] < xm < X_DOOR_R[0]:
-            return f"door_r{side}" + (":glass" if t == 5 and GLASS_R[0] < xm < GLASS_R[1] else "")
-    if t == 5 and GLASS_Q[0] < xm < GLASS_Q[1]:
+            return f"door_r{side}" + (":glass" if t == 7 and GLASS_R[0] < xm < GLASS_R[1] else "")
+    if t == 7 and GLASS_Q[0] < xm < GLASS_Q[1]:
         return "glass_qtr"
-    if t == 7:                                             # 바깥쪽 띠(t=6)는 필러로 남긴다
+    if t == 7 and (xm > X_ROOF_R and xm < X_COWL):
+        return "body:pillar"
+    if t == 9:                                             # 바깥쪽 띠(t=8)는 필러로 남긴다
         if X_ROOF_F < xm < X_COWL:
             return "windshield"
         if X_GLASS_R < xm < X_ROOF_R:
             return "glass_rear"
-        if t == 7 and -1.80 < xm < 0.15:
+        if -1.80 < xm < 0.15:
             return "body:roofglass"
-    if xm > XC + R_ARCH and t <= 3:
+    if xm > XC + R_ARCH and t <= 4:
         return "bumper_f"
-    if xm < -XC - R_ARCH and t <= 3:
+    if xm < -XC - R_ARCH and t <= 4:
         return "bumper_r"
     if t <= 1 and not X_FLOOR[0] < xm < X_FLOOR[1]:
         return "open"                                      # 구동 모듈이 올라오는 자리는 밑이 뚫려 있다
@@ -119,17 +128,18 @@ Z_REAR_FLOOR = 0.70           # 3열과 적재 공간 바닥 높이
 
 def body_cage():
     verts, polys, tags = [], [], []
+    h = NR // 2
     for x in XS:
         verts += _ring(x)
     for i in range(len(XS) - 1):
         xm = (XS[i] + XS[i + 1]) / 2
-        for j in range(16):
-            j2 = (j + 1) % 16
-            polys.append((i * 16 + j, (i + 1) * 16 + j, (i + 1) * 16 + j2, i * 16 + j2))
-            tags.append(_tag(xm, _seg_type(j), "l" if j < 8 else "r"))
-    for end, base in (("f", 0), ("r", (len(XS) - 1) * 16)):
-        cap = [(0, 1, 15)] + [(k, k + 1, 15 - k, 16 - k) for k in range(1, 7)] + [(7, 8, 9)]
-        cap_tags = ["bumper", "bumper", "bumper", "bumper", "face", "body", "body", "body"]
+        for j in range(NR):
+            j2 = (j + 1) % NR
+            polys.append((i * NR + j, (i + 1) * NR + j, (i + 1) * NR + j2, i * NR + j2))
+            tags.append(_tag(xm, _seg_type(j), "l" if j < h else "r"))
+    for end, base in (("f", 0), ("r", (len(XS) - 1) * NR)):
+        cap = [(0, 1, NR - 1)] + [(k, k + 1, NR - 1 - k, NR - k) for k in range(1, h - 1)] + [(h - 1, h, h + 1)]
+        cap_tags = ["bumper"] * 5 + ["face"] * 2 + ["body"] * 3
         for poly, tg in zip(cap, cap_tags):
             poly = tuple(base + k for k in poly)
             if end == "f":
@@ -173,39 +183,250 @@ def _body_mat(tag):
         return "glass_dark"
     if "under" in tag:
         return "car_underbody"
+    if "pillar" in tag and "#in" not in tag:
+        return "car_gloss_black"
     return "car_paint"
 
 
-def _lamps(m, kind):
-    """앞뒤 램프 면에 발광 재질을 입힌다."""
-    c = m.v[m.tri].mean(axis=1)
-    mats = list(m.mat)
-    for i, (x, y, z) in enumerate(c):
-        if kind == "front" and x > 2.42 and abs(y) > 0.36 and (0.80 < z < 0.87 or 0.68 < z < 0.745):
-            mats[i] = "lamp_white"
-        if kind == "rear" and x < -2.66 and (0.93 < z < 1.02 or 0.74 < z < 0.83):
-            mats[i] = "lamp_red"
-    m.mat = mats
+class Skin:
+    """세분화한 외판 위의 점을 찾는다. 장식 부품을 면에 붙일 때 쓴다."""
+
+    def __init__(self, verts):
+        from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+        v = np.asarray(verts)
+
+        def fit(sel, a, b, c):
+            pts = v[sel]
+            lin = LinearNDInterpolator(pts[:, [a, b]], pts[:, c])
+            near = NearestNDInterpolator(pts[:, [a, b]], pts[:, c])
+
+            def f(p, q):
+                r = lin(p, q)
+                return float(near(p, q)) if np.isnan(r) else float(r)
+            return f
+
+        self.y = fit((v[:, 1] > 0.84) & (v[:, 2] > 0.2), 0, 2, 1)          # (x, z) -> 왼쪽 옆면 y
+        self.xf = fit(v[:, 0] > 2.36, 1, 2, 0)                              # (y, z) -> 앞면 x
+        self.xr = fit(v[:, 0] < -2.50, 1, 2, 0)                             # (y, z) -> 뒷면 x
+        self.z = fit(v[:, 2] > 0.9, 0, 1, 2)                                # (x, y) -> 윗면 z
+
+    def side(self, x, z, out=0.0):
+        return (x, self.y(x, z) + out, z)
+
+    def side_path(self, xs, z_of, out=0.003):
+        return [self.side(x, z_of(x) if callable(z_of) else z_of, out) for x in xs]
+
+
+def _both(m):
+    """왼쪽 것에 오른쪽 거울상을 더한다."""
+    return m.copy().add(m.mirrored("y"))
+
+
+def _plate_x(poly_yz, x, thick, mat):
+    """YZ 평면의 다각형을 +X 로 thick 만큼 민 판."""
+    m = M.extrude([(y, z) for y, z in poly_yz], thick, mat, crease=30.0)
+    return m.transform(np.array([[0, 0, 1, x], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1.0]]))
+
+
+def _inside(poly, y, z):
+    n, hit = len(poly), False
+    for i in range(n):
+        (y0, z0), (y1, z1) = poly[i], poly[(i + 1) % n]
+        if (z0 > z) != (z1 > z) and y < y0 + (z - z0) * (y1 - y0) / (z1 - z0):
+            hit = not hit
+    return hit
+
+
+CREST = [(-0.33, 0.868), (0.33, 0.868), (0.355, 0.80), (0.21, 0.668), (0.0, 0.640), (-0.21, 0.668), (-0.355, 0.80)]
+Z_LAMP = (0.842, 0.778)       # 두 줄 램프 높이
+Z_TAIL = (0.985, 0.915)
+
+
+def _lamp_lines(sk, front):
+    """두 줄 램프. 가운데 쪽에서 모서리를 돌아 펜더까지 이어진다."""
+    m = M.Mesh()
+    mat = "lamp_white" if front else "lamp_red"
+    for z in (Z_LAMP if front else Z_TAIL):
+        if front:
+            face = [(sk.xf(y, z) + 0.004, y, z) for y in np.linspace(0.40, 0.80, 6)]
+            side = [sk.side(x, z, 0.004) for x in np.linspace(2.43, 2.02, 6)]
+            up = (1, 1, 0)
+        else:
+            face = [(sk.xr(y, z) - 0.004, y, z) for y in np.linspace(0.0, 0.86, 9)]
+            side = []
+            up = (-1, 0, 0)
+        m.add(M.strip(face + side, 0.026, 0.012, mat, up=up))
+    return _both(m)
+
+
+def fem_trim(sk):
+    """FEM 앞면 장식: 크레스트 그릴, 두 줄 헤드램프, 엠블럼."""
+    m = M.Mesh()
+    x0 = sk.xf(0.0, 0.75)
+    m.add(_plate_x(CREST, x0 - 0.004, 0.010, "car_gloss_black"))
+    ring = [(x0 + 0.010, y, z) for y, z in CREST]
+    m.add(M.pipe(ring, 0.009, "car_chrome", seg=6, closed=True))
+    step = 0.046                                           # 마름모 무늬
+    for i in range(-9, 10):
+        for j in range(0, 7):
+            y = i * step + (step / 2 if j % 2 else 0.0)
+            z = 0.655 + j * step * 0.72
+            if _inside(CREST, y, z) and all(_inside(CREST, y + dy, z + dz) for dy, dz in
+                                             ((0.024, 0), (-0.024, 0), (0, 0.02), (0, -0.02))):
+                m.add(M.box(0.006, 0.026, 0.026, "car_chrome").turn(roll=45.0).scale(1, 1, 0.72).move(x0 + 0.008, y, z))
+    for sy in (1, -1):                                     # 램프 하우징
+        zc = sum(Z_LAMP) / 2
+        face = [(sk.xf(sy * y, zc) + 0.001, sy * y, zc) for y in np.linspace(0.385, 0.82, 6)]
+        m.add(M.strip(face if sy > 0 else face[::-1], 0.115, 0.004, "car_gloss_black", up=(1, 0, 0)))
+    m.add(_lamp_lines_front_only(sk))
     return m
 
 
+def _lamp_lines_front_only(sk):
+    m = M.Mesh()
+    for z in Z_LAMP:
+        face = [(sk.xf(y, z) + 0.004, y, z) for y in np.linspace(0.40, 0.83, 7)]
+        m.add(M.strip(face, 0.026, 0.012, "lamp_white", up=(1, 0, 0)))
+    return _both(m)
+
+
+def bumper_trim(sk, front):
+    """범퍼 하단: 흡기구, 스키드 플레이트, 번호판."""
+    m = M.Mesh()
+    xs = sk.xf if front else sk.xr
+    sgn = 1 if front else -1
+    x0 = xs(0.0, 0.50)
+
+    def face_strip(z, y1, w, t, mat, n=9):
+        pts = [(xs(y, z) + sgn * 0.002, y, z) for y in np.linspace(-y1, y1, n)]
+        return M.strip(pts if front else pts[::-1], w, t, mat, up=(sgn, 0, 0))
+
+    if front:
+        m.add(face_strip(0.515, 0.66, 0.135, 0.004, "car_gloss_black"))
+        for z in (0.49, 0.54):
+            m.add(face_strip(z, 0.62, 0.012, 0.010, "car_chrome"))
+        for sy in (1, -1):                                 # 에어 커튼
+            m.add(_plate_x([(sy * 0.74 - 0.03, 0.44), (sy * 0.74 + 0.03, 0.44), (sy * 0.74 + 0.03, 0.59),
+                            (sy * 0.74 - 0.03, 0.59)], xs(sy * 0.74, 0.5) - 0.006, 0.010, "car_trim"))
+        m.add(M.box(0.008, 0.52, 0.11, "plastic_white", at=(x0 + 0.008, 0, 0.52)))
+    else:
+        m.add(face_strip(0.50, 0.70, 0.15, 0.004, "car_trim"))
+        for sy in (1, -1):
+            m.add(M.box(0.008, 0.16, 0.022, "lamp_red", at=(xs(sy * 0.66, 0.60) - 0.004, sy * 0.66, 0.60)))
+    m.add(face_strip(0.415, 0.55, 0.05, 0.008, "aluminum"))
+    return m
+
+
+def body_trim(sk):
+    """차체에 붙는 장식: 테일램프, 크롬 몰딩, 휠 아치, 루프 레일, 스포일러."""
+    m = M.Mesh()
+    m.add(_lamp_lines(sk, False))
+    xr0 = sk.xr(0.0, 0.80)
+    m.add(M.box(0.008, 0.52, 0.12, "car_gloss_black", at=(xr0 - 0.002, 0, 0.78)))        # 번호판 자리
+    m.add(M.box(0.006, 0.50, 0.105, "plastic_white", at=(xr0 - 0.007, 0, 0.78)))
+    zc = sum(Z_TAIL) / 2
+    m.add(M.box(0.006, 0.34, 0.018, "car_chrome", at=(sk.xr(0.0, zc) - 0.004, 0, zc)))    # 레터링 자리
+    left = M.Mesh()
+    belt = lambda x: _tab(x, BELT) + 0.004
+    roof = lambda x: _tab(x, TOP) - (0.05 if x > X_ROOF_F else 0.09) - 0.004
+    for x0, x1 in ((X_DOOR_F[0] + 0.004, X_COWL - 0.02), (-2.0, X_DOOR_R[1] - 0.004)):       # 벨트라인 몰딩 (도어 밖 구간)
+        left.add(M.strip(sk.side_path(np.linspace(x1, x0, 5), belt), 0.020, 0.006, "car_chrome", up=(0, 1, 0)))
+    xs = np.linspace(1.0, -2.0, 20)
+    left.add(M.strip([(x, _tab(x, W_EDGE) + 0.012, roof(x)) for x in xs], 0.022, 0.007, "car_chrome", up=(0, 1, 0.4)))
+    for xc in (XC, -XC):                                   # 휠 아치 테두리
+        arc = []
+        for a in np.linspace(172.0, 8.0, 22):
+            x, z = xc + (R_ARCH + 0.016) * math.cos(math.radians(a)), P.WHEEL_R + (R_ARCH + 0.016) * math.sin(math.radians(a))
+            arc.append(sk.side(x, z, 0.002))
+        left.add(M.strip(arc, 0.040, 0.008, "car_gloss_black", up=(0, 1, 0)))
+    rail = [(x, _tab(x, W_EDGE) * 0.86, sk.z(x, _tab(x, W_EDGE) * 0.86) + 0.018) for x in np.linspace(0.25, -2.05, 12)]
+    left.add(M.pipe(rail, 0.014, "car_chrome", seg=8))
+    for x in (0.25, -0.9, -2.05):
+        y = _tab(x, W_EDGE) * 0.86
+        left.add(M.box(0.07, 0.03, 0.024, "car_gloss_black", 0.006, at=(x, y, sk.z(x, y) + 0.008)))
+    m.add(_both(left))
+    xs_sp = X_ROOF_R - 0.02                                # 루프 스포일러
+    sp = M.soft_box(0.11, 1.24, 0.026, 0.010, "car_gloss_black", levels=1)
+    m.add(sp.turn(pitch=14.0).move(xs_sp, 0, sk.z(xs_sp + 0.02, 0.0) + 0.004))
+    fin = M.loft([[(-2.02, -0.025, 0), (-1.80, -0.025, 0), (-1.80, 0.025, 0), (-2.02, 0.025, 0)],
+                  [(-2.02, -0.006, 0.055), (-1.93, -0.006, 0.035), (-1.93, 0.006, 0.035), (-2.02, 0.006, 0.055)]],
+                 "car_gloss_black", crease=30.0)
+    m.add(fin.move(0, 0, sk.z(-1.95, 0.0) - 0.004))
+    for sy in (1, -1):                                     # 와이퍼
+        w = M.box(0.50, 0.018, 0.014, "car_trim").turn(yaw=sy * 82.0).move(X_COWL + 0.03, sy * 0.30, sk.z(X_COWL + 0.03, 0.3) + 0.012)
+        m.add(w)
+    return m
+
+
+def door_trim(sk, end, side_sign, x0, x1):
+    """도어 장식: 벨트라인 몰딩, 손잡이, 틈새 선, 로커 몰딩, 미러, 안쪽 팔걸이."""
+    left = M.Mesh()
+    belt = lambda x: _tab(x, BELT) + 0.004
+    xa, xb = max(x0, x1) - 0.004, min(x0, x1) + 0.004
+    left.add(M.strip(sk.side_path(np.linspace(xb, xa, 6), belt), 0.020, 0.006, "car_chrome", up=(0, 1, 0)))
+    zs = lambda x: _tab(x, Z_SILL) + 0.115
+    left.add(M.strip(sk.side_path(np.linspace(xb + 0.03, xa - 0.03, 6), zs), 0.016, 0.005, "car_chrome", up=(0, 1, 0)))
+    for xe in (xa, xb):                                    # 도어 틈
+        zt = _tab(xe, BELT) - 0.01
+        pts = [sk.side(xe, z, 0.0015) for z in np.linspace(_tab(xe, Z_SILL) + 0.04, zt, 6)]
+        left.add(M.strip(pts, 0.007, 0.001, "car_trim", up=(0, 1, 0)))
+    xh = xb + 0.20 if end == "f" else xa - 0.20           # 손잡이는 B 필러 쪽
+    zh = _tab(xh, BELT) - 0.13
+    h = M.soft_box(0.20, 0.016, 0.030, 0.006, "car_chrome", levels=1)
+    left.add(h.move(xh, sk.y(xh, zh) + 0.004, zh))
+    if end == "f":                                         # 사이드 미러
+        xm, zm = xa - 0.10, _tab(xa - 0.10, BELT) + 0.035
+        ym = sk.y(xm, zm)
+        left.add(M.box(0.05, 0.10, 0.022, "car_gloss_black", 0.006, at=(xm, ym + 0.04, zm)))
+        cap = M.soft_box(0.09, 0.17, 0.095, 0.03, "car_paint", levels=2)
+        left.add(cap.move(xm - 0.005, ym + 0.15, zm + 0.040))
+        left.add(M.box(0.004, 0.14, 0.07, "chrome", at=(xm - 0.050, ym + 0.15, zm + 0.040)))
+    # 실내 쪽
+    xc, yi = (xa + xb) / 2, sk.y((xa + xb) / 2, 0.80) - 0.10
+    arm = M.soft_box(abs(xa - xb) * 0.62, 0.07, 0.07, 0.02, "leather", levels=1)
+    left.add(arm.move(xc - 0.02, yi - 0.03, 0.80))
+    left.add(M.cyl(0.085, 0.012, "plastic_black", seg=20, axis="y", at=(xc + 0.22, yi - 0.004, 0.55)))
+    left.add(M.cyl(0.07, 0.014, "aluminum", seg=20, axis="y", at=(xc + 0.22, yi - 0.006, 0.55)))
+    left.add(M.box(0.16, 0.012, 0.03, "car_chrome", 0.004, at=(xc + 0.10, yi - 0.006, 0.93)))
+    return left if side_sign > 0 else left.mirrored("y")
+
+
 def wheel():
-    """22인치 휠. 원점은 휠 중심, 차축은 Y."""
+    """22인치 휠. 원점은 휠 중심, 차축은 Y(+Y 가 바깥)."""
     r, w = P.WHEEL_R, 0.285
     a = Asset("gv90_wheel")
     p = a.part()
-    tire = M.lathe([(0.285, -w / 2 + 0.02), (r - 0.035, -w / 2), (r, -w / 2 + 0.04), (r, w / 2 - 0.04),
-                    (r - 0.035, w / 2), (0.285, w / 2 - 0.02)], seg=36, mat="rubber", crease=50, cap=False)
-    rim = M.tube(0.287, 0.265, w - 0.03, "aluminum", seg=36)
-    disc = M.lathe([(0.0, w / 2 - 0.07), (0.07, w / 2 - 0.05), (0.075, w / 2 - 0.03), (0.0, w / 2 - 0.03)], seg=20,
-                   mat="aluminum", cap=False)
-    spokes = M.Mesh()
-    for k in range(10):
-        s = M.box(0.215, 0.034, 0.03, "aluminum", 0.006, at=(0.17, 0, w / 2 - 0.045))
-        spokes.add(s.turn(yaw=36.0 * k + (6 if k % 2 else -6)))
-    for m in (tire, rim, disc, spokes):
+    hw = w / 2
+    prof = [(0.283, -hw + 0.030), (0.300, -hw + 0.008), (r - 0.060, -hw), (r - 0.022, -hw + 0.012), (r - 0.004, -hw + 0.040)]
+    for k in range(4):                                     # 트레드 홈
+        zc = -0.078 + 0.052 * k
+        prof += [(r, zc - 0.018), (r, zc - 0.006), (r - 0.007, zc - 0.004), (r - 0.007, zc + 0.004), (r, zc + 0.006)]
+    prof += [(r, 0.096), (r - 0.004, hw - 0.040), (r - 0.022, hw - 0.012), (r - 0.060, hw), (0.300, hw - 0.008),
+             (0.283, hw - 0.030)]
+    tire = M.lathe(prof, seg=48, mat="tire", crease=35, cap=False)
+    barrel = M.lathe([(0.283, -hw + 0.03), (0.270, -hw + 0.05), (0.262, 0.0), (0.268, hw - 0.06), (0.283, hw - 0.03)],
+                     seg=40, mat="steel_dark", crease=60, cap=False)
+    lip = M.lathe([(0.283, hw - 0.034), (0.290, hw - 0.022), (0.283, hw - 0.012), (0.262, hw - 0.020), (0.256, hw - 0.040)],
+                  seg=40, mat="aluminum", crease=60, cap=False)
+    face = M.Mesh()
+    zf = hw - 0.045
+    for k in range(5):                                     # 두 갈래 스포크 다섯 쌍
+        for da in (-11.0, 11.0):
+            sp = M.loft([[(0.05, -0.020, zf + 0.012), (0.05, 0.020, zf + 0.012), (0.05, 0.022, zf - 0.014), (0.05, -0.022, zf - 0.014)],
+                         [(0.16, -0.014, zf + 0.022), (0.16, 0.014, zf + 0.022), (0.16, 0.016, zf - 0.002), (0.16, -0.016, zf - 0.002)],
+                         [(0.262, -0.012, zf + 0.012), (0.262, 0.012, zf + 0.012), (0.262, 0.016, zf - 0.016), (0.262, -0.016, zf - 0.016)]],
+                        "aluminum", crease=40.0)
+            sp.turn(yaw=da * 0.55).move(0, 0, 0)
+            face.add(sp.turn(yaw=72.0 * k + da))
+    face.add(M.lathe([(0.0, zf + 0.020), (0.045, zf + 0.018), (0.075, zf + 0.008), (0.082, zf - 0.02), (0.0, zf - 0.02)],
+                     seg=24, mat="aluminum", crease=50, cap=False))
+    face.add(M.cyl(0.030, 0.006, "car_gloss_black", seg=16, at=(0, 0, zf + 0.022)))
+    face.add(M.bolts(0.058, 5, r=0.009, h=0.012, mat="chrome", z=zf + 0.008))
+    disc = M.cyl(0.205, 0.028, "brake_disc", seg=32, at=(0, 0, 0.02))
+    disc.add(M.cyl(0.09, 0.05, "steel_dark", seg=20, at=(0, 0, 0.035)))
+    for m in (tire, barrel, lip, face, disc):
         m.turn(roll=-90.0)                                 # 축을 Z 에서 Y 로
-    p.add(tire, hull=False).add(rim, hull=False).add(disc, hull=False).add(spokes, hull=False)
+        p.add(m, hull=False)
     ring = [(r * math.cos(t), sy, r * math.sin(t)) for t in np.linspace(0, 2 * math.pi, 14, endpoint=False)
             for sy in (-w / 2, w / 2)]
     p.hull(ring)
@@ -216,24 +437,59 @@ def chassis():
     """배터리, 앞뒤 구동 모듈, 서스펜션을 한 번에 올리는 풀 섀시 모듈."""
     a = Asset("gv90_chassis")
     p = a.part()
-    p.add(M.box(2.30, 1.56, 0.15, "battery_case", 0.02, at=(0, 0, 0.28)))
-    for k in range(5):                                     # 배터리 하판 보강 리브
-        p.add(M.box(0.06, 1.50, 0.012, "steel_dark", at=(-0.9 + 0.45 * k, 0, 0.199)), hull=False)
-    p.add(M.box(0.16, 0.22, 0.07, "hv_orange", 0.01, at=(1.19, 0.3, 0.30)), hull=False)
+    p.hull(M.box(2.30, 1.56, 0.15, at=(0, 0, 0.28)).v)
+    p.add(M.box(2.30, 1.56, 0.11, "battery_case", 0.015, at=(0, 0, 0.262)), hull=False)             # 배터리 팩
+    p.add(M.soft_box(2.22, 1.48, 0.04, 0.015, "steel_dark", at=(0, 0, 0.335), levels=1), hull=False)  # 상부 커버
+    for k in range(9):                                     # 커버 비드와 하판 리브
+        x = -0.96 + 0.24 * k
+        p.add(M.box(0.05, 1.36, 0.008, "battery_case", 0.003, at=(x, 0, 0.358)), hull=False)
+        p.add(M.box(0.04, 1.50, 0.010, "steel_dark", at=(x, 0, 0.203)), hull=False)
+    for sy in (1, -1):                                     # 사이드 실 압출재와 체결 볼트
+        p.add(M.box(2.26, 0.05, 0.07, "aluminum", 0.01, at=(0, sy * 0.765, 0.25)), hull=False)
+        for k in range(8):
+            p.add(M.cyl(0.011, 0.008, "steel", seg=6, at=(-0.98 + 0.28 * k, sy * 0.765, 0.289)), hull=False)
+    p.add(M.box(0.18, 0.26, 0.06, "hv_orange", 0.012, at=(1.10, 0.30, 0.345)), hull=False)           # 고전압 정션
+    for sy in (0.26, 0.34):
+        cable = [(1.14, sy, 0.36), (1.25, sy, 0.40), (1.40, sy * 0.6, 0.52), (XC - 0.1, sy * 0.4, 0.62)]
+        p.add(M.pipe(cable, 0.014, "hv_orange", seg=8), hull=False)
+        cable_r = [(-1.14, sy, 0.345), (-1.24, sy, 0.38), (-1.40, sy * 0.6, 0.52), (-XC + 0.1, sy * 0.4, 0.62)]
+        p.add(M.pipe(cable_r, 0.014, "hv_orange", seg=8), hull=False)
     for xc, sign in ((XC, 1), (-XC, -1)):
-        p.add(M.box(0.95, 1.10, 0.09, "steel_dark", 0.02, at=(xc, 0, 0.27)))                 # 서브프레임
-        p.add(M.cyl(0.19, 0.44, "aluminum", seg=20, axis="y", at=(xc, 0, 0.44), bevel=0.02))   # 모터
-        p.add(M.box(0.36, 0.40, 0.07, "aluminum", 0.02, at=(xc + sign * 0.02, 0, 0.645)))    # 인버터
-        p.add(M.cyl(0.03, 1.56, "steel", seg=10, axis="y", at=(xc, 0, P.WHEEL_R)), hull=False)  # 구동축
+        p.hull(M.box(0.95, 1.10, 0.09, at=(xc, 0, 0.27)).v)
+        for sx in (-0.40, 0.40):                           # 서브프레임: 가로 빔 둘과 세로 빔 둘
+            p.add(M.box(0.10, 1.10, 0.08, "steel_dark", 0.02, at=(xc + sx, 0, 0.27)), hull=False)
+        for sy in (-0.42, 0.42):
+            p.add(M.box(0.90, 0.09, 0.07, "steel_dark", 0.02, at=(xc, sy, 0.275)), hull=False)
+        motor = M.cyl(0.19, 0.44, "aluminum", seg=28, axis="y", at=(xc, 0, 0.44), bevel=0.025)
+        p.add(motor)
+        for k in range(7):                                 # 모터 냉각 핀
+            p.add(M.tube(0.198, 0.185, 0.012, "aluminum", seg=28, axis="y", at=(xc, -0.15 + 0.05 * k, 0.44)), hull=False)
+        p.add(M.cyl(0.15, 0.10, "steel_dark", seg=24, axis="y", at=(xc - sign * 0.10, 0.27, 0.40), bevel=0.02), hull=False)  # 감속기
+        p.hull(M.box(0.36, 0.40, 0.07, at=(xc + sign * 0.02, 0, 0.645)).v)
+        p.add(M.soft_box(0.36, 0.40, 0.07, 0.015, "aluminum", at=(xc + sign * 0.02, 0, 0.645), levels=1), hull=False)  # 인버터
+        for k in range(5):
+            p.add(M.box(0.30, 0.012, 0.012, "steel", at=(xc + sign * 0.02, -0.12 + 0.06 * k, 0.686)), hull=False)
+        p.add(M.cyl(0.022, 1.40, "steel", seg=10, axis="y", at=(xc, 0, P.WHEEL_R)), hull=False)      # 구동축
         for sy in (1, -1):
-            p.add(M.cyl(0.20, 0.03, "steel", seg=24, axis="y", at=(xc, sy * 0.70, P.WHEEL_R)), hull=False)
-            p.add(M.cyl(0.085, 0.10, "steel_dark", seg=16, axis="y", at=(xc, sy * 0.76, P.WHEEL_R)), hull=False)
-            p.add(M.box(0.10, 0.07, 0.18, "safety_red", 0.01, at=(xc + 0.16, sy * 0.70, P.WHEEL_R + 0.06)),
-                  hull=False)                                                                   # 캘리퍼
-            p.add(M.box(0.36, 0.30, 0.04, "steel_dark", 0.01, at=(xc, sy * 0.53, 0.30)), hull=False)  # 로어 암
-            p.add(M.cyl(0.055, 0.42, "steel_dark", seg=12, at=(xc - sign * 0.02, sy * 0.665, 0.62)), hull=False)
-            p.add(M.cyl(0.075, 0.16, "rubber", seg=14, at=(xc - sign * 0.02, sy * 0.665, 0.76)), hull=False)
+            p.add(M.cone(0.05, 0.028, 0.10, "rubber", seg=14, axis="y", at=(xc, sy * 0.30, P.WHEEL_R)).scale(1, sy, 1)
+                  if False else M.cyl(0.045, 0.09, "rubber", seg=14, axis="y", at=(xc, sy * 0.30, P.WHEEL_R)), hull=False)  # 등속 조인트 부트
+            p.add(M.cyl(0.205, 0.028, "brake_disc", seg=32, axis="y", at=(xc, sy * 0.70, P.WHEEL_R)), hull=False)
+            p.add(M.cyl(0.085, 0.10, "steel_dark", seg=16, axis="y", at=(xc, sy * 0.745, P.WHEEL_R)), hull=False)
+            p.add(M.soft_box(0.11, 0.085, 0.20, 0.02, "safety_red", at=(xc + 0.17, sy * 0.70, P.WHEEL_R + 0.05), levels=1),
+                  hull=False)                                                                       # 캘리퍼
+            p.add(M.box(0.09, 0.07, 0.16, "steel_dark", 0.02, at=(xc, sy * 0.66, P.WHEEL_R)), hull=False)       # 너클
+            for dx in (-0.14, 0.14):                       # 로어 암, 어퍼 암
+                p.add(M.pipe([(xc + dx, sy * 0.40, 0.29), (xc + dx * 0.3, sy * 0.66, 0.32)], 0.022, "steel_dark", seg=8), hull=False)
+                p.add(M.pipe([(xc + dx, sy * 0.46, 0.60), (xc + dx * 0.3, sy * 0.66, 0.56)], 0.016, "steel_dark", seg=8), hull=False)
+            xs_ = xc - sign * 0.02                         # 에어 스프링과 댐퍼
+            p.add(M.cyl(0.032, 0.36, "steel", seg=12, at=(xs_, sy * 0.665, 0.56)), hull=False)
+            p.add(M.lathe([(0.06, 0.60), (0.078, 0.63), (0.078, 0.74), (0.066, 0.78), (0.05, 0.80)], seg=18, mat="rubber",
+                          crease=60).move(xs_, sy * 0.665, 0), hull=False)
+            p.add(M.cyl(0.07, 0.02, "steel_dark", seg=16, at=(xs_, sy * 0.665, 0.81)), hull=False)
             p.hull_box(0.42, 0.20, 0.66, at=(xc, sy * 0.72, 0.52))
+        if sign > 0:                                       # 조향 랙
+            p.add(M.cyl(0.028, 1.20, "steel", seg=10, axis="y", at=(xc + 0.30, 0, 0.36)), hull=False)
+            p.add(M.cyl(0.05, 0.22, "aluminum", seg=14, axis="y", at=(xc + 0.30, 0.20, 0.36)), hull=False)
     return a
 
 
@@ -243,17 +499,42 @@ def seat(kind):
     hb = 0.46 if kind == "third" else 0.66
     a = Asset(f"gv90_seat_{kind}")
     p = a.part()
-    p.add(M.box(0.50, width * 0.86, 0.10, "plastic_black", 0.02, at=(0, 0, 0.07)))
-    p.add(M.box(0.54, width, 0.15, "leather", 0.05, at=(0.02, 0, 0.21)))
-    back = M.box(0.14, width, hb, "leather", 0.05).turn(pitch=-14.0).move(-0.27 + (0.66 - hb) * 0.12, 0, 0.23 + hb / 2)
-    p.add(back)
-    n_head = 3 if kind == "third" else 1
-    for k in range(n_head):
-        y = 0.0 if n_head == 1 else (k - 1) * 0.40
-        p.add(M.box(0.11, 0.24, 0.18, "leather", 0.04).turn(pitch=-10.0).move(-0.37 + (0.66 - hb) * 0.2, y, 0.33 + hb))
+    lean = -14.0
+    bx = -0.27 + (0.66 - hb) * 0.12
+    # 충돌체는 단순한 상자 셋 (베이스, 쿠션, 등받이)과 헤드레스트
+    p.hull(M.box(0.50, width * 0.86, 0.10, at=(0, 0, 0.07)).v)
+    p.hull(M.box(0.54, width, 0.15, at=(0.02, 0, 0.21)).v)
+    p.hull(M.box(0.14, width, hb).turn(pitch=lean).move(bx, 0, 0.23 + hb / 2).v)
+    n_seat = 3 if kind == "third" else 1
+    for sy in (1, -1):                                     # 레일
+        p.add(M.box(0.48, 0.035, 0.03, "steel_dark", 0.006, at=(0, sy * width * 0.36, 0.035)), hull=False)
+    p.add(M.soft_box(0.48, width * 0.84, 0.07, 0.02, "plastic_black", at=(0, 0, 0.09), levels=1), hull=False)
+    sw = width / n_seat
+    for k in range(n_seat):
+        yc = (k - (n_seat - 1) / 2) * sw
+        cush = M.soft_box(0.50, sw - 0.13, 0.11, 0.035, "leather", levels=2)
+        p.add(cush.turn(pitch=-4.0).move(0.03, yc, 0.225), hull=False)
+        for q in range(3):                                 # 퀼팅 선
+            p.add(M.box(0.36, 0.006, 0.004, "car_interior", at=(0.03, yc + (q - 1) * (sw - 0.13) / 3.2, 0.283)).turn(pitch=0), hull=False)
+        for sy in (1, -1):                                 # 쿠션 볼스터
+            bol = M.soft_box(0.50, 0.075, 0.13, 0.03, "leather", levels=1)
+            p.add(bol.turn(pitch=-4.0).move(0.03, yc + sy * (sw / 2 - 0.045), 0.235), hull=False)
+        back = M.soft_box(0.115, sw - 0.12, hb, 0.04, "leather", levels=2)
+        back.v[:, 1] *= 1.0 - 0.16 * np.clip((back.v[:, 2] - hb * 0.15) / (hb * 0.35), 0, 1)      # 어깨 쪽이 좁다
+        p.add(back.turn(pitch=lean).move(bx + 0.005, yc, 0.24 + hb / 2), hull=False)
+        for sy in (1, -1):                                 # 등받이 볼스터
+            bol = M.soft_box(0.15, 0.07, hb * 0.78, 0.03, "leather", levels=1)
+            p.add(bol.turn(pitch=lean).move(bx + 0.03, yc + sy * (sw / 2 - 0.05), 0.20 + hb / 2), hull=False)
+        hx, hz = -0.37 + (0.66 - hb) * 0.2, 0.33 + hb
+        head = M.soft_box(0.10, 0.25, 0.17, 0.04, "leather", levels=2).turn(pitch=-10.0).move(hx, yc, hz)
+        p.add(head, hull=hull_of(M.box(0.11, 0.24, 0.18).turn(pitch=-10.0).move(hx, yc, hz).v))
+        for sy in (1, -1):
+            p.add(M.cyl(0.006, 0.12, "chrome", seg=6, at=(hx + 0.012, yc + sy * 0.06, hz - 0.11)), hull=False)
     if kind != "third":
         for sy in (1, -1):
-            p.add(M.box(0.34, 0.06, 0.07, "leather", 0.02, at=(-0.06, sy * (width / 2 + 0.01), 0.42)), hull=False)
+            arm = M.soft_box(0.34, 0.06, 0.06, 0.02, "leather", levels=1)
+            p.add(arm.move(-0.06, sy * (width / 2 + 0.01), 0.42), hull=False)
+            p.add(M.box(0.05, 0.03, 0.14, "plastic_black", 0.008, at=(-0.20, sy * (width / 2 + 0.01), 0.34)), hull=False)
     return a
 
 
@@ -262,28 +543,63 @@ def crashpad():
     a = Asset("gv90_crashpad")
     p = a.part()
     secs = []
-    for y in (-0.86, -0.5, 0.0, 0.5, 0.86):
+    ys = (-0.86, -0.70, -0.5, -0.25, 0.0, 0.25, 0.5, 0.70, 0.86)
+    for y in ys:
         nose = 1.20 - 0.10 * (abs(y) / 0.86) ** 2
-        secs.append([(nose, y, 0.86), (nose, y, 1.10), (nose - 0.22, y, 1.15), (nose - 0.36, y, 1.07),
-                     (nose - 0.34, y, 0.90), (nose - 0.18, y, 0.80)])
-    p.add(M.loft(secs, "car_interior", crease=50))
-    p.add(M.box(0.02, 0.70, 0.14, "screen", 0.004).turn(pitch=-8).move(0.86, 0.14, 1.17), hull=False)
+        secs.append([(nose, y, 0.86), (nose, y, 1.10), (nose - 0.10, y, 1.145), (nose - 0.22, y, 1.15),
+                     (nose - 0.33, y, 1.12), (nose - 0.36, y, 1.07), (nose - 0.35, y, 0.98), (nose - 0.34, y, 0.90),
+                     (nose - 0.18, y, 0.80)])
+    hull_secs = [[s[0], s[1], s[3], s[5], s[7], s[8]] for s in secs[::2]]
+    p.add(M.loft(secs, "car_interior", crease=40), hull=False)
+    p.hull(np.array([q for s in hull_secs for q in s]))
+    p.add(M.soft_box(0.02, 1.60, 0.05, 0.008, "leather", at=(0.845, 0, 1.03), levels=1), hull=False)         # 가죽 띠
+    p.add(M.box(0.012, 1.50, 0.022, "aluminum", at=(0.842, 0, 0.985)), hull=False)                        # 송풍구 띠
+    scr = M.soft_box(0.018, 0.74, 0.145, 0.006, "car_gloss_black", levels=1)
+    scr.add(M.box(0.004, 0.70, 0.115, "screen", at=(-0.011, 0, 0)))
+    p.add(scr.turn(pitch=-8).move(0.86, 0.14, 1.17), hull=False)
     p.add(M.box(0.30, 0.08, 0.05, "steel_dark", at=(1.02, 0.40, 0.86)), hull=False)      # 스티어링 컬럼 자리
+    p.add(M.box(0.012, 0.42, 0.16, "car_interior", 0.004, at=(0.855, -0.45, 0.90)), hull=False)             # 글러브 박스
+    p.add(M.box(0.014, 0.10, 0.012, "car_chrome", at=(0.850, -0.45, 0.955)), hull=False)
     return a
 
 
 def steering():
     a = Asset("gv90_steering")
     p = a.part()
-    ring = [(0.185 * math.cos(t), 0.185 * math.sin(t), 0.0) for t in np.linspace(0, 2 * math.pi, 24, endpoint=False)]
-    wheel_m = M.pipe(ring, 0.018, "plastic_black", seg=8, closed=True)
-    wheel_m.add(M.cyl(0.06, 0.05, "plastic_black", seg=14, at=(0, 0, -0.02)))
-    for ang in (0, 180, 270):
-        wheel_m.add(M.box(0.14, 0.03, 0.02, "plastic_black", at=(0.11, 0, -0.01)).turn(yaw=ang))
-    wheel_m.add(M.cyl(0.03, 0.22, "steel_dark", seg=10, at=(0, 0, -0.14)))
-    wheel_m.turn(pitch=-68.0).move(0.72, 0.40, 1.02)
-    p.add(wheel_m)
+    ring = [(0.185 * math.cos(t), 0.185 * math.sin(t), 0.0) for t in np.linspace(0, 2 * math.pi, 32, endpoint=False)]
+    wheel_m = M.pipe(ring, 0.017, "leather", seg=10, closed=True)
+    hull_src = wheel_m.copy()
+    hull_src.add(M.cyl(0.06, 0.05, "plastic_black", seg=14, at=(0, 0, -0.02)))
+    hull_src.add(M.cyl(0.03, 0.22, "steel_dark", seg=10, at=(0, 0, -0.14)))
+    hub = M.soft_box(0.13, 0.15, 0.045, 0.02, "plastic_black", at=(0, 0, -0.018), levels=1)
+    wheel_m.add(hub)
+    wheel_m.add(M.cyl(0.022, 0.004, "car_chrome", seg=14, at=(0, 0, 0.007)))
+    for ang in (0, 180):                                   # 좌우 스포크와 버튼
+        wheel_m.add(M.box(0.12, 0.036, 0.016, "plastic_black", 0.004, at=(0.115, 0, -0.012)).turn(yaw=ang + 90))
+        wheel_m.add(M.box(0.05, 0.028, 0.004, "aluminum", at=(0.11, 0, -0.002)).turn(yaw=ang + 90))
+    wheel_m.add(M.box(0.11, 0.03, 0.016, "plastic_black", 0.004, at=(-0.12, 0, -0.014)))
+    wheel_m.add(M.cyl(0.028, 0.22, "steel_dark", seg=12, at=(0, 0, -0.14)))
+    wheel_m.add(M.soft_box(0.09, 0.11, 0.10, 0.02, "plastic_black", at=(0, 0, -0.10), levels=1))
+    for sy in (1, -1):                                     # 레버
+        wheel_m.add(M.cyl(0.008, 0.13, "plastic_black", seg=8, axis="y", at=(0, sy * 0.115, -0.085)))
+    t = M.xform((0.72, 0.40, 1.02), M.rpy(pitch=-68.0))
+    wheel_m.transform(t)
+    hull_src.transform(t)
+    p.add(wheel_m, hull=hull_of(hull_src.v))
     return a
+
+
+def console():
+    """센터 콘솔. 원점은 차량 원점."""
+    m = M.soft_box(1.15, 0.26, 0.30, 0.03, "car_interior", at=(0.30, 0, 0.56), levels=1)
+    m.add(M.soft_box(0.42, 0.22, 0.05, 0.02, "leather", at=(-0.02, 0, 0.725), levels=1))             # 팔걸이 덮개
+    m.add(M.box(0.50, 0.20, 0.006, "car_gloss_black", at=(0.50, 0, 0.713)))
+    for dx in (0.34, 0.46):                                # 컵홀더
+        m.add(M.tube(0.042, 0.036, 0.008, "car_chrome", seg=20, at=(dx, 0.04, 0.718)))
+    m.add(M.sphere(0.032, "glass", seg=16, rings=10, at=(0.62, -0.03, 0.735)))                       # 크리스털 변속 다이얼
+    m.add(M.cyl(0.040, 0.012, "car_chrome", seg=20, at=(0.62, -0.03, 0.719)))
+    m.add(M.cyl(0.028, 0.014, "aluminum", seg=20, at=(0.72, 0.04, 0.722)))
+    return m
 
 
 def fem_core():
@@ -296,6 +612,7 @@ def fem_core():
 
 def vehicle_assets():
     verts, polys, tags = _split(2)
+    sk = Skin(verts)
     out = []
     comps = []
 
@@ -318,7 +635,7 @@ def vehicle_assets():
 
     is_body = lambda t: t.startswith("body")
     body = _panel(verts, polys, tags, is_body, 0.035, _body_mat)
-    _lamps(body, "rear")
+    body.add(body_trim(sk))
     # 실내 바닥. 뒤 구동 모듈 위는 한 단 높고, 앞 구동 모듈 위(후드 밑)는 비어 있다.
     floors = [M.box(X_FLOOR[1] - X_FLOOR[0], 1.56, 0.02, "car_paint", at=((X_FLOOR[0] + X_FLOOR[1]) / 2, 0, 0.385)),
               M.box(X_FLOOR[0] + 2.1, 1.20, 0.02, "car_paint", at=((X_FLOOR[0] - 2.1) / 2, 0, Z_REAR_FLOOR)),
@@ -334,9 +651,10 @@ def vehicle_assets():
             key = f"door_{end}{side}"
             pick = lambda t, key=key: t.split("#")[0].split(":")[0] == key
             panel = _panel(verts, polys, tags, lambda t: pick(t) and ":glass" not in t, 0.10,
-                           lambda t: "car_paint" if "#in" not in t else "car_interior")
+                           lambda t: "car_interior" if "#in" in t else "car_paint")
             glass = _panel(verts, polys, tags, lambda t: pick(t) and ":glass" in t, 0.008, lambda t: "glass_dark")
             panel.add(glass)
+            panel.add(door_trim(sk, end, sy, x0, x1))
             emit(key, panel, origin=((x0 + x1) / 2, sy * 0.95, 0.75), hull_cell=(0.6, 0.4, 0.5), skin=(pick, 0.10))
 
     for key, mat, th in (("windshield", "glass_dark", 0.008), ("glass_rear", "glass_dark", 0.008),
@@ -345,21 +663,28 @@ def vehicle_assets():
         emit(key, _panel(verts, polys, tags, pick, th, lambda t, mat=mat: mat), skin=(pick, th))
     for key in ("bumper_f", "bumper_r"):
         pick = lambda t, key=key: t.split("#")[0] == key
-        emit(key, _panel(verts, polys, tags, pick, 0.03, lambda t: "car_paint"), skin=(pick, 0.03))
+        bm = _panel(verts, polys, tags, pick, 0.03, lambda t: "car_paint")
+        bm.add(bumper_trim(sk, key.endswith("f")))
+        emit(key, bm, skin=(pick, 0.03))
     pick = lambda t: t.split("#")[0] == "fem"
-    fem = _panel(verts, polys, tags, pick, 0.03, lambda t: "car_trim")
-    _lamps(fem, "front")
-    fem.add(fem_core())
-    emit("fem", fem, hull_cell=(0.6, 0.9, 0.6))
+    fem = _panel(verts, polys, tags, pick, 0.03, lambda t: "car_paint")
+    core = fem_core()
+    hull_pts = np.vstack([fem.v, core.v])
+    fem.add(core)
+    fem.add(fem_trim(sk))
+    a = emit("fem", fem, hull_cell=(0.6, 0.9, 0.6))
+    a.parts[0].hulls = [hull_of(g, 16) for g in M.grid_hulls(hull_pts, (0.6, 0.9, 0.6))]
 
     simple = [
         ("carpet", M.box(X_FLOOR[1] - X_FLOOR[0] - 0.06, 1.50, 0.025, "fabric_grey",
                          at=((X_FLOOR[0] + X_FLOOR[1]) / 2, 0, 0.41))),
         ("headliner", M.slab(2.55, TK.HEADLINER["width"], TK.HEADLINER["t"], 0.12, "headliner", at=(-0.935, 0, TK.HEADLINER["z"]))),
-        ("console", M.box(1.15, 0.26, 0.34, "car_interior", 0.04, at=(0.30, 0, 0.58))),
+        ("console", console()),
     ]
     for name, m in simple:
-        emit(name, m, hull_cell=(4.0, 2.0, 1.0))
+        a = emit(name, m, hull_cell=(4.0, 2.0, 1.0))
+        if name == "console":
+            a.parts[0].hulls = [hull_of(M.box(1.15, 0.26, 0.34, at=(0.30, 0, 0.58)).v)]
 
     for a, name in ((crashpad(), "crashpad"), (steering(), "steering"), (chassis(), "chassis")):
         out.append(a)

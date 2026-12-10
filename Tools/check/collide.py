@@ -7,7 +7,6 @@
 import ctypes
 import math
 import os
-import subprocess
 import sys
 from collections import defaultdict
 import multiprocessing
@@ -15,6 +14,7 @@ import multiprocessing
 import numpy as np
 
 import scene as S
+import native
 
 SHRINK = 0.006          # 껍질을 줄이는 길이
 SEATED = 0.50           # 든 부품이 제자리와 같은 방향으로 이 거리 안에 있으면 끼우는 중으로 본다
@@ -30,10 +30,7 @@ def lib():
     if _lib is None:
         so = os.path.join(S.ROOT, "Intermediate", "gjk.so")
         src = os.path.join(S.HERE, "gjk.c")
-        if not os.path.exists(so) or os.path.getmtime(so) < os.path.getmtime(src):
-            os.makedirs(os.path.dirname(so), exist_ok=True)
-            subprocess.check_call(["gcc", "-O2", "-shared", "-fPIC", "-o", so, src, "-lm"])
-        _lib = ctypes.CDLL(so)
+        _lib = ctypes.CDLL(native.shared_lib(src, so, ["find_overlaps", "gjk_pair"]))
         _lib.find_overlaps.restype = ctypes.c_int
         _lib.gjk_pair.restype = ctypes.c_int
     return _lib
@@ -218,7 +215,8 @@ def _work(t):
     return t, found
 
 
-def run(step=0.5, want_depth=True, procs=20, t0=None, span=None):
+def _setup(want_depth=True):
+    """검사에 쓰는 공통 자료를 _ctx 에 채운다. fork 가 없는 윈도우에서는 작업 프로세스마다 한 번씩 돈다."""
     layout, assets = S.load()
     hulls = Hulls(assets)
     st_insts, extra = static_insts(layout, assets)
@@ -233,6 +231,11 @@ def run(step=0.5, want_depth=True, procs=20, t0=None, span=None):
             if fx["asset"] == p["asset"] and abs(fx["x"] - p["x"]) < 1e-3 and abs(fx["y"] - p["y"]) < 1e-3:
                 fx_of["prop:" + p["id"]] = fx["robot"]
     _ctx.update(layout=layout, assets=assets, hulls=hulls, static=static, fx_of=fx_of, depth=want_depth)
+
+
+def run(step=0.5, want_depth=True, procs=20, t0=None, span=None):
+    _setup(want_depth)
+    layout, static = _ctx["layout"], _ctx["static"]
 
     # 고정물끼리는 한 번만 본다
     f = Frame()
@@ -251,7 +254,12 @@ def run(step=0.5, want_depth=True, procs=20, t0=None, span=None):
     span = takt if span is None else span
     times = [t0 + k * step for k in range(int(round(span / step)))]
     moving = defaultdict(lambda: [0.0, None, []])
-    with multiprocessing.get_context("fork").Pool(procs) as pool:
+    procs = min(procs, os.cpu_count() or 1)
+    if "fork" in multiprocessing.get_all_start_methods():
+        pool = multiprocessing.get_context("fork").Pool(procs)
+    else:
+        pool = multiprocessing.Pool(procs, initializer=_setup, initargs=(want_depth,))
+    with pool:
         for t, found in pool.imap_unordered(_work, times, chunksize=4):
             for key, (d, c) in found.items():
                 m = moving[key]

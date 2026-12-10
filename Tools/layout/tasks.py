@@ -141,7 +141,7 @@ def pin_task(c):
     a = unit((-0.25, -s * 0.97, 0.0)) if front and not remove else unit((-0.6, -s * 0.8, 0.0))
 
     def at(z, back):
-        tip = np.array([xh, s * 1.0, z]) - a * (TCP["pin_tool"] + 0.008 + back)
+        tip = np.array([xh, s * 1.02, z]) - a * (TCP["pin_tool"] + 0.008 + back)
         return pose(tip, a)
 
     t0 = 16.0 if remove else 62.0

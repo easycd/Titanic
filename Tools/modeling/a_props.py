@@ -6,11 +6,12 @@ import math
 
 import a_vehicle as V
 import facility as F
+import kit as K
 import mesh as M
 import plant as P
 from asset import Asset
 
-B = M.box
+B = K.box
 BLUE, GREY, DARK, YEL, RED = "paint_blue", "paint_grey", "steel_dark", "safety_yellow", "safety_red"
 
 
@@ -63,7 +64,13 @@ def workbench():
     p.add(B(lx - 0.12, ly - 0.12, 0.02, "galvanized", at=(0, 0, 0.18)), hull=False)
     p.add(B(0.45, ly - 0.10, 0.34, GREY, at=(lx / 2 - 0.30, 0, lz - 0.22)), hull=False)       # 서랍
     for k in range(3):
-        p.add(B(0.30, 0.012, 0.012, "steel", at=(lx / 2 - 0.30, ly / 2 - 0.045, lz - 0.11 - k * 0.11)), hull=False)
+        p.add(B(0.41, 0.006, 0.095, "paint_blue", 0.002, at=(lx / 2 - 0.30, ly / 2 - 0.048, lz - 0.11 - k * 0.11)), hull=False)
+        p.add(B(0.30, 0.012, 0.012, "steel", at=(lx / 2 - 0.30, ly / 2 - 0.04, lz - 0.09 - k * 0.11)), hull=False)
+    p.add(B(lx - 0.02, 0.012, 0.035, "steel_dark", at=(0, ly / 2 - 0.006, lz - 0.0575)), hull=False)        # 상판 테두리
+    p.add(B(0.50, 0.34, 0.006, "rubber", at=(-lx / 4, 0, lz - 0.003)), hull=False)                            # 작업 매트
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            p.add(K.foot(0.09, 0.008, at=(sx * (lx - 0.11) / 2, sy * (ly - 0.11) / 2, 0)), hull=False)
     p.hull_box(lx, ly, lz, at=(0, 0, lz / 2))
     return a
 
@@ -75,7 +82,13 @@ def cabinet_tool():
     p.add(B(lx - 0.06, ly - 0.06, 0.06, DARK, at=(0, 0, 0.03)), hull=False)
     for sx in (-1, 1):
         p.add(B(lx / 2 - 0.02, 0.006, lz - 0.14, BLUE, at=(sx * lx / 4, ly / 2 + 0.003, lz / 2 + 0.03)), hull=False)
-        p.add(B(0.02, 0.025, 0.16, "steel", at=(sx * 0.05, ly / 2 + 0.018, 1.05)), hull=False)
+        p.add(B(0.02, 0.025, 0.16, "steel", 0.005, at=(sx * 0.05, ly / 2 + 0.018, 1.05)), hull=False)
+        for hz in (0.3, 1.0, lz - 0.25):
+            p.add(M.cyl(0.008, 0.07, "steel", seg=8, at=(sx * (lx / 2 - 0.012), ly / 2 + 0.008, hz)), hull=False)
+        for k in range(6):
+            p.add(B(lx / 2 - 0.14, 0.004, 0.008, DARK, at=(sx * lx / 4, ly / 2 + 0.008, lz - 0.22 - k * 0.022)), hull=False)
+    p.add(B(0.03, 0.012, 0.05, "steel", at=(0, ly / 2 + 0.012, 1.18)), hull=False)                            # 자물쇠
+    p.add(B(0.18, 0.004, 0.06, "panel_white", at=(-lx / 4, ly / 2 + 0.008, lz - 0.12)), hull=False)
     return a
 
 
@@ -87,10 +100,22 @@ def robot_controller():
     for sx in (-1, 1):
         p.add(B(0.06, ly - 0.14, 0.08, DARK, at=(sx * (lx / 2 - 0.05), -0.02, 0.04)), hull=False)
     p.add(B(lx - 0.06, 0.006, lz - 0.20, "paint_grey", at=(0, ly / 2 - 0.037, lz / 2 + 0.06)), hull=False)
-    p.add(M.cyl(0.035, 0.03, RED, seg=12, axis="y", at=(0.17, ly / 2 - 0.02, lz - 0.22)), hull=False)     # 주 차단기
+    p.add(K.cyl(0.035, 0.03, RED, seg=12, axis="y", at=(0.17, ly / 2 - 0.02, lz - 0.22)), hull=False)     # 주 차단기
     p.add(B(0.22, 0.03, 0.16, "plastic_black", at=(-0.10, ly / 2 - 0.02, lz - 0.25)), hull=False)          # 티치 펜던트
     p.add(B(0.16, 0.004, 0.10, "screen", at=(-0.10, ly / 2 - 0.004, lz - 0.24)), hull=False)
     p.add(B(lx - 0.16, ly - 0.24, 0.04, "steel_dark", at=(0, -0.02, lz + 0.02)), hull=False)               # 팬 덮개
+    for k in range(7):
+        p.add(B(lx - 0.24, 0.004, 0.010, DARK, at=(0, ly / 2 - 0.032, 0.22 + k * 0.026)), hull=False)        # 환기구
+        p.add(B(0.004, ly - 0.30, 0.010, DARK, at=(lx / 2 + 0.001, -0.02, lz - 0.2 - k * 0.026)), hull=False)
+    p.add(B(0.024, 0.03, 0.14, "steel", 0.005, at=(lx / 2 - 0.08, ly / 2 - 0.022, lz * 0.5)), hull=False)    # 문 손잡이
+    for hz in (0.3, lz - 0.2):
+        p.add(M.cyl(0.009, 0.07, "steel", seg=8, at=(-lx / 2 + 0.035, ly / 2 - 0.03, hz)), hull=False)
+    p.add(B(0.20, 0.004, 0.06, "panel_white", at=(0.12, ly / 2 - 0.032, lz - 0.38)), hull=False)             # 명판
+    p.add(B(0.10, 0.004, 0.10, "safety_yellow", at=(-0.2, ly / 2 - 0.032, lz * 0.45)), hull=False)           # 전기 경고
+    p.add(K.hose([(-0.10, ly / 2 - 0.02, lz - 0.33), (-0.14, ly / 2 - 0.0, lz - 0.55), (-0.2, ly / 2 - 0.02, 0.2)], 0.008,
+                 "plastic_black"), hull=False)
+    for dx in (-0.12, 0.0, 0.12):                           # 케이블 인입구
+        p.add(M.cyl(0.022, 0.03, "plastic_black", seg=10, axis="y", at=(dx, -ly / 2 + 0.005, 0.20)), hull=False)
     return a
 
 
@@ -105,7 +130,7 @@ def andon_board():
             p.add(B(0.14, 0.006, 0.08, mat, at=(-lx / 2 + 0.22 + k * 0.20, sy * (ly / 2 + 0.005), lz - 0.14)), hull=False)
     rod = P.Z_TRUSS - F.Z_ANDON - lz
     for sx in (-1, 1):
-        p.add(M.cyl(0.012, rod, "steel", seg=8, at=(sx * (lx / 2 - 0.15), 0, lz + rod / 2)))
+        p.add(K.cyl(0.012, rod, "steel", seg=8, at=(sx * (lx / 2 - 0.15), 0, lz + rod / 2)))
     return a
 
 
@@ -116,7 +141,10 @@ def light_curtain_post():
     p.add(B(0.20, 0.20, 0.012, DARK, at=(0, 0, 0.006)), hull=False)
     p.add(B(0.006, 0.03, lz - 0.5, "plastic_black", at=(lx / 2 + 0.003, 0, lz / 2 + 0.1)), hull=False)
     p.add(B(0.006, 0.03, lz - 0.5, "plastic_black", at=(-lx / 2 - 0.003, 0, lz / 2 + 0.1)), hull=False)
-    p.add(M.cyl(0.03, 0.08, "lamp_amber", seg=10, at=(0, 0, lz + 0.04)), hull=False)
+    p.add(K.cyl(0.03, 0.08, "lamp_amber", seg=10, at=(0, 0, lz + 0.04)), hull=False)
+    p.add(K.foot(0.20, 0.012), hull=False)
+    for k in range(3):                                     # 경고 띠
+        p.add(B(lx + 0.004, ly + 0.004, 0.04, "plastic_black", at=(0, 0, 0.12 + k * 0.10)), hull=False)
     return a
 
 
@@ -125,12 +153,12 @@ def assist_arm():
     lx, ly, lz = _size("assist_arm")
     a, p = _new("assist_arm")
     p.add(B(lx, ly, 0.03, DARK, at=(0, 0, 0.015)))
-    p.add(M.cyl(0.09, lz - 0.33, YEL, seg=16, at=(0, 0, 0.03 + (lz - 0.33) / 2)))
-    p.add(M.cyl(0.13, 0.16, DARK, seg=16, at=(0, 0, lz - 0.22)), hull=False)
+    p.add(K.cyl(0.09, lz - 0.33, YEL, seg=16, at=(0, 0, 0.03 + (lz - 0.33) / 2)))
+    p.add(K.cyl(0.13, 0.16, DARK, seg=16, at=(0, 0, lz - 0.22)), hull=False)
     p.add(B(0.95, 0.12, 0.14, YEL, at=(0.42, 0, lz - 0.07)))
-    p.add(M.cyl(0.08, 0.20, DARK, seg=12, at=(0.86, 0, lz - 0.17)), hull=False)
+    p.add(K.cyl(0.08, 0.20, DARK, seg=12, at=(0.86, 0, lz - 0.17)), hull=False)
     p.add(B(0.80, 0.10, 0.12, YEL, at=(0.50, 0, lz - 0.33)))
-    p.add(M.cyl(0.035, 0.55, "chrome", seg=10, at=(0.14, 0, lz - 0.66)))
+    p.add(K.cyl(0.035, 0.55, "chrome", seg=10, at=(0.14, 0, lz - 0.66)))
     p.add(B(0.30, 0.20, 0.06, DARK, at=(0.14, 0, lz - 0.96)), hull=False)
     return a
 
@@ -143,13 +171,21 @@ def fill_station():
     p.add(B(0.5, 0.006, 0.32, "screen", at=(-0.35, ly / 2 - 0.247, 1.45)), hull=False)
     for k, mat in enumerate(("plastic_blue", "plastic_yellow", "paint_green")):
         x = 0.05 + k * 0.26
-        p.add(M.cyl(0.09, 0.07, DARK, seg=14, axis="y", at=(x, ly / 2 - 0.21, 1.50)), hull=False)
+        p.add(K.cyl(0.09, 0.07, DARK, seg=14, axis="y", at=(x, ly / 2 - 0.21, 1.50)), hull=False)
         p.add(M.pipe([(x, ly / 2 - 0.18, 1.50), (x, ly / 2 - 0.08, 1.30), (x, ly / 2 - 0.06, 0.95),
                       (x, ly / 2 - 0.10, 0.75)], 0.014, mat, seg=6), hull=False)
-        p.add(M.cyl(0.022, 0.14, "aluminum", seg=8, at=(x, ly / 2 - 0.10, 0.68)), hull=False)
+        p.add(K.cyl(0.022, 0.14, "aluminum", seg=8, at=(x, ly / 2 - 0.10, 0.68)), hull=False)
     p.add(B(0.10, 0.10, lz - 1.9, GREY, at=(-lx / 2 + 0.15, -0.20, (lz + 1.9) / 2)))
     p.add(B(lx - 0.2, 0.08, 0.08, GREY, at=(-0.05, -0.20, lz - 0.04)))
-    p.add(M.cyl(0.05, 0.12, "lamp_green", seg=10, at=(lx / 2 - 0.2, -0.20, lz + 0.06)), hull=False)
+    p.add(K.stack_light(at=(lx / 2 - 0.2, -0.20, lz)), hull=False)
+    yf = ly / 2 - 0.25
+    p.add(K.face(lx - 0.04, 1.0, y=yf, sign=1, z0=0.08, mat="paint_white", doors=3, label="panel_grey"), hull=False)
+    p.add(B(lx - 0.04, 0.008, 0.02, DARK, at=(0, yf + 0.004, 1.14)), hull=False)
+    for k in range(3):                                     # 압력계
+        p.add(M.cyl(0.045, 0.02, "steel", seg=16, axis="y", at=(-0.48 + k * 0.13, yf + 0.01, 1.74)), hull=False)
+        p.add(M.cyl(0.038, 0.022, "panel_white", seg=16, axis="y", at=(-0.48 + k * 0.13, yf + 0.011, 1.74)), hull=False)
+    p.add(M.cyl(0.03, 0.03, "safety_red", seg=12, axis="y", at=(lx / 2 - 0.12, yf + 0.015, 1.74)), hull=False)
+    p.add(B(lx, ly - 0.25, 0.08, DARK, at=(0, -0.125, 0.04)), hull=False)
     p.hull_box(lx, 0.20, 0.95, at=(0, ly / 2 - 0.125, 1.1))
     return a
 
@@ -164,7 +200,7 @@ def vision_gate():
         p.add(B(0.16, 0.16, lz, "paint_white", at=(0, y, lz / 2)))
         for z in (0.7, 1.2, 1.7):
             p.add(B(0.10, 0.14, 0.10, "plastic_black", at=(0, y - sy * 0.15, z)), hull=False)
-            p.add(M.cyl(0.03, 0.05, "glass_dark", seg=10, axis="y", at=(0, y - sy * 0.24, z)), hull=False)
+            p.add(K.cyl(0.03, 0.05, "glass_dark", seg=10, axis="y", at=(0, y - sy * 0.24, z)), hull=False)
         p.add(B(0.05, 0.03, 1.5, "lamp_white", at=(0.11, y - sy * 0.07, 1.25)), hull=False)
         p.add(B(0.05, 0.03, 1.5, "lamp_white", at=(-0.11, y - sy * 0.07, 1.25)), hull=False)
         p.hull_box(0.30, 0.20, 1.3, at=(0, y - sy * 0.17, 1.2))
@@ -207,12 +243,12 @@ def jib_crane():
     reach = F.JIB_REACH
     a, p = _new("jib_crane")
     p.add(B(lx, ly, 0.03, DARK, at=(0, 0, 0.015)))
-    p.add(M.cyl(0.11, lz - 0.03, YEL, seg=16, at=(0, 0, (lz + 0.03) / 2)))
+    p.add(K.cyl(0.11, lz - 0.03, YEL, seg=16, at=(0, 0, (lz + 0.03) / 2)))
     p.add(M.ibeam(reach, h=0.22, w=0.12, t=0.012, mat=YEL).move(x=reach / 2, z=lz - 0.30))
     p.add(M.pipe([(0.0, 0, lz - 0.02), (reach * 0.8, 0, lz - 0.19)], 0.012, "steel", seg=6), hull=False)
     xh = reach - 0.45
     p.add(B(0.26, 0.20, 0.20, DARK, at=(xh, 0, lz - 0.51)))
-    p.add(M.cyl(0.006, 0.35, "steel", seg=6, at=(xh, 0, lz - 0.785)), hull=False)
+    p.add(K.cyl(0.006, 0.35, "steel", seg=6, at=(xh, 0, lz - 0.785)), hull=False)
     p.add(B(0.05, 0.03, 0.10, YEL, at=(xh, 0, lz - 1.01)), hull=False)
     return a
 
@@ -258,7 +294,7 @@ def ok_alignment_rig():
     holes = [(x - 0.42, x + 0.42, y - 0.30, y + 0.30) for x, y in _wheel_spots()]
     _deck(p, lx, ly, holes)
     for x, y in _wheel_spots():
-        p.add(M.cyl(0.26, 0.012, "aluminum", seg=20, at=(x, y, -0.006)), hull=False)
+        p.add(K.cyl(0.26, 0.012, "aluminum", seg=20, at=(x, y, -0.006)), hull=False)
         p.add(B(0.80, 0.56, 0.20, DARK, at=(x, y, -0.13)), hull=False)
         sy = 1 if y > 0 else -1
         p.add(B(0.16, 0.16, 0.86, "paint_white", at=(x, sy * (ly / 2 - 0.12), 0.43)))
@@ -296,7 +332,7 @@ def _roller_bed(name, drum_r, covered):
     for x, y in _wheel_spots():
         for dx in ((-0.24, 0.24) if not covered else (0.0,)):
             r = drum_r if covered else 0.12
-            p.add(M.cyl(r, 0.74, "steel", seg=20 if covered else 14, axis="y", at=(x + dx, y, -r - 0.004)), hull=False)
+            p.add(K.cyl(r, 0.74, "steel", seg=20 if covered else 14, axis="y", at=(x + dx, y, -r - 0.004)), hull=False)
     sy = 1
     _console(p, -lx / 2 + 0.3, sy * (ly / 2 - 0.12))
     return a
@@ -417,12 +453,15 @@ def asrs_crane():
     a, p = _new("asrs_crane")
     p.add(B(lx, 0.5, 0.30, YEL, bevel=0.01, at=(0, 0, 0.21)))
     for sx in (-1, 1):
-        p.add(M.cyl(0.11, 0.10, "steel", seg=14, axis="y", at=(sx * (lx / 2 - 0.2), 0, 0.11)), hull=False)
+        p.add(K.cyl(0.11, 0.10, "steel", seg=14, axis="y", at=(sx * (lx / 2 - 0.2), 0, 0.11)), hull=False)
         p.add(B(0.14, 0.20, lz - 0.5, YEL, at=(sx * (lx / 2 - 0.35), 0, (lz + 0.3) / 2)))
     p.add(B(lx - 0.5, 0.20, 0.16, YEL, at=(0, 0, lz - 0.08)))
     p.add(B(lx - 0.9, ly, 0.10, DARK, at=(0, 0, 1.25)))                                       # 승강대
     p.add(B(1.0, ly - 0.2, 0.05, "aluminum", at=(0, 0, 1.325)), hull=False)                   # 포크
-    p.add(B(0.28, 0.4, 0.8, "paint_dark", at=(lx / 2 - 0.14, 0, 0.76)), hull=False)             # 제어반
+    p.add(K.cabinet(0.28, 0.4, 0.8, "paint_dark", at=(lx / 2 - 0.14, 0, 0.76), front="x", screen=True), hull=False)   # 제어반
+    p.add(K.motor(0.09, 0.26, "y", (-lx / 2 + 0.2, 0.30, 0.2)), hull=False)
+    for sx in (-1, 1):                                     # 승강 체인
+        p.add(B(0.02, 0.03, lz - 0.7, "steel_dark", at=(sx * (lx / 2 - 0.35), 0.115, (lz + 0.3) / 2)), hull=False)
     return a
 
 
@@ -433,7 +472,7 @@ def conveyor_roller():
         p.add(B(lx, 0.05, 0.14, GREY, at=(0, sy * (ly - 0.05) / 2, lz - 0.07)), hull=False)
     n = int(lx / 0.15)
     for k in range(n):
-        p.add(M.cyl(0.035, ly - 0.12, "galvanized", seg=8, axis="y", at=(-lx / 2 + 0.075 + k * 0.15, 0, lz - 0.04)),
+        p.add(K.cyl(0.035, ly - 0.12, "galvanized", seg=8, axis="y", at=(-lx / 2 + 0.075 + k * 0.15, 0, lz - 0.04)),
               hull=False)
     for x in (-lx / 2 + 0.3, -lx / 6, lx / 6, lx / 2 - 0.3):
         for sy in (-1, 1):
@@ -457,7 +496,11 @@ def drop_lifter():
     p.add(B(lx - 0.6, ly - 0.6, 0.012, "galvanized", at=(0, 0, 0.366)), hull=False)
     for sx in (-1, 1):
         p.add(B(0.012, ly - 0.36, 2.2, "glass_dark", at=(sx * (lx - 0.16) / 2, 0, 1.4)))       # 측면 가드
-    p.add(B(0.9, 0.6, 0.5, "paint_dark", at=(0, 0, lz + 0.25)))                                # 구동부
+    p.add(K.gearbox(0.9, 0.6, 0.5, "paint_dark", at=(0, 0, lz + 0.25)))                        # 구동부
+    p.add(K.motor(0.10, 0.34, "x", (0.55, 0, lz + 0.22)), hull=False)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            p.add(K.foot(0.26, 0.012, at=(sx * (lx - 0.16) / 2, sy * (ly - 0.16) / 2, 0)), hull=False)
     return a
 
 
@@ -469,6 +512,14 @@ def charger_amr():
     p.add(B(0.30, 0.08, 0.10, "copper", at=(0, ly / 2 - 0.04, 0.18)))
     p.add(B(0.30, 0.004, 0.18, "screen", at=(0, ly / 2 - 0.078, lz - 0.25)), hull=False)
     p.add(B(0.10, 0.004, 0.04, "lamp_green", at=(0.28, ly / 2 - 0.078, lz - 0.25)), hull=False)
+    yf = ly / 2 - 0.08
+    for k in range(8):
+        p.add(B(lx * 0.6, 0.004, 0.010, DARK, at=(0, yf + 0.002, lz * 0.34 + k * 0.026)), hull=False)
+    p.add(B(lx, 0.006, 0.06, "paint_blue", at=(0, yf + 0.003, lz - 0.06)), hull=False)
+    p.add(B(lx + 0.004, ly - 0.076, 0.07, DARK, at=(0, -0.04, 0.035)), hull=False)
+    p.add(B(0.10, 0.004, 0.10, "safety_yellow", at=(-0.28, yf + 0.002, lz - 0.25)), hull=False)
+    for sx in (-1, 1):
+        p.add(B(0.05, 0.082, 0.02, "plastic_black", at=(sx * 0.1, ly / 2 - 0.04, 0.245)), hull=False)
     return a
 
 
@@ -514,6 +565,22 @@ def _room(name, floors):
     for sx in (-1, 1):
         for sy in (-1, 1):
             p.add(B(0.2, 0.2, lz, "paint_navy", at=(sx * (lx - 0.2) / 2, sy * (ly - 0.2) / 2, lz / 2)), hull=False)
+    for f in range(floors):                                # 창틀
+        zc = f * h + 1.65
+        nx, ny = int(lx / 1.5), int(ly / 1.5)
+        for i in range(1, nx):
+            for sy in (-1, 1):
+                p.add(M.box(0.05, 0.06, 1.5, "paint_navy", at=(-lx / 2 + i * lx / nx, sy * (ly - t) / 2, zc)), hull=False)
+        for i in range(1, ny):
+            y = -ly / 2 + i * ly / ny
+            p.add(M.box(0.06, 0.05, 1.5, "paint_navy", at=(-(lx - t) / 2, y, zc)), hull=False)
+            if f > 0 or abs(y) > door / 2 + 0.1:
+                p.add(M.box(0.06, 0.05, 1.5, "paint_navy", at=((lx - t) / 2, y, zc)), hull=False)
+        for zz in (f * h + 0.9, f * h + 2.4):
+            for sy in (-1, 1):
+                p.add(M.box(lx, 0.16, 0.05, "paint_navy", at=(0, sy * (ly - t) / 2, zz)), hull=False)
+    for sy in (-1, 1):                                     # 문틀
+        p.add(M.box(0.17, 0.06, 2.1, "paint_navy", at=((lx - t) / 2, sy * (door / 2 + 0.03), 1.05)), hull=False)
     for sy in (-1, 1):
         p.hull_box(lx, t, lz, at=(0, sy * (ly - t) / 2, lz / 2))
     p.hull_box(t, ly, lz, at=(-(lx - t) / 2, 0, lz / 2))
@@ -567,7 +634,7 @@ def stair_mezz():
             p.add(M.pipe([(x0, y, z0 + rise + 0.55), (x1, y, z1 + 0.55)], 0.012, YEL, seg=6), hull=False)
             for k in range(0, steps + 1, 4):
                 zz = z0 + min(k + 1, steps) * rise
-                p.add(M.cyl(0.018, 1.0, YEL, seg=6, at=(x0 + k * run, y, zz + 0.5)), hull=False)
+                p.add(K.cyl(0.018, 1.0, YEL, seg=6, at=(x0 + k * run, y, zz + 0.5)), hull=False)
             p.hull([(x, yy, z) for yy in (y - 0.03, y + 0.03) for x, z in
                     ((x0, z0 + rise), (x0, z0 + rise + 1.02), (x1, z1 + 1.02), (x1, z1))])
         return x1, z1
@@ -592,11 +659,19 @@ def stair_mezz():
 # ---------------------------------------------------------------- 소방과 안전
 def fire_extinguisher():
     a, p = _new("fire_extinguisher")
-    p.add(B(0.26, 0.26, 0.02, RED, at=(0, 0, 0.01)), hull=False)
-    p.add(M.cyl(0.075, 0.42, RED, seg=14, bevel=0.02, at=(0, 0, 0.23)), hull=False)
-    p.add(M.cyl(0.025, 0.06, "steel", seg=8, at=(0, 0, 0.47)), hull=False)
-    p.add(B(0.10, 0.03, 0.03, "plastic_black", at=(0.03, 0, 0.51)), hull=False)
-    p.add(M.pipe([(0, 0.02, 0.47), (0, 0.10, 0.40), (0, 0.09, 0.18)], 0.008, "rubber", seg=6), hull=False)
+    p.add(M.slab(0.26, 0.26, 0.02, 0.03, RED, at=(0, 0, 0.01)), hull=False)
+    body = [(0.0, 0.02), (0.060, 0.02), (0.075, 0.035), (0.075, 0.38), (0.068, 0.415), (0.045, 0.445), (0.026, 0.455),
+            (0.026, 0.47), (0.0, 0.47)]
+    p.add(M.lathe(body, seg=24, mat=RED, crease=40.0), hull=False)
+    p.add(M.tube(0.0765, 0.07, 0.12, "panel_white", seg=24, at=(0, 0, 0.27)), hull=False)        # 라벨
+    p.add(M.tube(0.078, 0.07, 0.015, "steel_dark", seg=24, at=(0, 0, 0.05)), hull=False)
+    p.add(M.cyl(0.024, 0.04, "steel", seg=12, at=(0, 0, 0.49)), hull=False)                      # 밸브
+    p.add(M.box(0.12, 0.026, 0.012, "plastic_black", 0.004, at=(0.06, 0, 0)).turn(pitch=-14.0).move(-0.01, 0, 0.512), hull=False)
+    p.add(M.box(0.10, 0.024, 0.012, "plastic_black", 0.004, at=(0.04, 0, 0.495)), hull=False)
+    p.add(M.cyl(0.018, 0.012, "panel_white", seg=12, axis="x", at=(-0.028, 0, 0.49)), hull=False)  # 압력계
+    p.add(M.torus(0.012, 0.0025, "safety_yellow", seg=10, tube_seg=5).turn(roll=90.0).move(0.0, 0.03, 0.515), hull=False)  # 안전핀
+    p.add(M.pipe([(0, 0.022, 0.485), (0, 0.07, 0.47), (0, 0.095, 0.40), (0, 0.09, 0.22)], 0.008, "rubber", seg=8), hull=False)
+    p.add(M.cone(0.010, 0.016, 0.06, "plastic_black", seg=10, at=(0, 0.09, 0.19)), hull=False)
     p.hull_box(0.26, 0.26, 0.54, at=(0, 0, 0.27))
     return a
 
@@ -607,8 +682,16 @@ def fire_hydrant_box():
     a, p = _new("fire_hydrant_box")
     p.add(B(lx, ly, lz, RED, bevel=0.006, at=(0, 0, lz / 2)))
     p.add(B(lx - 0.12, 0.004, 0.55, "glass", at=(0, -ly / 2 - 0.002, 0.80)), hull=False)
-    p.add(M.cyl(0.16, 0.02, "plastic_white", seg=16, axis="y", at=(0, -ly / 2 - 0.004, 0.80)), hull=False)
+    p.add(K.cyl(0.16, 0.02, "plastic_white", seg=16, axis="y", at=(0, -ly / 2 - 0.004, 0.80)), hull=False)
     p.add(B(lx - 0.12, 0.004, 0.18, "plastic_white", at=(0, -ly / 2 - 0.002, 0.30)), hull=False)
+    yf = -ly / 2 - 0.004
+    for sx in (-1, 1):                                     # 창틀과 경첩
+        p.add(M.box(0.02, 0.008, 0.59, "steel", at=(sx * (lx / 2 - 0.06), yf, 0.80)), hull=False)
+        p.add(M.box(lx - 0.10, 0.008, 0.02, "steel", at=(0, yf, 0.80 + sx * 0.285)), hull=False)
+    p.add(M.torus(0.13, 0.022, "fabric_grey", seg=20, tube_seg=6).turn(roll=90.0).move(0, yf - 0.012, 0.80), hull=False)  # 감긴 호스
+    p.add(M.cyl(0.03, 0.05, "copper", seg=10, axis="y", at=(lx / 2 - 0.14, yf - 0.02, 0.60)), hull=False)
+    p.add(M.box(0.02, 0.02, 0.10, "steel", 0.004, at=(lx / 2 - 0.035, yf - 0.008, 0.80)), hull=False)        # 손잡이
+    p.add(M.box(lx - 0.16, 0.004, 0.05, RED, at=(0, yf - 0.001, 0.30)), hull=False)
     return a
 
 
@@ -617,9 +700,13 @@ def fire_alarm():
     lx, ly, lz = _size("fire_alarm")
     a, p = _new("fire_alarm")
     p.add(B(lx, ly, lz, RED, at=(0, 0, lz / 2)))
-    p.add(M.cyl(0.035, 0.02, "plastic_white", seg=12, axis="y", at=(-0.06, -ly / 2 - 0.01, 0.15)), hull=False)
-    p.add(M.cyl(0.045, 0.03, "steel", seg=12, axis="y", at=(0.06, -ly / 2 - 0.015, 0.15)), hull=False)
-    p.add(M.sphere(0.03, "lamp_red", seg=10, rings=6, at=(0, 0, lz + 0.01)), hull=False)
+    p.add(K.cyl(0.035, 0.02, "plastic_white", seg=12, axis="y", at=(-0.06, -ly / 2 - 0.01, 0.15)), hull=False)
+    p.add(K.cyl(0.045, 0.03, "steel", seg=12, axis="y", at=(0.06, -ly / 2 - 0.015, 0.15)), hull=False)
+    p.add(M.sphere(0.03, "lamp_red", seg=16, rings=8, at=(0, 0, lz + 0.01)), hull=False)
+    p.add(M.cyl(0.036, 0.012, "steel", seg=16, at=(0, 0, lz + 0.004)), hull=False)
+    p.add(M.cyl(0.02, 0.026, RED, seg=12, axis="y", at=(-0.06, -ly / 2 - 0.016, 0.15)), hull=False)           # 누름 단추
+    p.add(M.sphere(0.03, "steel", seg=14, rings=6, at=(0.06, -ly / 2 - 0.03, 0.15)), hull=False)              # 경종
+    p.add(M.box(lx - 0.04, 0.004, 0.035, "panel_white", at=(0, -ly / 2 - 0.002, lz - 0.04)), hull=False)
     return a
 
 
@@ -638,7 +725,9 @@ def emergency_light():
     a, p = _new("emergency_light")
     p.add(B(lx, ly, lz, "plastic_white", at=(0, 0, lz / 2)))
     for sx in (-1, 1):
-        p.add(M.cyl(0.045, 0.03, "lamp_white", seg=10, axis="y", at=(sx * 0.08, -ly / 2 - 0.015, lz / 2)), hull=False)
+        p.add(K.cyl(0.045, 0.03, "lamp_white", seg=10, axis="y", at=(sx * 0.08, -ly / 2 - 0.015, lz / 2)), hull=False)
+        p.add(M.tube(0.052, 0.044, 0.034, "plastic_black", seg=16).turn(roll=-90.0).move(sx * 0.08, -ly / 2 - 0.015, lz / 2), hull=False)
+    p.add(M.cyl(0.006, 0.006, "lamp_green", seg=8, axis="y", at=(0, -ly / 2 - 0.003, lz - 0.03)), hull=False)
     return a
 
 
@@ -651,6 +740,8 @@ def fire_blanket_box():
         p.add(B(0.08, ly - 0.06, 0.10, DARK, at=(sx * (lx / 2 - 0.12), 0, 0.05)), hull=False)
     p.add(B(lx - 0.2, 0.004, 0.30, "plastic_white", at=(0, -ly / 2 - 0.002, lz - 0.35)), hull=False)
     p.add(B(0.20, 0.03, 0.03, "steel", at=(0, -ly / 2 - 0.02, lz - 0.62)), hull=False)
+    p.add(K.face(lx - 0.04, lz - 0.14, y=-ly / 2, sign=-1, z0=0.12, mat=RED, doors=2, vents=False, handle=False), hull=False)
+    p.add(B(lx - 0.3, 0.005, 0.06, "safety_yellow", at=(0, -ly / 2 - 0.007, lz - 0.14)), hull=False)
     return a
 
 
@@ -668,7 +759,7 @@ def immersion_tank():
     for sx in (-1, 1):
         p.add(B(t, ly - 2 * t, lz, RED, at=(sx * (lx - t) / 2, 0, lz / 2)))
     p.add(B(lx - 2 * t, ly - 2 * t, 0.01, "glass", at=(0, 0, lz - 0.35)), hull=False)        # 수면
-    p.add(M.cyl(0.05, 0.25, "steel", seg=10, axis="x", at=(lx / 2 + 0.12, ly / 2 - 0.4, 0.3)))   # 급수 연결구
+    p.add(K.cyl(0.05, 0.25, "steel", seg=10, axis="x", at=(lx / 2 + 0.12, ly / 2 - 0.4, 0.3)))   # 급수 연결구
     p.add(B(0.5, 0.04, 0.3, "plastic_white", at=(0, -ly / 2 - 0.045, lz - 0.4)), hull=False)
     return a
 
@@ -677,8 +768,8 @@ def eyewash():
     """비상 샤워와 세안기."""
     lx, ly, lz = _size("eyewash")
     a, p = _new("eyewash")
-    p.add(M.cyl(0.14, 0.02, "safety_green", seg=16, at=(0, 0, 0.01)), hull=False)
-    p.add(M.cyl(0.025, lz - 0.02, "safety_green", seg=10, at=(0, 0, lz / 2)))
+    p.add(K.cyl(0.14, 0.02, "safety_green", seg=16, at=(0, 0, 0.01)), hull=False)
+    p.add(K.cyl(0.025, lz - 0.02, "safety_green", seg=10, at=(0, 0, lz / 2)))
     p.add(M.pipe([(0, 0, lz - 0.03), (0, -0.20, lz - 0.03)], 0.02, "safety_green", seg=8), hull=False)
     p.add(M.cone(0.10, 0.03, 0.06, "galvanized", seg=14, at=(0, -0.20, lz - 0.08)))
     p.add(M.pipe([(0, 0, 1.0), (0, -0.16, 1.0)], 0.018, "safety_green", seg=8), hull=False)
@@ -693,7 +784,9 @@ def aed_box():
     a, p = _new("aed_box")
     p.add(B(lx, ly, lz, "plastic_white", bevel=0.01, at=(0, 0, lz / 2)))
     p.add(B(lx - 0.08, 0.004, lz - 0.14, "glass", at=(0, -ly / 2 - 0.002, lz / 2 - 0.03)), hull=False)
-    p.add(B(0.14, 0.02, 0.12, "safety_red", at=(0, -ly / 2 + 0.02, lz / 2 - 0.05)), hull=False)
+    p.add(M.soft_box(0.16, 0.03, 0.13, 0.012, "safety_red", at=(0, -ly / 2 + 0.02, lz / 2 - 0.05), levels=1), hull=False)
+    p.add(M.box(0.05, 0.004, 0.05, "lamp_green", at=(0.03, -ly / 2 + 0.003, lz / 2 - 0.05)), hull=False)
+    p.add(M.box(0.016, 0.016, 0.08, "steel", 0.003, at=(lx / 2 - 0.03, -ly / 2 - 0.008, lz / 2)), hull=False)
     p.add(B(lx - 0.08, 0.004, 0.06, "sign_green", at=(0, -ly / 2 - 0.002, lz - 0.05)), hull=False)
     return a
 

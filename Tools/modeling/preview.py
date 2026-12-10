@@ -43,7 +43,7 @@ if __name__ == "__main__":
     skip = {"car": (), "biw": ("door_fl", "door_fr", "door_rl", "door_rr", "windshield", "glass_rear", "glass_qtr",
                                "bumper_f", "bumper_r", "fem", "chassis", "wheel_fl", "wheel_fr", "wheel_rl",
                                "wheel_rr", "headliner")}[what]
-    views(car_items(assets, skip), (0, 0, 0.9), 8.5, sys.argv[2])
+    views(car_items(assets, skip), (0, 0, 0.85), 6.2, sys.argv[2], size=(2000, 1200))
 
 
 def sheet(assets, path, cols=4, cell=(480, 360)):

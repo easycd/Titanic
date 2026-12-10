@@ -53,9 +53,9 @@ class Part:
         """메시를 붙인다. hull=True 면 그 메시의 볼록 껍질을 충돌체로 넣는다."""
         self.mesh.add(m)
         if hull is True:
-            self.hulls.append(hull_of(m.v))
+            self.hulls.append(hull_of(m.v if m.hull_pts is None else m.hull_pts))
         elif hull is not False and hull is not None:
-            self.hulls.append(np.asarray(hull, float))
+            self.hulls.append(hull_of(hull))
         return self
 
     def hull(self, pts):

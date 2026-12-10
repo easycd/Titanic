@@ -39,10 +39,12 @@ class Mesh:
         self.uv = np.zeros((0, 2))
         self.tri = np.zeros((0, 3), int)
         self.mat = []
+        self.hull_pts = None      # 충돌체를 메시와 다르게 줄 때의 점들 (asset.Part.add 가 쓴다)
 
     def copy(self):
         m = Mesh()
         m.v, m.n, m.uv, m.tri, m.mat = self.v.copy(), self.n.copy(), self.uv.copy(), self.tri.copy(), list(self.mat)
+        m.hull_pts = None if self.hull_pts is None else self.hull_pts.copy()
         return m
 
     def add(self, other):
@@ -58,6 +60,8 @@ class Mesh:
         m4 = np.asarray(m4, float)
         r = m4[:3, :3]
         self.v = self.v @ r.T + m4[:3, 3]
+        if self.hull_pts is not None:
+            self.hull_pts = self.hull_pts @ r.T + m4[:3, 3]
         nm = np.linalg.inv(r).T
         self.n = self.n @ nm.T
         ln = np.linalg.norm(self.n, axis=1, keepdims=True)
@@ -68,6 +72,8 @@ class Mesh:
 
     def move(self, x=0.0, y=0.0, z=0.0):
         self.v = self.v + np.array([x, y, z], float)
+        if self.hull_pts is not None:
+            self.hull_pts = self.hull_pts + np.array([x, y, z], float)
         return self
 
     def turn(self, roll=0.0, pitch=0.0, yaw=0.0):
@@ -568,3 +574,89 @@ def poly_hulls(verts, polys, cell=(0.4, 0.45, 0.35), thickness=0.03):
             idx = sorted(idx)
             out.append(np.vstack([verts[idx], verts[idx] - nrm[idx] * thickness]))
     return out
+
+
+# ---------------------------------------------------------------- 부드러운 형상
+def soft_box(sx, sy, sz, r=0.02, mat="steel", at=(0, 0, 0), levels=2, crease=70.0):
+    """모서리를 r 만큼 둥글린 상자. 모서리 근처에 받침 선을 넣은 틀을 세분화해서 만든다."""
+    hs = [sx / 2, sy / 2, sz / 2]
+    axes = []
+    for h in hs:
+        e = min(r * 1.6, h * 0.6)
+        axes.append([-h, -h + e, h - e, h])
+    idx, verts, quads = {}, [], []
+
+    def vid(i, j, k):
+        if (i, j, k) not in idx:
+            idx[(i, j, k)] = len(verts)
+            verts.append((axes[0][i], axes[1][j], axes[2][k]))
+        return idx[(i, j, k)]
+
+    for a in range(3):
+        for b in range(3):
+            quads.append((vid(a, b, 0), vid(a, b + 1, 0), vid(a + 1, b + 1, 0), vid(a + 1, b, 0)))
+            quads.append((vid(a, b, 3), vid(a + 1, b, 3), vid(a + 1, b + 1, 3), vid(a, b + 1, 3)))
+            quads.append((vid(a, 0, b), vid(a + 1, 0, b), vid(a + 1, 0, b + 1), vid(a, 0, b + 1)))
+            quads.append((vid(a, 3, b), vid(a, 3, b + 1), vid(a + 1, 3, b + 1), vid(a + 1, 3, b)))
+            quads.append((vid(0, a, b), vid(0, a, b + 1), vid(0, a + 1, b + 1), vid(0, a + 1, b)))
+            quads.append((vid(3, a, b), vid(3, a + 1, b), vid(3, a + 1, b + 1), vid(3, a, b + 1)))
+    v, q = subdivide(verts, quads, levels)
+    return from_polys(v, q, mat, crease).move(*at)
+
+
+def ellipse(rx, ry, seg=16, at=(0.0, 0.0), z=0.0, power=2.0):
+    """XY 평면의 타원 고리(반시계). power 를 키우면 둥근 사각형에 가까워진다."""
+    pts = []
+    for i in range(seg):
+        a = 2 * math.pi * i / seg
+        c, s = math.cos(a), math.sin(a)
+        pts.append((at[0] + rx * math.copysign(abs(c) ** (2.0 / power), c),
+                    at[1] + ry * math.copysign(abs(s) ** (2.0 / power), s), z))
+    return pts
+
+
+def limb(stations, mat="steel", seg=14, axis="z", round_ends=True, power=2.0, crease=70.0):
+    """(z, 중심x, 중심y, 반폭x, 반폭y) 단면들을 이은 몸통. 끝을 둥글게 닫는다."""
+    secs = []
+    st = list(stations)
+    if round_ends:
+        z0, cx, cy, rx, ry = st[0]
+        z1 = st[1][0]
+        d = min(rx, ry) * 0.55 * (1 if z1 > z0 else -1)
+        st = [(z0 - d, cx, cy, rx * 0.45, ry * 0.45), (z0 - d * 0.45, cx, cy, rx * 0.85, ry * 0.85)] + st
+        z0, cx, cy, rx, ry = st[-1]
+        zp = st[-2][0]
+        d = min(rx, ry) * 0.55 * (1 if z0 > zp else -1)
+        st = st + [(z0 + d * 0.45, cx, cy, rx * 0.85, ry * 0.85), (z0 + d, cx, cy, rx * 0.45, ry * 0.45)]
+    up = st[-1][0] > st[0][0]
+    for z, cx, cy, rx, ry in st:
+        ring = ellipse(rx, ry, seg, (cx, cy), z, power)
+        secs.append(ring if up else ring[::-1])
+    m = loft(secs, mat, crease=crease)
+    if axis == "x":
+        m.turn(pitch=90.0)
+    elif axis == "y":
+        m.turn(roll=-90.0)
+    return m
+
+
+def strip(path, width, thick, mat="steel", up=(0, 0, 1), closed=False):
+    """path 를 따라가는 납작한 띠. up 쪽으로 thick 만큼 솟는다."""
+    prof = [(-width / 2, 0.0), (width / 2, 0.0), (width / 2, thick), (-width / 2, thick)][::-1]
+    return sweep(path, prof, mat, closed, crease=30.0, up=up)
+
+
+def bolts(r_circle, n, r=0.008, h=0.006, mat="steel_dark", z=0.0, phase=0.0):
+    """원 둘레에 놓은 볼트 머리 (축 Z)."""
+    m = Mesh()
+    for k in range(n):
+        a = 2 * math.pi * (k + phase) / n
+        m.add(cyl(r, h, mat, seg=6, at=(r_circle * math.cos(a), r_circle * math.sin(a), z + h / 2)))
+    return m
+
+
+def torus(r_major, r_minor, mat="steel", seg=32, tube_seg=10, arc=360.0):
+    n = seg if arc >= 360.0 else seg + 1
+    path = [(r_major * math.cos(math.radians(arc * i / seg)), r_major * math.sin(math.radians(arc * i / seg)), 0.0)
+            for i in range(n)]
+    return pipe(path, r_minor, mat, seg=tube_seg, closed=arc >= 360.0)
