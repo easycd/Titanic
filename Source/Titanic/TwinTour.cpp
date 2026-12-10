@@ -22,6 +22,7 @@ struct FTourView
 	double Time;                                           // 옮길 시각 (초). 음수면 그대로 둔다
 	float TimeScale;
 	bool bEvacuate;
+	bool bUI = false;                                      // 화면의 버튼까지 찍는다
 };
 
 const FTourView TourViews[] = {
@@ -45,10 +46,20 @@ const FTourView TourViews[] = {
 	{TEXT("18_carrier_a"), {3240.0, -136.0, 55.0}, {3142.0, -309.0, 10.0}, 30.0, 1.0f, false},      // 야적장 위에서 본 첫째 운반선
 	{TEXT("19_carrier_b"), {3353.0, -180.0, 50.0}, {3406.0, -365.0, 10.0}, 30.0, 1.0f, false},      // 뱃머리 쪽에서 본 둘째 운반선
 	{TEXT("20_stern_ramp"), {3284.0, -305.0, 4.5}, {3238.0, -324.0, 7.0}, 30.0, 1.0f, false},       // 안벽에 내린 선미 램프
-	{TEXT("21_yard_slots"), {3372.0, -212.0, 16.0}, {3520.0, -120.0, 0.0}, 30.0, 1.0f, false},      // EV 공장용 빈 칸과 그 옆 띠
-	{TEXT("22_evacuation_start"), {8.0, 30.0, 9.0}, {95.0, 62.0, 0.0}, 95.0, 4.0f, true},
-	{TEXT("23_evacuation_exit"), {12.0, 70.0, 5.0}, {0.0, 79.0, 1.0}, -1.0, 4.0f, false},
-	{TEXT("24_evacuation_end"), {-30.0, 60.0, 25.0}, {20.0, 79.0, 0.0}, -1.0, 30.0f, false},
+	{TEXT("21_ship_main_deck"), {3220.0, -326.0, 3.6}, {3122.0, -305.0, 3.4}, 30.0, 1.0f, false},   // 선미 문 안쪽 주갑판
+	{TEXT("22_ship_car_deck"), {3200.0, -321.5, 8.4}, {3122.0, -305.0, 7.6}, 30.0, 1.0f, false},    // 위층 차량 갑판과 경사로
+	{TEXT("23_yard_slots"), {3372.0, -212.0, 16.0}, {3520.0, -120.0, 0.0}, 30.0, 1.0f, false},      // EV 공장용 빈 칸과 그 옆 띠
+	{TEXT("24_transfer_road"), {-70.0, 130.0, 22.0}, {-30.0, 20.0, 0.0}, 30.0, 1.0f, false},        // 완성차 출구에서 남쪽 구내 도로로 나가는 길
+	{TEXT("25_transfer_road_east"), {1150.0, 60.0, 40.0}, {1300.0, -20.0, 0.0}, 30.0, 1.0f, false}, // 순환로에서 동쪽 구내 도로로 이은 곳
+	{TEXT("26_line_off_drivers"), {-22.0, 86.0, 4.5}, {-8.0, 95.5, 1.0}, 30.0, 1.0f, false},         // 완성차 출구와 운전 작업자 대기 자리
+	{TEXT("27_handover"), {3340.0, -162.0, 11.0}, {3362.0, -146.0, 0.0}, 30.0, 1.0f, false, true},        // 야적장 입구 인계 자리와 주차 로봇
+	{TEXT("28_parking_robots"), {3371.0, -190.0, 7.0}, {3398.0, -170.0, 0.0}, 30.0, 1.0f, false},   // 통로를 따라 칸에 세우는 로봇
+	{TEXT("29_shuttle_stop"), {3344.0, -122.0, 5.0}, {3353.0, -131.0, 1.0}, 30.0, 1.0f, false},     // 셔틀 정류장
+	{TEXT("30_parked_labels"), {3376.0, -150.0, 5.0}, {3392.0, -160.0, 1.0}, 30.0, 1.0f, false, true},    // 세워 둔 차와 VIN 표시
+	{TEXT("31_screen_buttons"), {41.0, 36.5, 3.2}, {52.0, 43.5, 1.2}, 70.0, 1.0f, false, true},     // 화면 버튼과 차량 표시
+	{TEXT("32_evacuation_start"), {8.0, 30.0, 9.0}, {95.0, 62.0, 0.0}, 95.0, 4.0f, true},
+	{TEXT("33_evacuation_exit"), {12.0, 70.0, 5.0}, {0.0, 79.0, 1.0}, -1.0, 4.0f, false},
+	{TEXT("34_evacuation_end"), {-30.0, 60.0, 25.0}, {20.0, 79.0, 0.0}, -1.0, 30.0f, false},
 };
 
 struct FTour
@@ -68,7 +79,7 @@ struct FTour
 		const FTourView& View = TourViews[Index];
 		if (View.Time >= 0.0)
 		{
-			Factory.SetSimTime(View.Time);
+			Factory.SetSimTime(View.Time / Factory.GetRate());     // 시점의 시각은 배치 자료 기준이다
 		}
 		Factory.TimeScale = View.TimeScale;
 		if (View.bEvacuate)
@@ -125,7 +136,7 @@ struct FTour
 				View.Name, Average * 1000.0f, Average > 0.0f ? 1.0f / Average : 0.0f, Worst * 1000.0f, Game / Count, Render / Count, Gpu / Count, Evaluate / Count, Apply / Count,
 				Factory->GetSimTime(), Factory->GetNumEvacuated(), Factory->GetNumWorkers());
 			FScreenshotRequest::RequestScreenshot(
-				FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), TEXT("Tour"), FString(View.Name) + TEXT(".png")), false, false);
+				FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), TEXT("Tour"), FString(View.Name) + TEXT(".png")), View.bUI, false);
 			bShot = true;
 		}
 		if (Elapsed < Hold + 0.5f)
@@ -140,6 +151,7 @@ struct FTour
 		Factory->EndEvacuation();
 		Factory->TimeScale = 1.0f;
 		Factory->Verify();
+		Factory->CheckYard(900.0);
 		if (bQuit)
 		{
 			FPlatformMisc::RequestExit(false);

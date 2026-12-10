@@ -10,6 +10,7 @@ from path import Path, sample, window
 
 # ---------------------------------------------------------------- 기본 상수
 TAKT = 120.0
+RATE = 2.0              # 재생 배율. 배치는 TAKT 로 짜고, 실제 생산 택트는 TAKT / RATE (60 s, 시간당 60대)
 PITCH = 6.6
 V_LINE = PITCH / TAKT
 

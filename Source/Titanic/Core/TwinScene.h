@@ -155,7 +155,12 @@ public:
 	const std::string& MeshName(const FSlot& Slot) const { return AssetDefs[Slot.Asset].Parts[Slot.Part].Mesh; }
 	const std::vector<FHull>& Hulls(const FSlot& Slot) const { return AssetDefs[Slot.Asset].Parts[Slot.Part].Hulls; }
 
+	int AssetIndex(const std::string& AssetName) const { return FindAsset(AssetName); }
+
+	// 배치 자료의 시각은 택트 120 초 기준이다. 실제 가동은 그보다 Rate 배 빠르게 돌린다 (엔진 쪽에서 시각에 곱한다).
 	double Takt() const { return TaktSec; }
+	double Rate() const { return RateScale; }
+	void SetRate(double Value) { RateScale = Value > 0.01 ? Value : 0.01; }
 	double SizeX() const { return BuildingX; }
 	double SizeY() const { return BuildingY; }
 	int NumWorkers() const { return static_cast<int>(Workers.size()); }
@@ -166,10 +171,19 @@ public:
 	int VehicleCount() const { return Vehicle.Count; }
 	bool VehicleTimes(long long Sequence, double& LineIn, double& LineOff) const;
 	void VehicleEnds(double In[2], double Off[2]) const;       // 들어오는 곳과 나가는 곳 (x, y)
+	long long VehicleSequence(int Unit, double T) const;       // 그 묶음이 지금 몇 번째 차인가
+	int VehicleGroup(int Unit) const { return Vehicle.FirstGroup + Unit; }
+	bool VehicleOnLine(int Unit, double T) const;              // 라인 위에 있는가 (나간 뒤 다음 투입까지는 false)
 
 	// bStatics 가 false 면 고정물 슬롯은 건드리지 않는다
 	void Evaluate(double T, FFrame& Out, bool bStatics = true, const IWorkerOverride* Override = nullptr) const;
 	FWorkerPose LineWorkerPose(int Worker, double T) const;
+
+	// 작업자 한 명의 파트별 변환. Clock 은 작업 동작을 굴리는 시각, Seed 는 사람마다 박자를 다르게 하는 값이다.
+	// 라인 밖의 작업자(운전 작업자)도 이 함수로 그린다.
+	int WorkerAssetIndex() const { return WorkerAsset; }
+	int StandPose() const { return IdlePose; }
+	void WorkerParts(const FWorkerPose& P, double Z, double Clock, int Seed, std::vector<FMat4>& Out) const;
 
 	bool bAnimateWalk = true;
 
@@ -263,7 +277,9 @@ private:
 	std::vector<FRobot> Robots;
 	std::vector<FWorker> Workers;
 	int WorkerAsset = -1;
-	int WorkPose = -1;
+	int WorkPose = -1, IdlePose = -1;
+	int Motion[6] = {-1, -1, -1, -1, -1, -1};              // 작업 동작에 쓰는 관절: 몸통, 머리, 위팔 좌우, 아래팔 좌우
+	double RateScale = 1.0;
 	int Gait[8] = {-1, -1, -1, -1, -1, -1, -1, -1};      // 허벅지, 정강이, 위팔, 아래팔 (좌, 우)
 
 	double TaktSec = 120.0;

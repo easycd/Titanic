@@ -296,6 +296,8 @@ REACH = dict(trunk=1e9, primary=1e9, secondary=1e9, motorway=1e9, tertiary=6000.
 def road_spec(r):
     """(재질, 폭, 우선순위, 닿는 거리). 그리지 않는 길이면 None."""
     c = r["c"]
+    if c == "transfer":
+        return ("road_2", 7.6, 1, 1e9) if r["l"] == 2 else ("road_1", 4.2, 1, 1e9)
     base = c.replace("_link", "")
     one = bool(r.get("o"))
     n = int(r["l"]) if r.get("l") else 0
@@ -342,8 +344,16 @@ class Roads:
             for q in (r["p"][0], r["p"][-1]):
                 ends.setdefault((round(q[0], 1), round(q[1], 1)), []).append(bool(r.get("b")))
             w["ends"] = [(round(q[0], 1), round(q[1], 1)) for q in (r["p"][0], r["p"][-1])]
+        yard = _yard_layout()                                       # 완성차가 야적장까지 달리는 길과 셔틀 회차로. 끝까지 그린다
+        route = np.asarray(yard["route"], float)
+        route = route[int(np.argmax(route[:, 0] < BLD[0] - 0.5)):]     # 에이프런 위는 건물 모델이 맡는다
+        for k, e in enumerate([dict(p=route, l=2)] + yard["flow"]["ways"]):
+            p = np.asarray(e["p"], float)
+            self.ways.append(dict(p=p, c="transfer", l=e["l"], i=len(data["roads"]) + k, ends=[],
+                                  length=float(np.hypot(*np.diff(p, axis=0).T).sum())))
+        self.surf = []                                              # 그 길들의 노면 (점, 높이, 폭)
         for w in self.ways:                                         # 다리끼리 이어진 끝은 공중에 떠 있다
-            w["up"] = [bool(w.get("b")) and len(ends[e]) > 1 and all(ends[e]) for e in w["ends"]]
+            w["up"] = [bool(w.get("b")) and len(ends[e]) > 1 and all(ends[e]) for e in w["ends"]] or [False, False]
 
     def profile(self, w, p, s, width, off):
         """길을 따라가는 노면 높이. 다리는 양 끝 땅을 잇는 선 위로 띄운다. (높이, 땅에서 뜬 높이 또는 None)"""
@@ -373,10 +383,12 @@ class Roads:
             d = float(site_dist(*w["p"].T).min())
             if d > reach:
                 continue
-            step, off = (6.0, 0.08) if d < 800.0 else (15.0, 0.25) if d < 2500.0 else (40.0, 0.9)
+            step, off = (6.0, 0.08) if d < 800.0 or w["c"] == "transfer" else (15.0, 0.25) if d < 2500.0 else (40.0, 0.9)
             p, s = K.resample(w["p"], step)
             z, lift = self.profile(w, p, s, width, off + pri * 0.012 + (w["i"] % 7) * 0.0015)
-            for run in runs(~in_rect(BLD, p[:, 0], p[:, 1], width / 2 + 0.3)):
+            if w["c"] == "transfer":
+                self.surf.append((p, z, width))
+            for run in runs(~in_rect(BLD, p[:, 0], p[:, 1], 0.0 if w["c"] == "transfer" else width / 2 + 0.3)):
                 K.ribbon(buf, p[run], z[run], s[run], width, mat, skirt=1.2 if lift is not None else 0.0)
             if lift is not None:
                 self._piers(buf, p, z, lift, s, width, d)
@@ -401,6 +413,21 @@ class Roads:
                 for run in runs(ok):
                     K.ribbon(buf, p[run], z[run], s[run], PATHS[w["c"]], mat, col)
         return buf
+
+    def surface(self, x, y):
+        """완성차 도로의 노면 높이. 그 도로 위가 아니면 nan."""
+        out = np.full(len(x), np.nan)
+        for p, z, width in self.surf:
+            a, d = p[:-1], np.diff(p, axis=0)
+            ln = np.maximum((d * d).sum(axis=1), 1e-9)
+            for i in range(len(x)):
+                q = np.array([x[i], y[i]])
+                t = np.clip(((q - a) * d).sum(axis=1) / ln, 0.0, 1.0)
+                dist = np.hypot(*(a + d * t[:, None] - q).T)
+                k = int(np.argmin(dist))
+                if dist[k] < width / 2 and (np.isnan(out[i]) or True):
+                    out[i] = z[k] + (z[k + 1] - z[k]) * t[k]
+        return out
 
     def on_road(self, x, y, pad=0.0, skip=None):
         """가까운 길의 노면 위인가."""
@@ -1199,8 +1226,83 @@ def build_yard(a, G, R):
         s_ = sd[idx[0]] * 1.0
         zz = G.z(xy[idx, 0], xy[idx, 1])
         cars.hulls.append(np.array([(*q, h) for q in (c0 - s_, c0 + s_, c1 + s_, c1 - s_) for h in (float(zz.min()) + 0.3, float(zz.max()) + 1.6)]))
+    _handover(cars, G, R, yard, rows)
     cars.into(a.part("yard"))
     print("    야적장 칸", len(rows), "세워 둔 차", len(sel))
+
+
+YARD_LIFT = 0.06                                                    # 야적장 포장면의 높이 (지면에서)
+
+
+def _handover(buf, G, R, yard, rows):
+    """야적장 입구의 인계 구역 바닥과 표시, EV 공장용 칸의 초록 테두리. 차와 로봇이 다닐 높이는 yard_ground.json 에 적는다."""
+    flow = yard["flow"]
+    pad = flow["pad"]
+    xs = np.linspace(pad["x0"], pad["x1"], int(math.ceil((pad["x1"] - pad["x0"]) / 4.0)) + 1)
+    ys = np.linspace(pad["y0"], pad["y1"], int(math.ceil((pad["y1"] - pad["y0"]) / 4.0)) + 1)
+    gx, gy = np.meshgrid(xs, ys)
+    v = np.c_[gx.ravel(), gy.ravel(), G.z(gx.ravel(), gy.ravel()) + 0.05]
+    idx = np.arange(len(v)).reshape(gx.shape)
+    a0, a1, a2, a3 = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, 1:].ravel(), idx[1:, :-1].ravel()
+    buf.add(v, (0, 0, 1), v[:, :2] / 4.0, np.r_[np.c_[a0, a1, a2], np.c_[a0, a2, a3]], "g_asphalt", T("5a5b5d"))
+
+    def stripe(p0, p1, width, mat, col, lift=0.10):
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        n = max(1, int(math.ceil(np.linalg.norm(p1 - p0) / 6.0)))
+        t = (p1 - p0) / max(np.linalg.norm(p1 - p0), 1e-9)
+        side = np.array([-t[1], t[0]]) * width / 2
+        for k in range(n):
+            q0, q1 = p0 + (p1 - p0) * k / n - t * (width / 2 if k == 0 else 0.0), p0 + (p1 - p0) * (k + 1) / n + t * (width / 2 if k == n - 1 else 0.0)
+            c = [q0 - side, q1 - side, q1 + side, q0 + side]
+            z = G.z(np.array([q[0] for q in c]), np.array([q[1] for q in c])) + lift
+            buf.quads([[(*q, h) for q, h in zip(c, z)]], mat, col)
+
+    def frame(cx, cy, lx, ly, width, mat, col):
+        c = [(cx - lx / 2, cy - ly / 2), (cx + lx / 2, cy - ly / 2), (cx + lx / 2, cy + ly / 2), (cx - lx / 2, cy + ly / 2)]
+        for i in range(4):
+            stripe(c[i], c[(i + 1) % 4], width, mat, col)
+
+    for x, y, _ in flow["bays"]:                                    # 차를 세우는 자리 (노랑), 로봇 대기 자리 (파랑)
+        frame(x, y, 6.0, 2.9, 0.15, "t_matte", T("d8b21c"))
+    for x, y, _ in flow["homes"]:
+        frame(x, y, 4.7, 2.1, 0.12, "t_matte", T("2f6fd0"))
+    w = np.array(flow["drivers"]["wait"])                           # 셔틀을 기다리는 자리 (흰색)
+    frame(*w.mean(axis=0), np.ptp(w[:, 0]) + 1.6, np.ptp(w[:, 1]) + 1.6, 0.12, "t_matte", T("e8e8e4"))
+    for x in flow["corridor"]:                                      # 통로로 가는 길의 차로 중심 점선
+        for y in np.arange(flow["homes"][-1][1] - 12.0, pad["y1"] - 3.0, 6.0):
+            stripe((x, y), (x, y + 2.0), 0.12, "t_matte", T("e8e8e4"))
+
+    # EV 공장용 칸의 바깥 둘레만 초록으로
+    hw, hp = yard["slot"]["width"] / 2, yard["slot"]["pitch"] / 2
+    sim = {(round(r[5], 2), round(r[6], 2)) for r in rows if r[8] == "sim"}
+    edges = 0
+    for x, y in sim:
+        for dx, dy, e0, e1 in ((2 * hw, 0, (x + hw, y - hp), (x + hw, y + hp)), (-2 * hw, 0, (x - hw, y - hp), (x - hw, y + hp)),
+                               (0, 2 * hp, (x - hw, y + hp), (x + hw, y + hp)), (0, -2 * hp, (x - hw, y - hp), (x + hw, y - hp))):
+            if (round(x + dx, 2), round(y + dy, 2)) not in sim:
+                stripe(e0, e1, 0.45, "t_lit", T("19c55a"), lift=0.11)
+                edges += 1
+    print("    초록 테두리", edges, "구간")
+
+    def lift3(p):
+        p = np.asarray(p, float)
+        z = R.surface(p[:, 0], p[:, 1])
+        z = np.where(np.isnan(z), G.z(p[:, 0], p[:, 1]) + np.where(p[:, 0] > 3000.0, YARD_LIFT, 0.0), z)
+        z = np.where(in_rect(BLD, p[:, 0], p[:, 1]), 0.0, z)
+        return [[round(float(a), 3), round(float(b), 3), round(float(c), 3)] for a, b, c in np.c_[p, z]]
+
+    def grid(x0, y0, x1, y1, lift, step=2.0):
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 0.01, step), np.arange(y0, y1 + 0.01, step))
+        z = G.z(gx.ravel(), gy.ravel()) + lift
+        z = np.where(in_rect(BLD, gx.ravel(), gy.ravel()), 0.0, z)
+        return dict(x0=x0, y0=y0, step=step, nx=gx.shape[1], ny=gx.shape[0], z=[round(float(h), 3) for h in z])
+
+    ground = dict(
+        paths=dict(shuttle=lift3(flow["shuttle"]["path"]), **{f"drive{i}": lift3(p) for i, p in enumerate(flow["drive"])}),
+        grids=[grid(3336.0, -246.0, 3726.0, -64.0, YARD_LIFT), grid(-64.0, -60.0, 0.0, 112.0, 0.0)])     # 걷고 달리는 바닥의 높이
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    with open(os.path.join(root, "Content", "Data", "yard_ground.json"), "w", encoding="utf-8") as f:
+        json.dump(ground, f, separators=(",", ":"))
 
 
 def built_mask(L, data):

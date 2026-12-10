@@ -382,6 +382,7 @@ bool FScene::Load(const std::string& LayoutText, const std::string& AssetsText, 
 
 	const JValue& L = LayoutJson;
 	TaktSec = L["meta"]["takt"].AsNum(120.0);
+	RateScale = std::max(L["meta"]["rate"].AsNum(1.0), 0.01);
 	BuildingX = L["building"]["size"][static_cast<size_t>(0)].AsNum();
 	BuildingY = L["building"]["size"][static_cast<size_t>(1)].AsNum();
 	for (const JValue& JE : L["exits"].Arr)
@@ -634,6 +635,12 @@ bool FScene::Load(const std::string& LayoutText, const std::string& AssetsText, 
 			return -1;
 		};
 		WorkPose = FindPose("work");
+		IdlePose = FindPose("stand");
+		const char* MotionNames[6] = {"torso", "head", "upper_arm_l", "upper_arm_r", "forearm_l", "forearm_r"};
+		for (int I = 0; I < 6; ++I)
+		{
+			Motion[I] = A.FindPart(MotionNames[I]);
+		}
 		for (const JValue& JW : L["workers"].Arr)
 		{
 			FWorker W;
@@ -730,6 +737,26 @@ bool FScene::VehicleTimes(long long Sequence, double& LineIn, double& LineOff) c
 	LineIn = Vehicle.TStart + static_cast<double>(Unit) * TaktSec + static_cast<double>(Lap) * Vehicle.Period;
 	LineOff = LineIn + Vehicle.Keys[Vehicle.Keys.size() - 7] - Vehicle.TStart;
 	return true;
+}
+
+long long FScene::VehicleSequence(int Unit, double T) const
+{
+	if (Vehicle.Count <= 0 || Vehicle.Period <= 0.0)
+	{
+		return 0;
+	}
+	const double Lap = std::floor((T - Unit * TaktSec - Vehicle.TStart) / Vehicle.Period);
+	return static_cast<long long>(Lap) * Vehicle.Count + Unit;
+}
+
+bool FScene::VehicleOnLine(int Unit, double T) const
+{
+	if (Vehicle.Keys.size() < 7)
+	{
+		return false;
+	}
+	const double Tau = Vehicle.TStart + PosMod(T - Unit * TaktSec - Vehicle.TStart, Vehicle.Period);
+	return Tau <= Vehicle.Keys[Vehicle.Keys.size() - 7];
 }
 
 void FScene::VehicleEnds(double In[2], double Off[2]) const
@@ -958,6 +985,65 @@ FWorkerPose FScene::LineWorkerPose(int Worker, double T) const
 	return P;
 }
 
+void FScene::WorkerParts(const FWorkerPose& P, double Z, double Clock, int Seed, std::vector<FMat4>& Out) const
+{
+	const FAssetDef& A = AssetDefs[static_cast<size_t>(WorkerAsset)];
+	std::vector<double> Joints(A.Parts.size(), 0.0);
+	if (P.Pose >= 0)
+	{
+		for (const FJointValue& J : A.Poses[static_cast<size_t>(P.Pose)].Joints)
+		{
+			Joints[static_cast<size_t>(J.Part)] = J.Deg;
+		}
+	}
+	if (P.bWalking && bAnimateWalk)
+	{
+		// 관절은 음수가 앞쪽이다. 왼다리가 앞으로 나갈 때 오른팔이 같이 나간다.
+		const double Phase = 2.0 * 3.14159265358979323846 * P.Stride / std::max(A.WalkStride, 0.1);
+		const double S = std::sin(Phase), C = std::cos(Phase);
+		const double Values[8] = {
+			-A.WalkThigh * S, A.WalkThigh * S,
+			A.WalkShin * std::max(0.0, C), A.WalkShin * std::max(0.0, -C),
+			A.WalkUpperArm * S, -A.WalkUpperArm * S,
+			-A.WalkForearm, -A.WalkForearm};
+		for (int K = 0; K < 8; ++K)
+		{
+			if (Gait[K] >= 0)
+			{
+				Joints[static_cast<size_t>(Gait[K])] = Values[K];
+			}
+		}
+	}
+	else if (bAnimateWalk && P.Pose >= 0)
+	{
+		// 제자리 작업 동작. 두 팔이 번갈아 뻗었다 당기고, 몸통과 고개가 느리게 따라 움직인다.
+		// 사람마다 박자와 시작이 달라서 줄지어 선 작업자가 같이 움직이지 않는다.
+		const double Beat = 1.6 + 0.11 * (Seed % 7);
+		const double Start = 0.9 * (Seed % 11);
+		const double W = Clock * Beat + Start;
+		const bool bIdle = P.Pose == IdlePose;
+		const double Reach = bIdle ? 0.0 : 1.0;
+		const double Values[6] = {
+			(bIdle ? 1.2 : 3.0) * std::sin(W * 0.45),
+			(bIdle ? 6.0 : 7.0) * std::sin(W * 0.31 + 1.3),
+			Reach * 11.0 * std::sin(W), Reach * 11.0 * std::sin(W + 2.2),
+			Reach * 9.0 * std::sin(W + 0.9), Reach * 9.0 * std::sin(W + 3.1)};
+		for (int K = 0; K < 6; ++K)
+		{
+			if (Motion[K] >= 0)
+			{
+				double& J = Joints[static_cast<size_t>(Motion[K])];
+				J += Values[K];
+				if (K >= 4)
+				{
+					J = std::min(J, -2.0);                  // 팔꿈치는 뒤로 꺾이지 않는다
+				}
+			}
+		}
+	}
+	PartWorlds(A, Pose(P.X, P.Y, Z, P.Yaw), nullptr, Joints.data(), Out);
+}
+
 void FScene::EvalWorkers(double T, FFrame& Out, const IWorkerOverride* Override) const
 {
 	if (WorkerAsset < 0)
@@ -966,7 +1052,6 @@ void FScene::EvalWorkers(double T, FFrame& Out, const IWorkerOverride* Override)
 	}
 	const FAssetDef& A = AssetDefs[static_cast<size_t>(WorkerAsset)];
 	std::vector<FMat4> W;
-	std::vector<double> Joints;
 	for (int I = 0; I < static_cast<int>(Workers.size()); ++I)
 	{
 		FWorkerPose P;
@@ -974,36 +1059,9 @@ void FScene::EvalWorkers(double T, FFrame& Out, const IWorkerOverride* Override)
 		{
 			P = LineWorkerPose(I, T);
 		}
-		Joints.assign(A.Parts.size(), 0.0);
-		if (P.Pose >= 0)
-		{
-			for (const FJointValue& J : A.Poses[static_cast<size_t>(P.Pose)].Joints)
-			{
-				Joints[static_cast<size_t>(J.Part)] = J.Deg;
-			}
-		}
-		if (P.bWalking && bAnimateWalk)
-		{
-			// 관절은 음수가 앞쪽이다. 왼다리가 앞으로 나갈 때 오른팔이 같이 나간다.
-			const double Phase = 2.0 * 3.14159265358979323846 * P.Stride / std::max(A.WalkStride, 0.1);
-			const double S = std::sin(Phase), C = std::cos(Phase);
-			const double Values[8] = {
-				-A.WalkThigh * S, A.WalkThigh * S,
-				A.WalkShin * std::max(0.0, C), A.WalkShin * std::max(0.0, -C),
-				A.WalkUpperArm * S, -A.WalkUpperArm * S,
-				-A.WalkForearm, -A.WalkForearm};
-			for (int K = 0; K < 8; ++K)
-			{
-				if (Gait[K] >= 0)
-				{
-					Joints[static_cast<size_t>(Gait[K])] = Values[K];
-				}
-			}
-		}
 		const int G = Workers[static_cast<size_t>(I)].Group;
-		const FMat4 Root = Pose(P.X, P.Y, 0.0, P.Yaw);
-		Out.Roots[static_cast<size_t>(G)] = Root;
-		PartWorlds(A, Root, nullptr, Joints.data(), W);
+		Out.Roots[static_cast<size_t>(G)] = Pose(P.X, P.Y, 0.0, P.Yaw);
+		WorkerParts(P, 0.0, T, I, W);
 		const size_t First = static_cast<size_t>(GroupDefs[static_cast<size_t>(G)].FirstSlot);
 		for (size_t S = 0; S < A.Parts.size(); ++S)
 		{

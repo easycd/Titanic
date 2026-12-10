@@ -1,0 +1,370 @@
+#include "TwinYardView.h"
+
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "Titanic.h"
+#include "TwinData.h"
+#include "TwinUnit.h"
+
+namespace
+{
+bool Same(const Twin::FMat4& A, const Twin::FMat4& B)
+{
+	for (int32 I = 0; I < 3; ++I)
+	{
+		for (int32 J = 0; J < 4; ++J)
+		{
+			if (FMath::Abs(A.M[I][J] - B.M[I][J]) > 1e-6)
+			{
+				return false;
+			}
+		}
+	}
+	return true;
+}
+}
+
+FTwinYardView::FBody FTwinYardView::Spawn(const FString& Id, int32 Asset, const Twin::FScene& Scene)
+{
+	FBody Body;
+	UWorld* W = World.Get();
+	if (!W || Asset < 0)
+	{
+		return Body;
+	}
+	FActorSpawnParameters Params;
+	Params.Owner = Owner.Get();
+	Params.ObjectFlags |= RF_Transient;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ATwinUnit* Unit = W->SpawnActor<ATwinUnit>(ATwinUnit::StaticClass(), FTransform::Identity, Params);
+	if (!Unit)
+	{
+		return Body;
+	}
+	const Twin::FAssetDef& Def = Scene.Assets()[static_cast<size_t>(Asset)];
+	Unit->UnitId = Id;
+	Unit->Kind = Asset == WorkerAsset ? ETwinUnitKind::Worker : (Asset == CarAsset ? ETwinUnitKind::Vehicle : ETwinUnitKind::Carrier);
+#if WITH_EDITOR
+	Unit->SetActorLabel(Id, false);
+	Unit->SetFolderPath(TEXT("Twin/Yard"));
+#endif
+	for (const Twin::FPartDef& Part : Def.Parts)
+	{
+		Body.Parts.Add(Unit->AddPart(UTF8_TO_TCHAR(Part.Name.c_str()), MeshOf(UTF8_TO_TCHAR(Part.Mesh.c_str()))));
+	}
+	Body.Local.Init(Twin::FMat4::Identity(), Body.Parts.Num());
+	Body.Unit = Unit;
+	return Body;
+}
+
+bool FTwinYardView::Init(UWorld* InWorld, AActor* InOwner, const Twin::FScene& Scene, const Twin::FYardFlow& Flow,
+	TFunctionRef<UStaticMesh*(const FString&)> FindMesh)
+{
+	World = InWorld;
+	Owner = InOwner;
+	MeshOf = [FindMesh](const FString& Name) { return FindMesh(Name); };
+	CarAsset = Scene.AssetIndex("gv90_yard");
+	RobotAsset = Scene.AssetIndex("parking_robot");
+	ShuttleAsset = Scene.AssetIndex("shuttle");
+	WorkerAsset = Scene.WorkerAssetIndex();
+	if (CarAsset < 0 || RobotAsset < 0 || ShuttleAsset < 0 || WorkerAsset < 0)
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("야적장 물류에 쓰는 모델(gv90_yard, parking_robot, shuttle, worker) 가운데 없는 것이 있습니다."));
+		MeshOf = nullptr;
+		return false;
+	}
+	for (int32 I = 0; I < Flow.NumPairs() * 2; ++I)
+	{
+		Robots.Add(Spawn(FString::Printf(TEXT("yard_robot:%02d%s"), I / 2 + 1, I % 2 == 0 ? TEXT("F") : TEXT("R")), RobotAsset, Scene));
+		Robots.Last().HalfSize = FVector(57.0, 60.0, 7.0);
+	}
+	for (int32 I = 0; I < Flow.NumShuttles(); ++I)
+	{
+		Shuttles.Add(Spawn(FString::Printf(TEXT("shuttle:%d"), I + 1), ShuttleAsset, Scene));
+		Shuttles.Last().HalfSize = FVector(236.0, 94.0, 100.0);
+	}
+	for (int32 I = 0; I < Flow.NumDrivers(); ++I)
+	{
+		Drivers.Add(Spawn(FString::Printf(TEXT("driver:%02d"), I + 1), WorkerAsset, Scene));
+		Drivers.Last().HalfSize = FVector(25.0, 25.0, 90.0);
+	}
+	// 칸에 선 차를 담는 액터
+	FActorSpawnParameters Params;
+	Params.Owner = InOwner;
+	Params.ObjectFlags |= RF_Transient;
+	if (ATwinUnit* Holder = InWorld->SpawnActor<ATwinUnit>(ATwinUnit::StaticClass(), FTransform::Identity, Params))
+	{
+		Holder->UnitId = TEXT("yard_parked");
+		Holder->Kind = ETwinUnitKind::Vehicle;
+#if WITH_EDITOR
+		Holder->SetActorLabel(Holder->UnitId, false);
+		Holder->SetFolderPath(TEXT("Twin/Yard"));
+#endif
+		ParkedActor = Holder;
+	}
+	MeshOf = nullptr;                                      // 받은 함수는 이 호출 동안만 쓸 수 있다
+	// 차는 필요할 때 늘린다. 메시는 미리 찾아 둔다.
+	CarMesh = FindMesh(UTF8_TO_TCHAR(Scene.Assets()[static_cast<size_t>(CarAsset)].Parts[0].Mesh.c_str()));
+	return CarMesh.IsValid();
+}
+
+void FTwinYardView::Destroy()
+{
+	const auto Kill = [](TArray<FBody>& List)
+	{
+		for (FBody& Body : List)
+		{
+			if (ATwinUnit* Unit = Body.Unit.Get())
+			{
+				Unit->Destroy();
+			}
+		}
+		List.Reset();
+	};
+	Kill(Cars);
+	Kill(Robots);
+	Kill(Shuttles);
+	Kill(Drivers);
+	if (AActor* Holder = ParkedActor.Get())
+	{
+		Holder->Destroy();
+	}
+	ParkedByColor.Reset();
+	ParkedStamp = -1;
+}
+
+void FTwinYardView::Place(FBody& Body, const Twin::FMat4& Root, const Twin::FMat4* Worlds, int32 Num, bool bVisible)
+{
+	ATwinUnit* Unit = Body.Unit.Get();
+	if (!Unit)
+	{
+		return;
+	}
+	if (bVisible != Body.bVisible || !Body.bPlaced)
+	{
+		for (const TWeakObjectPtr<UStaticMeshComponent>& Part : Body.Parts)
+		{
+			if (UStaticMeshComponent* Component = Part.Get())
+			{
+				Component->SetVisibility(bVisible);
+				Component->SetCollisionEnabled(bVisible ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+			}
+		}
+		Body.bVisible = bVisible;
+	}
+	if (!bVisible)
+	{
+		Body.bPlaced = true;
+		return;
+	}
+	FScopedMovementUpdate Batch(Unit->GetRootComponent());
+	if (!Body.bPlaced || !Same(Root, Body.Root))
+	{
+		const double DX = Root.M[0][3] - Body.Root.M[0][3], DY = Root.M[1][3] - Body.Root.M[1][3];
+		const ETeleportType Teleport = !Body.bPlaced || DX * DX + DY * DY > 4.0 ? ETeleportType::TeleportPhysics : ETeleportType::None;
+		Unit->SetActorTransform(TwinData::ToTransform(Root), false, nullptr, Teleport);
+		Body.Root = Root;
+	}
+	const Twin::FMat4 Inverse = Twin::RigidInverse(Root);
+	for (int32 I = 0; I < Body.Parts.Num(); ++I)
+	{
+		const Twin::FMat4 Local = Worlds && I < Num ? Inverse * Worlds[I] : Twin::FMat4::Identity();
+		if (!Body.bPlaced || !Same(Local, Body.Local[I]))
+		{
+			if (UStaticMeshComponent* Component = Body.Parts[I].Get())
+			{
+				Component->SetRelativeTransform(TwinData::ToTransform(Local));
+			}
+			Body.Local[I] = Local;
+		}
+	}
+	Body.bPlaced = true;
+}
+
+void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flow, const Twin::FYardFrame& Frame, double Clock, FColorOf ColorOf)
+{
+	UWorld* W = World.Get();
+	if (!W || !CarMesh.IsValid())
+	{
+		return;
+	}
+	// 이송 중인 차. 같은 순번은 같은 액터를 계속 쓴다.
+	TArray<bool> Used;
+	Used.Init(false, Cars.Num());
+	TArray<int32> Assigned;
+	Assigned.Init(INDEX_NONE, static_cast<int32>(Frame.Cars.size()));
+	for (int32 C = 0; C < Assigned.Num(); ++C)
+	{
+		for (int32 B = 0; B < Cars.Num(); ++B)
+		{
+			if (!Used[B] && Cars[B].Sequence == Frame.Cars[static_cast<size_t>(C)].Sequence)
+			{
+				Assigned[C] = B;
+				Used[B] = true;
+				break;
+			}
+		}
+	}
+	for (int32 C = 0; C < Assigned.Num(); ++C)
+	{
+		const Twin::FYardCarState& Car = Frame.Cars[static_cast<size_t>(C)];
+		int32 B = Assigned[C];
+		if (B == INDEX_NONE)
+		{
+			B = Used.Find(false);
+			if (B == INDEX_NONE)
+			{
+				FBody Body;
+				FActorSpawnParameters Params;
+				Params.Owner = Owner.Get();
+				Params.ObjectFlags |= RF_Transient;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				if (ATwinUnit* Unit = W->SpawnActor<ATwinUnit>(ATwinUnit::StaticClass(), FTransform::Identity, Params))
+				{
+					Unit->UnitId = FString::Printf(TEXT("yard_car:%02d"), Cars.Num() + 1);
+					Unit->Kind = ETwinUnitKind::Vehicle;
+#if WITH_EDITOR
+					Unit->SetActorLabel(Unit->UnitId, false);
+					Unit->SetFolderPath(TEXT("Twin/Yard"));
+#endif
+					Body.Parts.Add(Unit->AddPart(TEXT("body"), CarMesh.Get()));
+					Body.Local.Init(Twin::FMat4::Identity(), 1);
+					Body.Unit = Unit;
+					Body.HalfSize = FVector(264.5, 102.0, 90.0);
+				}
+				B = Cars.Add(Body);
+				Used.Add(false);
+			}
+			Used[B] = true;
+			Cars[B].Sequence = Car.Sequence;
+			if (UStaticMeshComponent* Component = Cars[B].Parts.Num() ? Cars[B].Parts[0].Get() : nullptr)
+			{
+				const FLinearColor Color = ColorOf(Car.Sequence);
+				Component->SetCustomPrimitiveDataVector4(0, FVector4(Color.R, Color.G, Color.B, 1.0));
+			}
+		}
+		Place(Cars[B], Twin::Pose(Car.X, Car.Y, Car.Z, Car.Yaw), nullptr, 0, Car.bVisible);
+	}
+	MovingCars = Assigned.Num();
+	for (int32 B = 0; B < Cars.Num(); ++B)
+	{
+		if (!Used[B])
+		{
+			Cars[B].Sequence = MIN_int64;
+			Place(Cars[B], Cars[B].Root, nullptr, 0, false);
+		}
+	}
+
+	// 주차 로봇. 집게는 aux 채널 값만큼 옆으로 나온다.
+	const Twin::FAssetDef& RobotDef = Scene.Assets()[static_cast<size_t>(RobotAsset)];
+	std::vector<Twin::FVec3> Move(RobotDef.Parts.size());
+	std::vector<Twin::FMat4> Worlds;
+	for (int32 R = 0; R < Robots.Num() && R < static_cast<int32>(Frame.Robots.size()); ++R)
+	{
+		const Twin::FYardRobotState& State = Frame.Robots[static_cast<size_t>(R)];
+		for (Twin::FVec3& V : Move)
+		{
+			V = Twin::FVec3();
+		}
+		for (const Twin::FChannel& Channel : RobotDef.Channels)
+		{
+			if (!Channel.bLift && Channel.Mode == Twin::FChannel::MoveY)
+			{
+				Move[static_cast<size_t>(Channel.Part)].Y = Channel.K * State.Arm + Channel.B;
+			}
+		}
+		const Twin::FMat4 Root = Twin::Pose(State.X, State.Y, State.Z, State.Yaw);
+		Twin::PartWorlds(RobotDef, Root, Move.data(), nullptr, Worlds);
+		Place(Robots[R], Root, Worlds.data(), static_cast<int32>(Worlds.size()), State.bVisible);
+	}
+
+	for (int32 S = 0; S < Shuttles.Num() && S < static_cast<int32>(Frame.Shuttles.size()); ++S)
+	{
+		const Twin::FYardBody& State = Frame.Shuttles[static_cast<size_t>(S)];
+		Place(Shuttles[S], Twin::Pose(State.X, State.Y, State.Z, State.Yaw), nullptr, 0, State.bVisible);
+	}
+
+	for (int32 D = 0; D < Drivers.Num() && D < static_cast<int32>(Frame.Drivers.size()); ++D)
+	{
+		const Twin::FYardDriverState& State = Frame.Drivers[static_cast<size_t>(D)];
+		if (!State.bVisible)
+		{
+			Place(Drivers[D], Drivers[D].Root, nullptr, 0, false);
+			continue;
+		}
+		Twin::FWorkerPose Pose;
+		Pose.X = State.X;
+		Pose.Y = State.Y;
+		Pose.Yaw = State.Yaw;
+		Pose.Pose = Scene.StandPose();
+		Pose.bWalking = State.bWalking;
+		Pose.Stride = State.Stride;
+		Scene.WorkerParts(Pose, State.Z, Clock, 100 + D, Worlds);
+		Place(Drivers[D], Twin::Pose(State.X, State.Y, State.Z, State.Yaw), Worlds.data(), static_cast<int32>(Worlds.size()), true);
+	}
+
+	if (Frame.ParkedStamp != ParkedStamp)
+	{
+		ParkedStamp = Frame.ParkedStamp;
+		RebuildParked(Flow, Clock, ColorOf);
+	}
+}
+
+void FTwinYardView::RebuildParked(const Twin::FYardFlow& Flow, double T, FColorOf ColorOf)
+{
+	AActor* Holder = ParkedActor.Get();
+	if (!Holder)
+	{
+		return;
+	}
+	std::vector<Twin::FYardParked> List;
+	Flow.Parked(T, List);
+	TMap<uint32, TArray<FTransform>> ByColor;
+	for (const Twin::FYardParked& P : List)
+	{
+		const Twin::FYardSlot& Slot = Flow.Slots()[static_cast<size_t>(P.Slot)];
+		const FColor Color = ColorOf(P.Sequence).ToFColor(true);
+		ByColor.FindOrAdd(Color.ToPackedRGBA()).Add(TwinData::ToTransform(Twin::Pose(Slot.X, Slot.Y, Flow.Height(Slot.X, Slot.Y), Slot.Yaw)));
+	}
+	for (TPair<uint32, TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>>& Pair : ParkedByColor)
+	{
+		if (UHierarchicalInstancedStaticMeshComponent* Component = Pair.Value.Get())
+		{
+			Component->ClearInstances();
+		}
+	}
+	for (TPair<uint32, TArray<FTransform>>& Pair : ByColor)
+	{
+		UHierarchicalInstancedStaticMeshComponent* Component = ParkedByColor.FindRef(Pair.Key).Get();
+		if (!Component)
+		{
+			Component = NewObject<UHierarchicalInstancedStaticMeshComponent>(Holder, NAME_None, RF_Transient);
+			Component->SetStaticMesh(CarMesh.Get());
+			Component->SetMobility(EComponentMobility::Movable);
+			Component->SetupAttachment(Holder->GetRootComponent());
+			Component->RegisterComponent();
+			Holder->AddInstanceComponent(Component);
+			const FLinearColor Color = FLinearColor(FColor(Pair.Key >> 24, (Pair.Key >> 16) & 255, (Pair.Key >> 8) & 255, 255));
+			Component->SetCustomPrimitiveDataVector4(0, FVector4(Color.R, Color.G, Color.B, 1.0));
+			ParkedByColor.Add(Pair.Key, Component);
+		}
+		Component->AddInstances(Pair.Value, false, true);
+	}
+	ParkedCount = static_cast<int32>(List.size());
+}
+
+void FTwinYardView::Bodies(TArray<const FBody*>& Out) const
+{
+	for (const TArray<FBody>* List : {&Cars, &Robots, &Shuttles, &Drivers})
+	{
+		for (const FBody& Body : *List)
+		{
+			if (Body.bVisible && Body.bPlaced && Body.Unit.IsValid())
+			{
+				Out.Add(&Body);
+			}
+		}
+	}
+}

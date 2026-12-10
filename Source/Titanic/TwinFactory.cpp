@@ -1,13 +1,16 @@
 #include "TwinFactory.h"
 
+#include "Algo/BinarySearch.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -15,6 +18,7 @@
 #include "Titanic.h"
 #include "TwinData.h"
 #include "TwinUnit.h"
+#include "TwinYardView.h"
 
 namespace
 {
@@ -78,11 +82,51 @@ const FCarColor CarColors[] = {
 	{TEXT("2F4A3C"), TEXT("카디프 그린")},
 };
 
-FVector4 CarColor(int32 Car)
+// 따로 정해 주지 않은 차의 색. 라인의 차량 묶음 수로 나눈 나머지를 써서 한 묶음이 늘 같은 색 차례를 돈다.
+int32 DefaultColor(int64 Sequence, int32 Count)
 {
-	const FLinearColor Color(FColor::FromHex(CarColors[Car % UE_ARRAY_COUNT(CarColors)].Hex));
+	const int64 Unit = Count > 0 ? ((Sequence % Count) + Count) % Count : 0;
+	return static_cast<int32>(Unit % UE_ARRAY_COUNT(CarColors));
+}
+
+// 생산계획서의 색 칸. 색 이름이나 색 값(RRGGBB)으로 찾는다.
+int32 FindColor(const FString& Text)
+{
+	const FString Key = Text.TrimStartAndEnd().Replace(TEXT("#"), TEXT(""));
+	for (int32 I = 0; I < UE_ARRAY_COUNT(CarColors); ++I)
+	{
+		if (Key.Equals(CarColors[I].Name, ESearchCase::IgnoreCase) || Key.Equals(CarColors[I].Hex, ESearchCase::IgnoreCase))
+		{
+			return I;
+		}
+	}
+	return INDEX_NONE;
+}
+
+bool IsHexColor(const FString& Text)
+{
+	const FString Key = Text.TrimStartAndEnd().Replace(TEXT("#"), TEXT(""));
+	if (Key.Len() != 6)
+	{
+		return false;
+	}
+	for (const TCHAR C : Key)
+	{
+		if (!FChar::IsHexDigit(C))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+FVector4 ToPaint(const FLinearColor& Color)
+{
 	return FVector4(Color.R, Color.G, Color.B, 1.0);
 }
+
+const TCHAR* SimFolder = TEXT("sim");
+const double LabelHeight = 2.25;                           // 차 원점에서 표시까지 (m)
 
 // 충돌체 꼭짓점을 월드로 옮긴 상자 (cm)
 FBox CollisionBox(const UStaticMeshComponent* Component)
@@ -240,7 +284,7 @@ void ATwinFactory::BeginPlay()
 		return;
 	}
 	SimTime = StartTime;
-	Scene.Evaluate(SimTime, Frame);
+	Scene.Evaluate(LineTime(), Frame);
 	SpawnUnits();
 	bReady = true;
 	Apply();
@@ -262,6 +306,7 @@ void ATwinFactory::SpawnUnits()
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
 	Cars.Reset();
+	CarSeq.Reset();
 	TMap<FString, int32> CarParts;                         // 차량을 이루는 메시 이름과 차량 묶음 안에서의 순번
 	for (int32 G = 0; G < Units.Num(); ++G)
 	{
@@ -312,16 +357,16 @@ void ATwinFactory::SpawnUnits()
 			const FString MeshName = UTF8_TO_TCHAR(Scene.MeshName(Slot).c_str());
 			UStaticMeshComponent* Part = Unit->AddPart(UTF8_TO_TCHAR(Slot.Label.c_str()), FindMesh(MeshName));
 			Views[S].Component = Part;
-			if (Car != INDEX_NONE)
+			if (Car == INDEX_NONE)
 			{
-				Part->SetCustomPrimitiveDataVector4(0, CarColor(Car));
-			}
-			else if (const int32* Same = CarParts.Find(MeshName))
-			{
-				Views[S].CarPart = *Same;
+				if (const int32* Same = CarParts.Find(MeshName))
+				{
+					Views[S].CarPart = *Same;
+				}
 			}
 		}
 	}
+	CarSeq.Init(MIN_int64, Cars.Num());
 }
 
 void ATwinFactory::Tick(float DeltaSeconds)
@@ -337,14 +382,16 @@ void ATwinFactory::Tick(float DeltaSeconds)
 	{
 		EvacuationTime += Step;
 		Evacuation.SetElapsed(EvacuationTime);
-		Scene.Evaluate(SimTime, Frame, false, &Evacuation);
+		Scene.Evaluate(LineTime(), Frame, false, &Evacuation);
 	}
 	else
 	{
 		SimTime += Step;
-		Scene.Evaluate(SimTime, Frame, false);
+		Scene.Evaluate(LineTime(), Frame, false);
 	}
 	UpdateVehicleLog();
+	RefreshCarColors();
+	UpdateYard();
 	const double T1 = FPlatformTime::Seconds();
 	Apply(false);
 	EvaluateMs = (T1 - T0) * 1000.0;
@@ -352,10 +399,11 @@ void ATwinFactory::Tick(float DeltaSeconds)
 
 	if (bShowStatus && GEngine)
 	{
-		const int32 Cycle = FMath::FloorToInt32(SimTime / Scene.Takt());
+		const double Takt = GetTakt();
+		const int32 Cycle = FMath::FloorToInt32(SimTime / Takt);
 		FString Text = FString::Printf(TEXT("시각 %.1f s  (택트 %d, %.1f / %.0f s)  배속 x%.1f%s"),
-			SimTime, Cycle, SimTime - Cycle * Scene.Takt(), Scene.Takt(), TimeScale, bPaused ? TEXT("  [일시정지]") : TEXT(""));
-		Text += FString::Printf(TEXT("\n차량 기록 %d대"), static_cast<int32>(VehicleLog.Vehicles().size()));
+			SimTime, Cycle, SimTime - Cycle * Takt, Takt, TimeScale, bPaused ? TEXT("  [일시정지]") : TEXT(""));
+		Text += FString::Printf(TEXT("\n차량 기록 %d대  |  %s"), static_cast<int32>(VehicleLog.Vehicles().size()), *GetSimulationStatus());
 		if (Evacuation.IsActive())
 		{
 			Text += FString::Printf(TEXT("\n대피 중 %.1f s  집결 %d / %d명"), EvacuationTime, Evacuation.NumArrived(), Scene.NumWorkers());
@@ -473,7 +521,7 @@ void ATwinFactory::PaintLikeCar(int32 Slot)
 	UStaticMeshComponent* Component = Views[Slot].Component.Get();
 	if (Component && Best != INDEX_NONE)
 	{
-		Component->SetCustomPrimitiveDataVector4(0, CarColor(Best));
+		Component->SetCustomPrimitiveDataVector4(0, ToPaint(ColorOf(CarSeq[Best])));
 	}
 }
 
@@ -483,7 +531,38 @@ void ATwinFactory::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		ExportVehicleLog(FString());
 	}
+	if (YardView.IsValid())
+	{
+		YardView->Destroy();
+		YardView.Reset();
+	}
 	Super::EndPlay(EndPlayReason);
+}
+
+bool ATwinFactory::CarTimes(int64 Sequence, double& In, double& Off) const
+{
+	if (!Scene.VehicleTimes(Sequence, In, Off))
+	{
+		return false;
+	}
+	In /= Scene.Rate();
+	Off /= Scene.Rate();
+	return true;
+}
+
+const Twin::FVehicleRecord* ATwinFactory::RecordOf(int64 Sequence) const
+{
+	const int64 Index = Sequence - SeqBase;
+	return Index >= 0 && Index < static_cast<int64>(VehicleLog.Vehicles().size()) ? &VehicleLog.Vehicles()[static_cast<size_t>(Index)] : nullptr;
+}
+
+FLinearColor ATwinFactory::ColorOf(int64 Sequence) const
+{
+	if (const Twin::FVehicleRecord* Record = RecordOf(Sequence))
+	{
+		return FLinearColor(FColor::FromHex(UTF8_TO_TCHAR(Record->ColorHex.c_str())));
+	}
+	return FLinearColor(FColor::FromHex(CarColors[DefaultColor(Sequence, Scene.VehicleCount())].Hex));
 }
 
 void ATwinFactory::StartVehicleLog()
@@ -492,25 +571,62 @@ void ATwinFactory::StartVehicleLog()
 	{
 		UE_LOG(LogTitanic, Warning, TEXT("layout.json 에 야적장 정보가 없습니다. 주차 칸 없이 차량만 기록합니다."));
 	}
-	// 지금 라인 위에 있는 차부터 적는다. 이미 나간 차 다음 순번이 기록의 첫 차다.
+	// 야적장 물류: 길과 바닥 높이를 읽고, 그릴 액터를 만든다
+	std::string GroundText, Error;
+	Twin::JValue Ground;
+	FString ReadError;
+	if (!TwinData::LoadText(TEXT("yard_ground.json"), GroundText, ReadError) || !Twin::ParseJson(GroundText, Ground, Error)
+		|| !Flow.Load(Scene.Layout()["yard"], Ground, VehicleLog.Slots(), GetTakt(), Error))
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("야적장 물류를 준비하지 못했습니다: %s%s"), *ReadError, UTF8_TO_TCHAR(Error.c_str()));
+	}
+	else
+	{
+		YardView = MakeShared<FTwinYardView>();
+		if (!YardView->Init(GetWorld(), this, Scene, Flow, [this](const FString& Name) { return FindMesh(Name); }))
+		{
+			YardView.Reset();
+		}
+	}
+	BeginRecording(WarmStartCars);
+	UE_LOG(LogTitanic, Log, TEXT("차량 기록 시작: 차량 %d대, 야적장 %d칸 (EV 공장용 %d칸), 주차 로봇 %d조, 셔틀 %d대, 운전 작업자 %d명"),
+		static_cast<int32>(VehicleLog.Vehicles().size()), static_cast<int32>(VehicleLog.Slots().size()), VehicleLog.NumSimSlots(),
+		Flow.NumPairs(), Flow.NumShuttles(), Flow.NumDrivers());
+}
+
+void ATwinFactory::BeginRecording(int32 Warm)
+{
+	VehicleLog.Clear();
+	Flow.Reset();
+	YardEvents.Reset();
+	YardHead = 0;
+	ShipTurn = 0;
+	// 지금 라인 위에 있는 차 가운데 가장 먼저 나갈 차를 찾는다
 	double In = 0.0, Off = 0.0;
-	if (!Scene.VehicleTimes(0, In, Off))
+	if (!CarTimes(0, In, Off))
 	{
 		return;
 	}
-	int64 First = FMath::FloorToInt64((SimTime - Off) / Scene.Takt());
-	while (Scene.VehicleTimes(First, In, Off) && Off > SimTime)
+	int64 First = FMath::FloorToInt64((SimTime - Off) / GetTakt());
+	while (CarTimes(First, In, Off) && Off > SimTime)
 	{
 		--First;
 	}
-	while (Scene.VehicleTimes(First, In, Off) && Off <= SimTime)
+	while (CarTimes(First, In, Off) && Off <= SimTime)
 	{
 		++First;
 	}
-	SeqBase = SeqIn = SeqOff = First;
+	// 실시간 모드는 가동 중인 공장을 보여 준다. 이미 나간 차 몇 대를 거슬러 올라가 적어서 도로와 야적장이 비어 있지 않게 한다.
+	PlanBase = First;
+	SeqBase = SeqIn = SeqOff = First - FMath::Max(Warm, 0);
 	UpdateVehicleLog();
-	UE_LOG(LogTitanic, Log, TEXT("차량 기록 시작: 라인 위 %d대, 야적장 %d칸 (EV 공장용 %d칸)"),
-		static_cast<int32>(VehicleLog.Vehicles().size()), static_cast<int32>(VehicleLog.Slots().size()), VehicleLog.NumSimSlots());
+	CarSeq.Init(MIN_int64, Cars.Num());
+	for (FSlotView& View : Views)
+	{
+		View.bPainted = false;
+	}
+	RefreshCarColors();
+	UpdateYard();
 }
 
 void ATwinFactory::UpdateVehicleLog()
@@ -522,51 +638,80 @@ void ATwinFactory::UpdateVehicleLog()
 	}
 	double InAt[2], OffAt[2];
 	Scene.VehicleEnds(InAt, OffAt);
-	const double Transit = VehicleLog.RouteLength() / (FMath::Max(TransitSpeedKmh, 1.0f) / 3.6);
 	for (;;)
 	{
-		// 들어오는 차, 나가는 차, 야적장에 닿는 차 가운데 가장 이른 일부터 적어서 이력이 시각 순서가 되게 한다
+		// 들어오는 차, 나가는 차, 야적장에서 일어난 일 가운데 가장 이른 것부터 적어서 이력이 시각 순서가 되게 한다
 		double TIn = 0.0, TOff = 0.0, Unused = 0.0;
-		if (!Scene.VehicleTimes(SeqIn, TIn, Unused))
+		if (!CarTimes(SeqIn, TIn, Unused))
 		{
 			return;
 		}
-		const bool bOff = SeqOff < SeqIn && Scene.VehicleTimes(SeqOff, Unused, TOff) && TOff <= SimTime;
+		const bool bOff = SeqOff < SeqIn && CarTimes(SeqOff, Unused, TOff) && TOff <= SimTime;
 		const bool bIn = TIn <= SimTime;
-		const bool bArrive = ArrivingHead < Arriving.Num() && Arriving[ArrivingHead].Key <= SimTime;
-		const double TArrive = bArrive ? Arriving[ArrivingHead].Key : TNumericLimits<double>::Max();
-		if (bArrive && (!bOff || TArrive <= TOff) && (!bIn || TArrive <= TIn))
+		const bool bYard = YardHead < YardEvents.Num() && YardEvents[YardHead].T <= SimTime;
+		const double TYard = bYard ? YardEvents[YardHead].T : TNumericLimits<double>::Max();
+		if (bYard && (!bOff || TYard <= TOff) && (!bIn || TYard <= TIn))
 		{
-			const int32 Slot = VehicleLog.NextFreeSlot(0);
-			if (Slot < 0)
+			const Twin::FYardEvent& Event = YardEvents[YardHead];
+			const int32 Vehicle = static_cast<int32>(Event.Sequence - SeqBase);
+			if (Event.Type == Twin::EYardEvent::TransitStart)
 			{
-				if (!bYardFull)
-				{
-					UE_LOG(LogTitanic, Warning, TEXT("야적장의 EV 공장용 칸이 다 찼습니다. 이후 차량은 주차를 기록하지 않습니다."));
-					bYardFull = true;
-				}
+				VehicleLog.StartTransit(Vehicle, Event.T);
+			}
+			else if (Event.Type == Twin::EYardEvent::Handover)
+			{
+				const Twin::FVec3& Bay = Flow.Bay(Event.Bay);
+				VehicleLog.Handover(Vehicle, "BAY-" + std::to_string(Event.Bay + 1), Event.T, Bay.X, Bay.Y);
 			}
 			else
 			{
-				VehicleLog.Park(Arriving[ArrivingHead].Value, Slot, TArrive);
+				VehicleLog.Park(Vehicle, Event.Slot, Event.T);
 			}
-			++ArrivingHead;
+			if (++YardHead > 512)
+			{
+				YardEvents.RemoveAt(0, YardHead);
+				YardHead = 0;
+			}
 		}
 		else if (bOff && (!bIn || TOff <= TIn))
 		{
 			const int32 Vehicle = static_cast<int32>(SeqOff - SeqBase);
 			VehicleLog.LineOff(Vehicle, TOff, OffAt[0], OffAt[1]);
-			if (bAutoPark)
-			{
-				VehicleLog.StartTransit(Vehicle, TOff);
-				Arriving.Emplace(TOff + Transit, Vehicle);
-			}
+			DispatchToYard(Vehicle, SeqOff, TOff);
 			++SeqOff;
 		}
 		else if (bIn)
 		{
-			const FCarColor& Color = CarColors[((SeqIn % Count) + Count) % Count % UE_ARRAY_COUNT(CarColors)];
-			VehicleLog.Produce(SeqIn, "GV90", TCHAR_TO_UTF8(Color.Name), TCHAR_TO_UTF8(Color.Hex), TIn, InAt[0], InAt[1]);
+			// 실시간 모드는 순번으로 색과 지역을 돌려 쓰고, 시뮬레이션 모드는 생산계획서의 줄을 따른다
+			const Twin::FPlanRow* Row = bSimMode ? Plan.Row(SeqIn - PlanBase) : nullptr;
+			const int32 Default = DefaultColor(SeqIn, Count);
+			std::string Model = "GV90", Region = Twin::DefaultRegion(SeqIn), Vin, Ship;
+			std::string ColorName = TCHAR_TO_UTF8(CarColors[Default].Name), ColorHex = TCHAR_TO_UTF8(CarColors[Default].Hex);
+			if (Row)
+			{
+				Region = Row->Region;
+				Vin = Row->Vin;
+				Ship = Row->Ship;
+				Model = Row->Model.empty() ? Model : Row->Model;
+				const FString Wanted = UTF8_TO_TCHAR(Row->Color.c_str());
+				const int32 Found = FindColor(Wanted);
+				if (Found != INDEX_NONE)
+				{
+					ColorName = TCHAR_TO_UTF8(CarColors[Found].Name);
+					ColorHex = TCHAR_TO_UTF8(CarColors[Found].Hex);
+				}
+				else if (IsHexColor(Wanted))
+				{
+					ColorName = Row->Color;
+					ColorHex = TCHAR_TO_UTF8(*Wanted.TrimStartAndEnd().Replace(TEXT("#"), TEXT("")).ToUpper());
+				}
+			}
+			if (VehicleLog.Produce(SeqIn, Model, ColorName, ColorHex, TIn, InAt[0], InAt[1], Region, Vin, Ship) < 0)
+			{
+				// 계획서의 VIN 이 이미 쓰였다. 순번으로 만든 VIN 으로 적는다.
+				UE_LOG(LogTitanic, Warning, TEXT("생산계획서의 VIN %s 가 이미 쓰였습니다. 순번으로 만든 VIN 을 씁니다."), UTF8_TO_TCHAR(Vin.c_str()));
+				VehicleLog.Produce(SeqIn, Model, ColorName, ColorHex, TIn, InAt[0], InAt[1], Region, std::string(), Ship);
+			}
 			++SeqIn;
 		}
 		else
@@ -574,6 +719,98 @@ void ATwinFactory::UpdateVehicleLog()
 			break;
 		}
 	}
+}
+
+void ATwinFactory::DispatchToYard(int32 Vehicle, int64 Sequence, double TOff)
+{
+	if (!Flow.IsReady() || Vehicle < 0 || Vehicle >= static_cast<int32>(VehicleLog.Vehicles().size()))
+	{
+		return;
+	}
+	if (Flow.DefaultSlot() < 0)
+	{
+		ShipOut(TOff);
+	}
+	const Twin::FVehicleRecord& Record = VehicleLog.Vehicles()[static_cast<size_t>(Vehicle)];
+	Twin::FParkingRequest Request;
+	Request.Sequence = Sequence;
+	Request.Vin = Record.Vin;
+	Request.Region = Record.Region;
+	Request.Ship = Record.PlanShip;
+	if (const Twin::FPlanRow* Row = bSimMode ? Plan.Row(Sequence - PlanBase) : nullptr)
+	{
+		Request.PlanSeq = Row->Seq;
+	}
+	std::vector<Twin::FYardEvent> Added;
+	if (!Flow.Dispatch(Request, TOff, bSimMode && Assignment.Size() > 0 ? &Assignment : nullptr, Added))
+	{
+		return;
+	}
+	for (const Twin::FYardEvent& Event : Added)
+	{
+		int32 At = YardEvents.Num();
+		while (At > YardHead && YardEvents[At - 1].T > Event.T)
+		{
+			--At;
+		}
+		YardEvents.Insert(Event, At);
+	}
+}
+
+void ATwinFactory::ShipOut(double T)
+{
+	const FString Ship = FString::Printf(TEXT("S%d"), 1 + ShipTurn % 2);
+	int32 Shipped = 0;
+	for (int32 V = 0; V < static_cast<int32>(VehicleLog.Vehicles().size()); ++V)
+	{
+		const Twin::FVehicleRecord& Record = VehicleLog.Vehicles()[static_cast<size_t>(V)];
+		if (Record.State != Twin::EVehicleState::Parked)
+		{
+			continue;
+		}
+		const int32 Slot = Record.Slot;
+		if (VehicleLog.Load(V, TCHAR_TO_UTF8(*Ship), T))
+		{
+			Flow.Release(Slot);
+			++Shipped;
+		}
+	}
+	++ShipTurn;
+	UE_LOG(LogTitanic, Display, TEXT("야적장의 EV 공장용 칸이 다 찼습니다. 세워 둔 %d대를 %s 에 실은 것으로 적고 칸을 비웠습니다 (선적 로직이 붙기 전의 임시 처리)."), Shipped, *Ship);
+}
+
+void ATwinFactory::RefreshCarColors()
+{
+	const std::vector<Twin::FGroup>& Groups = Scene.Groups();
+	const double T = LineTime();
+	for (int32 Car = 0; Car < Cars.Num() && Car < CarSeq.Num(); ++Car)
+	{
+		const int64 Sequence = Scene.VehicleSequence(Car, T);
+		if (Sequence == CarSeq[Car])
+		{
+			continue;
+		}
+		CarSeq[Car] = Sequence;
+		const FVector4 Paint = ToPaint(ColorOf(Sequence));
+		const Twin::FGroup& Group = Groups[static_cast<size_t>(Cars[Car])];
+		for (int32 S = Group.FirstSlot; S < Group.FirstSlot + Group.NumSlots; ++S)
+		{
+			if (UStaticMeshComponent* Component = Views[S].Component.Get())
+			{
+				Component->SetCustomPrimitiveDataVector4(0, Paint);
+			}
+		}
+	}
+}
+
+void ATwinFactory::UpdateYard()
+{
+	if (!Flow.IsReady() || !YardView.IsValid())
+	{
+		return;
+	}
+	Flow.Evaluate(SimTime, YardFrame);
+	YardView->Update(Scene, Flow, YardFrame, SimTime, [this](int64 Sequence) { return ColorOf(Sequence); });
 }
 
 bool ATwinFactory::ExportVehicleLog(const FString& Folder)
@@ -584,7 +821,7 @@ bool ATwinFactory::ExportVehicleLog(const FString& Folder)
 		return FFileHelper::SaveStringToFile(FString(UTF8_TO_TCHAR(Text.c_str())), *FPaths::Combine(Dir, Name), FFileHelper::EEncodingOptions::ForceUTF8);
 	};
 	const bool bSaved = Save(TEXT("vehicles.csv"), VehicleLog.VehiclesCsv()) && Save(TEXT("vehicle_events.csv"), VehicleLog.EventsCsv())
-		&& Save(TEXT("yard_slots.csv"), VehicleLog.SlotsCsv());
+		&& Save(TEXT("yard_slots.csv"), VehicleLog.SlotsCsv()) && (!Flow.IsReady() || Save(TEXT("yard_access.csv"), Flow.AccessCsv()));
 	UE_LOG(LogTitanic, Display, TEXT("차량 기록 내보내기 %s: 차량 %d대, 사건 %d건, 칸 %d개 -> %s"), bSaved ? TEXT("완료") : TEXT("실패"),
 		static_cast<int32>(VehicleLog.Vehicles().size()), static_cast<int32>(VehicleLog.Events().size()), static_cast<int32>(VehicleLog.Slots().size()), *Dir);
 	return bSaved;
@@ -602,7 +839,14 @@ bool ATwinFactory::UnparkVehicle(const FString& Vin)
 
 bool ATwinFactory::LoadVehicle(const FString& Vin, const FString& Ship)
 {
-	return VehicleLog.Load(VehicleLog.FindVehicle(TCHAR_TO_UTF8(*Vin)), TCHAR_TO_UTF8(*Ship), SimTime);
+	const int32 Vehicle = VehicleLog.FindVehicle(TCHAR_TO_UTF8(*Vin));
+	const int32 Slot = Vehicle >= 0 ? VehicleLog.Vehicles()[static_cast<size_t>(Vehicle)].Slot : -1;
+	if (!VehicleLog.Load(Vehicle, TCHAR_TO_UTF8(*Ship), SimTime))
+	{
+		return false;
+	}
+	Flow.Release(Slot);                                     // 칸을 비워야 다음 차가 들어갈 수 있다
+	return true;
 }
 
 void ATwinFactory::SetSimTime(double Seconds)
@@ -624,8 +868,8 @@ void ATwinFactory::StartEvacuation()
 	{
 		return;
 	}
-	Scene.Evaluate(SimTime, Frame, true);
-	Evacuation.Plan(Scene, Frame, SimTime);
+	Scene.Evaluate(LineTime(), Frame, true);
+	Evacuation.Plan(Scene, Frame, LineTime());
 	EvacuationTime = 0.0;
 	UE_LOG(LogTitanic, Log, TEXT("대피 시작: 시각 %.1f s, 길 없는 작업자 %d명, 전원 도착 예상 %.1f s"),
 		SimTime, Evacuation.NumStranded(), Evacuation.LastArrival());
@@ -748,25 +992,23 @@ int32 ATwinFactory::Verify()
 		UE_LOG(LogTitanic, Error, TEXT("검증: 공장 데이터가 준비되지 않았습니다 (플레이 중에 실행하세요)"));
 		return -1;
 	}
-	const double Saved = SimTime;
 	const bool bWasEvacuating = Evacuation.IsActive();
 	Evacuation.Clear();
 
 	int32 Bad = 0, Checked = 0, Traced = 0;
 	const double Takt = Scene.Takt();
-	const double Times[] = {0.0, Takt * 0.13, Takt * 0.37, Takt * 0.5, Takt * 0.71, Takt * 0.93, Takt * 7.25, Saved};
+	// 배치 자료의 시각으로 본다 (생산 속도를 곱하기 전)
+	const double Times[] = {0.0, Takt * 0.13, Takt * 0.37, Takt * 0.5, Takt * 0.71, Takt * 0.93, Takt * 7.25, LineTime()};
 	bool bStatics = true;
 	for (const double Time : Times)
 	{
-		SimTime = Time;
-		Scene.Evaluate(SimTime, Frame, false);
+		Scene.Evaluate(Time, Frame, false);
 		Apply();
 		Bad += VerifyFrame(Time, bStatics, Checked, Traced);
 		bStatics = false;
 	}
 
-	SimTime = Saved;
-	Scene.Evaluate(SimTime, Frame, false);
+	Scene.Evaluate(LineTime(), Frame, false);
 	for (FSlotView& View : Views)
 	{
 		View.bPainted = false;
@@ -783,4 +1025,234 @@ int32 ATwinFactory::Verify()
 			FString::Printf(TEXT("검증: %d건 확인, 어긋남 %d건"), Checked, Bad));
 	}
 	return Bad;
+}
+
+bool ATwinFactory::SetSimulation(bool bOn)
+{
+	if (!bReady)
+	{
+		return false;
+	}
+	Plan.Clear();
+	Assignment.Clear();
+	if (bOn)
+	{
+		std::string Text, Error;
+		FString ReadError;
+		const FString PlanFile = FString(SimFolder) / TEXT("production_plan.csv");
+		if (!TwinData::LoadText(PlanFile, Text, ReadError) || !Plan.Parse(Text, Error))
+		{
+			UE_LOG(LogTitanic, Error, TEXT("시뮬레이션을 켜지 못했습니다. 생산계획서: %s%s"), *ReadError, UTF8_TO_TCHAR(Error.c_str()));
+			bOn = false;
+		}
+		else if (TwinData::LoadText(FString(SimFolder) / TEXT("parking_assignment.csv"), Text, ReadError))
+		{
+			if (!Assignment.Parse(Text, VehicleLog, Error))
+			{
+				UE_LOG(LogTitanic, Warning, TEXT("배치 결과를 쓰지 못해 기본 규칙으로 세웁니다: %s"), UTF8_TO_TCHAR(Error.c_str()));
+			}
+		}
+	}
+	const bool bChanged = bOn != bSimMode;
+	bSimMode = bOn;
+	// 시뮬레이션은 빈 야적장에서 시작한다. 계획서의 첫 줄이 지금 라인에서 가장 먼저 나갈 차다.
+	BeginRecording(bSimMode ? 0 : WarmStartCars);
+	UE_LOG(LogTitanic, Display, TEXT("%s"), *GetSimulationStatus());
+	return bChanged || bOn;
+}
+
+void ATwinFactory::SetProductionTakt(double Seconds)
+{
+	if (!bReady)
+	{
+		return;
+	}
+	const double Takt = FMath::Clamp(Seconds, 60.0, 240.0);
+	if (FMath::IsNearlyEqual(Takt, GetTakt(), 1e-6))
+	{
+		return;
+	}
+	if (Evacuation.IsActive())
+	{
+		EndEvacuation();
+	}
+	// 라인 위의 모습이 튀지 않게 배치 자료 기준 시각은 그대로 두고, 그 시각이 흐르는 빠르기만 바꾼다
+	const double Line = LineTime();
+	Scene.SetRate(Scene.Takt() / Takt);
+	SimTime = Line / Scene.Rate();
+	Flow.SetTakt(Takt);
+	BeginRecording(bSimMode ? 0 : WarmStartCars);
+	UE_LOG(LogTitanic, Display, TEXT("생산 속도: %.0f 초에 한 대 (시간당 %.0f대)"), Takt, 3600.0 / Takt);
+}
+
+void ATwinFactory::StepProductionTakt(int32 Step)
+{
+	static const double Choices[] = {240.0, 180.0, 120.0, 90.0, 75.0, 60.0};
+	const int32 Count = UE_ARRAY_COUNT(Choices);
+	int32 Near = 0;
+	for (int32 I = 1; I < Count; ++I)
+	{
+		if (FMath::Abs(Choices[I] - GetTakt()) < FMath::Abs(Choices[Near] - GetTakt()))
+		{
+			Near = I;
+		}
+	}
+	SetProductionTakt(Choices[FMath::Clamp(Near + Step, 0, Count - 1)]);
+}
+
+FString ATwinFactory::GetSimulationStatus() const
+{
+	const int32 Parked = YardView.IsValid() ? YardView->NumParked() : 0;
+	const int32 Moving = YardView.IsValid() ? YardView->NumMoving() : 0;
+	if (!bSimMode)
+	{
+		return FString::Printf(TEXT("실시간: 이송 중 %d대, 야적장 주차 %d / %d칸"), Moving, Parked, VehicleLog.NumSimSlots());
+	}
+	const int32 Out = static_cast<int32>(FMath::Clamp<int64>(SeqOff - PlanBase, 0, static_cast<int64>(Plan.Size())));
+	FString Text = FString::Printf(TEXT("시뮬레이션: 계획 %d대 중 출고 %d대, 이송 중 %d대, 주차 %d대"), static_cast<int32>(Plan.Size()), Out, Moving, Parked);
+	if (Assignment.Size() > 0)
+	{
+		Text += FString::Printf(TEXT(", 배치 결과 %d건 (적용 %d, 막힘 %d, 없음 %d)"), static_cast<int32>(Assignment.Size()),
+			Assignment.NumUsed(), Assignment.NumRejected(), Assignment.NumMissing());
+	}
+	else
+	{
+		Text += TEXT(", 배치 결과 없음 (기본 규칙)");
+	}
+	return Text;
+}
+
+void ATwinFactory::CollectLabels(const FVector& Eye, float Range, int32 MaxCount, TArray<FTwinLabel>& Out) const
+{
+	Out.Reset();
+	if (!bReady || !bShowLabels)
+	{
+		return;
+	}
+	const auto Add = [this, &Eye, Range, &Out](int64 Sequence, double X, double Y, double Z)
+	{
+		const FVector At = TwinData::ToPoint(X, Y, Z + LabelHeight);
+		const float Distance = static_cast<float>(FVector::Dist(Eye, At));
+		const Twin::FVehicleRecord* Record = Distance <= Range ? RecordOf(Sequence) : nullptr;
+		if (Record)
+		{
+			FTwinLabel& Label = Out.AddDefaulted_GetRef();
+			Label.World = At;
+			Label.Vin = UTF8_TO_TCHAR(Record->Vin.c_str());
+			Label.Region = UTF8_TO_TCHAR(Record->Region.c_str());
+			Label.Distance = Distance;
+		}
+	};
+	const double T = LineTime();
+	for (int32 Car = 0; Car < Cars.Num() && Car < CarSeq.Num(); ++Car)
+	{
+		if (Scene.VehicleOnLine(Car, T))
+		{
+			const Twin::FMat4& Root = Frame.Roots[static_cast<size_t>(Cars[Car])];
+			Add(CarSeq[Car], Root.M[0][3], Root.M[1][3], Root.M[2][3]);
+		}
+	}
+	for (const Twin::FYardCarState& Car : YardFrame.Cars)
+	{
+		if (Car.bVisible)
+		{
+			Add(Car.Sequence, Car.X, Car.Y, Car.Z);
+		}
+	}
+	// 칸에 선 차는 많아서 가까운 것만 본다
+	const FVector Near = FVector(Eye.X * 0.01, -Eye.Y * 0.01, 0.0);
+	const double Reach = Range * 0.01;
+	if (Flow.IsReady())
+	{
+		std::vector<Twin::FYardParked> Parked;
+		Flow.Parked(SimTime, Parked);
+		for (const Twin::FYardParked& P : Parked)
+		{
+			const Twin::FYardSlot& Slot = Flow.Slots()[static_cast<size_t>(P.Slot)];
+			if (FMath::Abs(Slot.X - Near.X) < Reach && FMath::Abs(Slot.Y - Near.Y) < Reach)
+			{
+				Add(P.Sequence, Slot.X, Slot.Y, Flow.Height(Slot.X, Slot.Y));
+			}
+		}
+	}
+	Out.Sort([](const FTwinLabel& A, const FTwinLabel& B) { return A.Distance < B.Distance; });
+	if (Out.Num() > MaxCount)
+	{
+		Out.SetNum(MaxCount);
+	}
+}
+
+int32 ATwinFactory::CheckYard(double Seconds)
+{
+	if (!bReady || !Flow.IsReady() || !YardView.IsValid())
+	{
+		UE_LOG(LogTitanic, Error, TEXT("야적장 점검: 야적장 물류가 준비되지 않았습니다 (플레이 중에 실행하세요)"));
+		return -1;
+	}
+	// 1. 움직이는 것끼리, 움직이는 것과 세워 둔 차 (계산 코드가 본다)
+	const double T0 = SimTime - Flow.MaxJobSpan(), T1 = SimTime + FMath::Max(Seconds, 1.0);
+	std::string Report;
+	const int32 Moving = Flow.Check(T0, T1, 0.5, Report);
+	if (Moving > 0)
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("%s"), UTF8_TO_TCHAR(Report.c_str()));
+	}
+
+	// 2. 움직이는 것과 레벨의 고정물 (엔진의 충돌체로 본다). 바닥에 닿은 것을 겹침으로 세지 않도록 상자를 바닥에서 띄운다.
+	const double Lift = 25.0, Shrink = 3.0;
+	FCollisionObjectQueryParams Objects;
+	Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+	Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TwinYardCheck), false);
+	TArray<const FTwinYardView::FBody*> Bodies;
+	TArray<FOverlapResult> Hits;
+	TSet<FString> Seen;
+	int32 Static = 0, Samples = 0, Queries = 0;
+	for (double T = T0; T <= T1; T += 1.0)
+	{
+		Flow.Evaluate(T, YardFrame);
+		YardView->Update(Scene, Flow, YardFrame, T, [this](int64 Sequence) { return ColorOf(Sequence); });
+		Bodies.Reset();
+		YardView->Bodies(Bodies);
+		++Samples;
+		for (const FTwinYardView::FBody* Body : Bodies)
+		{
+			const ATwinUnit* Unit = Body->Unit.Get();
+			const double Top = FMath::Max(Body->HalfSize.Z * 2.0, Lift + 30.0);
+			const FVector Half(Body->HalfSize.X - Shrink, Body->HalfSize.Y - Shrink, (Top - Lift) * 0.5);
+			const FTransform At = Unit->GetActorTransform();
+			const FVector Center = At.TransformPosition(FVector(0.0, 0.0, (Top + Lift) * 0.5));
+			Hits.Reset();
+			++Queries;
+			GetWorld()->OverlapMultiByObjectType(Hits, Center, At.GetRotation(), Objects, FCollisionShape::MakeBox(Half), Params);
+			for (const FOverlapResult& Hit : Hits)
+			{
+				const AActor* Other = Hit.GetActor();
+				if (!Other || Other->IsA<ATwinUnit>() || Other->IsA<APawn>())
+				{
+					continue;                               // 움직이는 것끼리는 1 에서 봤다
+				}
+				// 땅, 물, 도로는 그 위를 달리는 바닥이다. 비탈에서는 볼록 껍질이 노면보다 솟아 상자에 닿는다.
+				const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Hit.GetComponent());
+				const FString MeshName = Mesh && Mesh->GetStaticMesh() ? Mesh->GetStaticMesh()->GetName() : FString();
+				if (MeshName.EndsWith(TEXT("__land")) || MeshName.EndsWith(TEXT("__water")) || MeshName.EndsWith(TEXT("__roads")))
+				{
+					continue;
+				}
+				++Static;
+				const FString Key = Unit->UnitId.Left(Unit->UnitId.Find(TEXT(":"))) + TEXT(" x ") + Other->GetName();
+				if (!Seen.Contains(Key) && Seen.Num() < 30)
+				{
+					Seen.Add(Key);
+					const FVector P = Unit->GetActorLocation();
+					UE_LOG(LogTitanic, Warning, TEXT("야적장 점검 t=%.0f: %s 가 %s 와 겹침 (%.1f, %.1f, %.1f)"), T, *Unit->UnitId, *Other->GetName(),
+						P.X * 0.01, -P.Y * 0.01, P.Z * 0.01);
+				}
+			}
+		}
+	}
+	UpdateYard();
+	UE_LOG(LogTitanic, Display, TEXT("야적장 점검: %.0f s 구간, 차 %d대의 일정, 움직이는 것끼리 겹침 %d건, 고정물과 겹침 %d건 (%d시각, 상자 %d개), 일정 무리 %d건"),
+		T1 - T0, Flow.NumJobs(), Moving, Static, Samples, Queries, Flow.NumLate());
+	return Moving + Static + Flow.NumLate();
 }

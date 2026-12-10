@@ -19,6 +19,11 @@ static bool ReadText(const FString& Path, std::string& Out, FString& OutError)
 	return true;
 }
 
+bool LoadText(const FString& Name, std::string& Out, FString& OutError)
+{
+	return ReadText(FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Data"), Name), Out, OutError);
+}
+
 bool LoadScene(Twin::FScene& Scene, FString& OutError)
 {
 	const FString Dir = FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Data"));

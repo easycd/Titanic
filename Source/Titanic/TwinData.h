@@ -4,8 +4,13 @@
 #include "CoreMinimal.h"
 #include "TwinScene.h"
 
+#include <string>
+
 namespace TwinData
 {
+// Content/Data 아래의 글 파일 하나를 읽는다. 예: yard_ground.json, sim/production_plan.csv
+TITANIC_API bool LoadText(const FString& Name, std::string& Out, FString& OutError);
+
 // layout.json 과 assets.json 을 읽는다
 TITANIC_API bool LoadScene(Twin::FScene& Scene, FString& OutError);
 

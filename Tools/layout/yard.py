@@ -36,10 +36,34 @@ SIM_BANDS = {"B": (1, 2, 3)}        # EV 공장 차량에 비워 두는 띠. 나
 
 QUAY = [(3023.5, -264.7), (3911.8, -452.9)]          # 안벽선 (지도의 해안선)
 SHIP = dict(length=200.0, beam=32.3, gap=3.0)        # 6,500대급 자동차 운반선. 안벽에서 gap 만큼 띄운다
+# 배 안 (수면에서 잰 높이, m). 차는 선미 문으로 주갑판(sill)에 들어와 뱃전의 경사로로 위아래 갑판에 간다.
+# 이 급의 배는 갑판이 12~13층이다. 물에 잠기는 아래 두 층은 만들지 않았고, 층 높이는 공개 도면이 없어 정한 값이다 (추정)
+SHIP_IN = dict(sill=5.2, door=[8.0, 4.8], ramp_aft=18.0, top=28.0,
+               decks=[0.2, 2.7, 5.2, 10.2, 12.7, 15.2, 17.7, 20.2, 22.7, 25.2])
 # 안벽선 시작점에서 배 중심까지의 거리(사진에 접안해 있던 두 자리)와 선체 도색
 BERTHS = [("S1", 125.0, "glovis"), ("S2", 395.0, "eukor")]
 GATE = (3347.4, -144.0)                              # EV 공장에서 오는 구내 도로가 야적장에 닿는 곳
-ROUTE_FROM = (954.8, 14.0)                           # EV 공장 3동 동쪽
+# 완성차가 달리는 길. 지도에 없는 구간은 직접 정했다 (추정)
+LEAD_OUT = [(-9.0, 97.5), (-26.0, 97.5), (-26.0, -24.0)]   # 서쪽 벽 출구에서 남쪽 구내 도로로. 서쪽 작은 건물을 피해 간다
+SOUTH_ROAD = ((-28.0, -51.0), (1189.0, 22.0))        # 부지 남쪽 2차로 구내 도로와 그 끝의 순환로 북쪽
+LOOP_LINK = [(1232.0, 30.0)]                         # 순환로에서 동쪽 구내 도로로 건너가는 곳
+EAST_ROAD = (1268.0, 24.0)                           # 아산로와 나란한 구내 도로의 시작
+
+# 완성차를 넘겨받는 흐름. 작업자가 몰고 온 차를 야적장 입구 안쪽 인계 자리에 세우면 주차 로봇이 칸까지 옮기고,
+# 작업자는 셔틀을 타고 공장으로 돌아간다. 자리와 대수는 정한 값이다 (추정)
+LANE = 1.75                                          # 차로 중심이 도로 중심에서 떨어진 거리 (우측통행)
+DOOR = (-9.0, 97.5, 180.0)                           # 라인을 나온 차가 서는 자리와 방향
+BAY_X, BAYS_Y = 3358.0, (-148.0, -144.0, -140.0)     # 인계 자리 (차는 동쪽을 보고 선다)
+SERVICE_X = 3363.5                                   # 로봇이 대기 자리와 인계 자리를 오가는 길
+CORRIDOR = (3366.75, 3370.25)                        # 통로로 가는 남북 길의 남행, 북행 차로
+HOME_X, HOME_Y0, HOME_PITCH, ROBOTS = 3358.0, -156.0, 2.6, 10      # 로봇은 앞뒤 축에 한 대씩, 두 대가 한 조다
+STUB = 44.0                                          # 입구를 지나 북쪽으로 더 그리는 도로 (셔틀 정류장과 회차)
+SHUTTLE_STOP = 14.0                                  # 입구에서 셔틀 정류장까지
+SHUTTLES, SEATS, DRIVERS = 3, 6, 24
+DRIVE = dict(speed=30.0 / 3.6, accel=1.2, board=6.0)                 # 구내 도로 제한 속도, 가감속, 타고 출발하기까지
+ROBOT = dict(axle=3.245 / 2, speed=2.5, speed_empty=3.0, speed_slot=1.2, speed_under=1.0, turn=5.0, turn_empty=3.0, grip=3.0, lift=2.0,
+             lift_height=0.06, clear_loaded=[6.1, 2.6], clear_empty=[5.0, 1.8])   # 속도 m/s, 제자리 90도 회전과 집기·들기 시간 s
+FACTORY_STOP_Y = 40.0                                # 공장 쪽 셔틀 정류장 (출구 앞 남북 도로 위)
 
 
 def _inside(poly, x, y):
@@ -124,8 +148,8 @@ def _zone(z, data):
     return dict(id=z["id"], name=z["name"], yaw=z["yaw"], polygon=[list(p) for p in z["polygon"]], bands=bands)
 
 
-def _route(data):
-    """EV 공장에서 야적장 입구까지, 지도의 구내 도로를 따라가는 가장 짧은 길."""
+def _follow(data, start, goal):
+    """지도의 구내 도로를 따라 start 근처에서 goal 근처까지 가는 가장 짧은 길."""
     import heapq
     graph = {}
     for r in data["roads"]:
@@ -137,8 +161,8 @@ def _route(data):
             graph.setdefault(ka, []).append((kb, w))
             graph.setdefault(kb, []).append((ka, w))
     nodes = np.array(list(graph))
-    near = lambda q: tuple(nodes[np.argmin(np.hypot(nodes[:, 0] - q[0], nodes[:, 1] - q[1]))])
-    s, t = near(ROUTE_FROM), near(GATE)
+    near = lambda q: tuple(float(v) for v in nodes[np.argmin(np.hypot(nodes[:, 0] - q[0], nodes[:, 1] - q[1]))])
+    s, t = near(start), near(goal)
     dist, prev, heap = {s: 0.0}, {}, [(0.0, s)]
     while heap:
         d, n = heapq.heappop(heap)
@@ -151,11 +175,165 @@ def _route(data):
                 dist[m], prev[m] = d + w, n
                 heapq.heappush(heap, (d + w, m))
     if t not in dist:
-        return [], 0.0
+        raise RuntimeError(f"구내 도로가 이어지지 않는다: {start} -> {goal}")
     path = [t]
     while path[-1] != s:
         path.append(prev[path[-1]])
-    return [[float(x), float(y)] for x, y in path[::-1]], round(dist[t], 1)
+    return path[::-1]
+
+
+def _fillet(pts, radius):
+    """꺾이는 곳을 원호로 둥글린다. 반지름은 앞뒤 구간 길이가 허락하는 만큼만."""
+    p = [np.asarray(q, float) for q in pts]
+    out = [p[0]]
+    for a, b, c in zip(p[:-2], p[1:-1], p[2:]):
+        u, v = a - b, c - b
+        lu, lv = np.linalg.norm(u), np.linalg.norm(v)
+        u, v = u / lu, v / lv
+        turn = math.pi - math.acos(max(-1.0, min(1.0, float(u @ v))))
+        if turn < math.radians(2.0):
+            out.append(b)
+            continue
+        cut = min(radius * math.tan(turn / 2), lu * 0.45, lv * 0.45)
+        r = cut / math.tan(turn / 2)
+        t0, t1 = b + u * cut, b + v * cut
+        bis = (u + v) / np.linalg.norm(u + v)
+        center = b + bis * (r / math.cos(turn / 2))
+        a0 = math.atan2(*(t0 - center)[::-1])
+        a1 = math.atan2(*(t1 - center)[::-1])
+        da = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+        for k in range(max(2, int(abs(da) / math.radians(6.0)) + 1) + 1):
+            ang = a0 + da * k / max(2, int(abs(da) / math.radians(6.0)) + 1)
+            out.append(center + r * np.array([math.cos(ang), math.sin(ang)]))
+    out.append(p[-1])
+    return out
+
+
+def _route(data):
+    """의장 건물의 완성차 출구에서 야적장 입구까지 차가 달리는 길의 중심선.
+
+    지도의 구내 도로를 따라가되, 지도에서 끊겨 있는 세 곳(출구 앞, 남쪽 도로로 내려가는 곳, 순환로 동쪽)은 직접 이었다.
+    """
+    pts = list(LEAD_OUT)
+    pts += _follow(data, SOUTH_ROAD[0], SOUTH_ROAD[1])
+    pts += list(LOOP_LINK)
+    pts += _follow(data, EAST_ROAD, GATE)
+    clean = [np.asarray(pts[0], float)]
+    for q in pts[1:]:
+        if np.linalg.norm(np.asarray(q, float) - clean[-1]) > 1.5:
+            clean.append(np.asarray(q, float))
+    line = [clean[0]]
+    for q in _fillet(clean, 14.0)[1:]:
+        if np.linalg.norm(q - line[-1]) > 0.5:
+            line.append(q)
+    line = list(_dense(line))
+    length = float(sum(np.linalg.norm(b - a) for a, b in zip(line[:-1], line[1:])))
+    return [[round(float(x), 2), round(float(y), 2)] for x, y in line], round(length, 1)
+
+
+def _dense(pts, step=6.0):
+    """꼭짓점은 그대로 두고 긴 구간만 step 이하로 나눈다."""
+    out = [np.asarray(pts[0], float)]
+    for q in pts[1:]:
+        q = np.asarray(q, float)
+        k = max(1, int(math.ceil(np.linalg.norm(q - out[-1]) / step)))
+        a = out[-1]
+        out += [a + (q - a) * (i + 1) / k for i in range(k)]
+    return np.array(out)
+
+
+def _offset(p, d):
+    """진행 방향 오른쪽으로 d 만큼 옮긴 선."""
+    t = np.diff(p, axis=0)
+    t /= np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]
+    m = np.vstack([t[:1], t[:-1] + t[1:], t[-1:]])
+    m /= np.maximum(np.linalg.norm(m, axis=1), 1e-9)[:, None]
+    cos = np.clip(np.einsum("ij,ij->i", m, np.vstack([t[:1], t])), 0.5, 1.0)          # 꺾인 곳에서 폭이 줄지 않게
+    return p + np.c_[m[:, 1], -m[:, 0]] * (d / cos)[:, None]
+
+
+def _length(p):
+    return float(np.linalg.norm(np.diff(np.asarray(p, float), axis=0), axis=1).sum())
+
+
+def _rounded(pts, radius):
+    return np.array(_fillet([np.asarray(q, float) for q in pts], radius))
+
+
+def flow(route, zones):
+    """인계 구역, 주차 로봇, 셔틀, 운전 작업자가 쓰는 자리와 길 (평면 좌표). 높이는 모델을 만들 때 붙인다."""
+    c = np.asarray(route, float)
+    d = (c[-1] - c[-2]) / np.linalg.norm(c[-1] - c[-2])
+    right = np.array([d[1], -d[0]])
+    road = np.vstack([c, _dense([c[-1], c[-1] + d * STUB])[1:]])                      # 도로 중심선: 입구를 지나 정류장까지
+    out_lane, back_lane = _offset(road, LANE), _offset(road, -LANE)[::-1]
+    gate = lambda t, n: c[-1] + d * t + right * n
+
+    drive = []                                                                        # 인계 자리마다 차가 달리는 길
+    head = np.vstack([[DOOR[:2], (DOOR[0] - 3.0, DOOR[1])], out_lane[np.argmax(out_lane[:, 0] < DOOR[0] - 11.0):]])
+    for y in BAYS_Y:
+        k = int(np.argmax((head[:, 0] > 3300.0) & (head[:, 1] > y - 6.5)))
+        a, b = head[k - 1], head[k]
+        corner = a + (b - a) * (y - a[1]) / (b[1] - a[1])
+        drive.append(np.vstack([head[:k], _rounded([head[k - 1], corner, (BAY_X, y)], 5.0)[1:]]))
+
+    # 셔틀이 도는 길: 야적장 정류장 -> 회차 -> 공장 정류장 -> 회차 -> 야적장 정류장
+    k0 = int(np.argmax((out_lane[:, 0] > 3300.0) & ((out_lane - c[-1]) @ d > SHUTTLE_STOP)))
+    turn_y = _rounded([gate(20.0, LANE), gate(30.0, 10.0), gate(42.0, 10.0), gate(42.0, -LANE), gate(30.0, -LANE)], 5.0)
+    south = back_lane[(back_lane - c[-1]) @ d < 29.0]
+    k1 = int(np.argmax((south[:, 0] < 0.0) & (south[:, 1] > FACTORY_STOP_Y + 6.0)))    # 공장 앞 남북 도로를 북쪽으로 오르다 멈춘다
+    x_up, x_down = south[k1, 0], out_lane[np.argmax((out_lane[:, 0] < -20.0) & (out_lane[:, 1] < 60.0)), 0]
+    turn_f = _rounded([(x_up, FACTORY_STOP_Y + 6.0), (x_up + 5.75, FACTORY_STOP_Y + 14.0), (x_up + 5.75, FACTORY_STOP_Y + 26.0),
+                       (x_down, FACTORY_STOP_Y + 26.0), (x_down, FACTORY_STOP_Y + 14.0)], 4.5)
+    north = out_lane[(out_lane[:, 0] > -20.0) | (out_lane[:, 1] < FACTORY_STOP_Y + 13.0)]
+    north = north[np.argmax(north[:, 1] < FACTORY_STOP_Y + 13.0):]
+    loop = np.vstack([out_lane[k0 - 1:k0], turn_y, south[1:k1], turn_f, north[:np.argmax((north - c[-1]) @ d > SHUTTLE_STOP - 0.5) + 1]])
+    loop[0] = gate(SHUTTLE_STOP, LANE)
+    loop = np.vstack([loop, loop[:1]])                                                # 닫힌 길
+    loop = loop[np.r_[True, np.linalg.norm(np.diff(loop, axis=0), axis=1) > 0.3]]
+    seg = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))]
+    kf = int(np.argmin(np.hypot(loop[:, 0] - x_up, loop[:, 1] - FACTORY_STOP_Y)))
+    km = kf + int(np.argmax((np.abs(loop[kf:, 0] - x_down) < 0.05) & (loop[kf:, 1] < FACTORY_STOP_Y + 21.0)))   # 회차를 마치고 나가는 차로에 드는 곳
+    stop_y, stop_f = gate(SHUTTLE_STOP, LANE), loop[kf]
+
+    bands = []                                                                        # EV 공장용 띠와 그 위아래 통로
+    for z in zones:
+        zb = sorted(z["bands"], key=lambda b: min(col[1] for col in b["cols"]))
+        edge = [(min(col[1] for col in b["cols"]) - PITCH / 2, max(col[1] + (col[2] - 1) * PITCH for col in b["cols"]) + PITCH / 2) for b in zb]
+        for i, b in enumerate(zb):
+            if b["use"] != "sim":
+                continue
+            lo = (edge[i - 1][1] + edge[i][0]) / 2 if i > 0 and edge[i][0] - edge[i - 1][1] > 4.0 else None
+            hi = (edge[i][1] + edge[i + 1][0]) / 2 if i + 1 < len(zb) and edge[i + 1][0] - edge[i][1] > 4.0 else None
+            bands.append(dict(zone=z["id"], band=b["id"], y0=round(edge[i][0], 2), y1=round(edge[i][1], 2),
+                              south=None if lo is None else round(lo, 2), north=None if hi is None else round(hi, 2)))
+    r2 = lambda p: [[round(float(x), 2), round(float(y), 2)] for x, y in p]
+    walk_x = 3353.0
+    return dict(
+        lane=LANE, door=list(DOOR), drive_rule=DRIVE, robot=ROBOT,
+        bays=[[BAY_X, y, 0.0] for y in BAYS_Y],
+        service_x=SERVICE_X, corridor=list(CORRIDOR),
+        homes=[[HOME_X, HOME_Y0 - HOME_PITCH * i, 0.0] for i in range(ROBOTS)],
+        bands=bands,
+        drive=[r2(p) for p in drive],
+        shuttle=dict(count=SHUTTLES, seats=SEATS, speed=DRIVE["speed"], accel=1.0, dwell=12.0, path=r2(loop), length=round(float(seg[-1]), 1), factory_stop=round(float(seg[kf]), 1), merge=round(float(seg[km]), 1),
+                     yard_side=[round(float(v), 3) for v in right], factory_side=[1.0, 0.0]),
+        drivers=dict(
+            count=DRIVERS, walk=1.4,
+            # 공장: 출구 앞에서 기다리는 자리, 차에 타는 자리, 셔틀에서 내려 걸어오는 길
+            # 두 줄로 마주 서고 그 사이가 통로다. 통로는 나가는 쪽과 들어오는 쪽으로 나눠 걷는다
+            standby=[[round((-3.2 - 0.9 * (i % 12)) if i % 12 < 7 else (-10.6 - 0.9 * (i % 12 - 7)), 2), 94.6 if i < 12 else 92.2] for i in range(DRIVERS)],
+            aisle=[93.7, 93.1],
+            board=[DOOR[0] - 0.6, DOOR[1] - 1.5],
+            home_walk=r2([stop_f + (1.5, 0.0), (-16.3, stop_f[1] + 1.5), (-16.3, 93.1)]),
+            # 야적장: 차에서 내리는 자리(인계 자리 기준), 걸어가는 길의 꺾이는 x, 셔틀을 기다리는 자리와 타는 자리
+            alight=[0.6, 1.5], walk_x=walk_x,
+            wait=[[round(float(v), 2) for v in gate(SHUTTLE_STOP - 1.0 + 1.0 * (i % 3), LANE + 3.6 - 1.0 * (i // 3))] for i in range(SEATS)],     # 먼 줄부터 채운다
+            ride=[round(float(v), 2) for v in gate(SHUTTLE_STOP, LANE + 1.5)]),
+        # 도로로 그릴 길 (중심선, 차로 수)
+        ways=[dict(p=r2(road[len(c) - 1:]), l=2), dict(p=r2(turn_f), l=1)],
+        pad=dict(x0=3343.0, x1=3377.8, y0=-192.0, y1=-76.6),
+    )
 
 
 def ships():
@@ -166,7 +344,7 @@ def ships():
     res = []
     for sid, along, livery in BERTHS:
         c = q0 + u * along + out * (SHIP["gap"] + SHIP["beam"] / 2)
-        res.append(dict(id=sid, x=round(float(c[0]), 2), y=round(float(c[1]), 2), yaw=round(yaw, 3), length=SHIP["length"], beam=SHIP["beam"], livery=livery))
+        res.append(dict(id=sid, x=round(float(c[0]), 2), y=round(float(c[1]), 2), yaw=round(yaw, 3), length=SHIP["length"], beam=SHIP["beam"], livery=livery, **SHIP_IN))
     return res
 
 
@@ -185,15 +363,17 @@ def slots(yard):
 def build():
     data = _geo()
     route, length = _route(data)
+    zones = [_zone(z, data) for z in ZONES]
     yard = dict(
         frame=dict(lat0=data["frame"]["lat0"], lon0=data["frame"]["lon0"], az=data["frame"]["az"]),
         slot=dict(width=SLOT_W, pitch=PITCH, depth=DEPTH),
-        zones=[_zone(z, data) for z in ZONES],
+        zones=zones,
         quay=dict(line=[list(q) for q in QUAY], strip=QUAY_STRIP),
         ships=ships(),
         gate=list(GATE),
         route=route,
         route_length=length,
+        flow=flow(route, zones),
     )
     return yard
 

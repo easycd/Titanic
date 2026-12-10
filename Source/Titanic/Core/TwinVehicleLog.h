@@ -12,7 +12,7 @@
 namespace Twin
 {
 enum class EVehicleState { OnLine, Finished, InTransit, Parked, Loading, Loaded };
-enum class EVehicleEvent { LineIn, LineOff, TransitStart, Parked, Unparked, LoadStart, Loaded };
+enum class EVehicleEvent { LineIn, LineOff, TransitStart, Handover, Parked, Unparked, LoadStart, Loaded };
 
 TWIN_API const char* ToString(EVehicleState State);
 TWIN_API const char* ToString(EVehicleEvent Event);
@@ -37,6 +37,8 @@ struct FVehicleRecord
 	long long Serial = 0;
 	std::string Model;
 	std::string ColorName, ColorHex;
+	std::string Region;                                    // 수출 지역: 미국, 유럽, 중동
+	std::string PlanShip;                                  // 생산계획서가 정한 배. 없으면 빈 문자열
 	EVehicleState State = EVehicleState::OnLine;
 	double TLineIn = 0.0, TLineOff = 0.0, TParked = 0.0, TLoaded = 0.0;      // 시뮬레이션 시각 (초). 아래 표시가 켜진 것만 뜻이 있다
 	bool bLineOff = false, bParked = false, bLoaded = false;
@@ -75,9 +77,13 @@ public:
 	bool LoadYard(const JValue& Yard);
 
 	// 차량이 라인에 들어올 때. 순번은 라인에 들어온 차례이고, 돌려주는 값은 차량 번호다.
-	int Produce(long long Sequence, const std::string& Model, const std::string& ColorName, const std::string& ColorHex, double T, double X, double Y);
+	// Vin 을 비우면 순번으로 만든다. 생산계획서에 VIN 이 있으면 그것을 쓴다 (이미 있는 VIN 이면 -1).
+	int Produce(long long Sequence, const std::string& Model, const std::string& ColorName, const std::string& ColorHex, double T, double X, double Y,
+		const std::string& Region = std::string(), const std::string& Vin = std::string(), const std::string& PlanShip = std::string());
 	bool LineOff(int Vehicle, double T, double X, double Y);
 	bool StartTransit(int Vehicle, double T);
+	bool Handover(int Vehicle, const std::string& Bay, double T, double X, double Y);   // 야적장 입구에서 주차 로봇에게 넘김
+	void Clear();                                          // 차량과 이력을 지우고 칸을 모두 비운다. 칸 목록은 남는다
 	bool Park(int Vehicle, int Slot, double T);            // 칸이 차 있거나 차가 이미 서 있으면 false
 	bool Unpark(int Vehicle, double T);
 	bool StartLoading(int Vehicle, const std::string& Ship, double T);

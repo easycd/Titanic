@@ -5,7 +5,9 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/CoreMisc.h"
 #include "Modules/ModuleManager.h"
+#include "GameFramework/PlayerController.h"
 #include "TwinFactory.h"
+#include "TwinPawn.h"
 
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, Titanic, "Titanic");
 
@@ -68,7 +70,7 @@ FAutoConsoleCommandWithWorldAndArgs GCmdVerify(
 		WithFactory(World, [](ATwinFactory& F) { F.Verify(); });
 	}));
 
-// 차량 기록을 끝까지 흘려 보고 스스로 점검한다: 임시 자동 주차를 켜고 시각을 건너뛴 뒤, 주차된 차 몇 대를 배에 싣고 내보낸다.
+// 차량 기록을 끝까지 흘려 보고 스스로 점검한다: 시각을 건너뛰어 차들이 야적장에 서게 한 뒤, 주차된 차 몇 대를 배에 싣고 내보낸다.
 struct FVehicleLogTest
 {
 	TWeakObjectPtr<UWorld> World;
@@ -85,7 +87,6 @@ struct FVehicleLogTest
 		}
 		if (Step++ == 0)
 		{
-			Factory->bAutoPark = true;
 			Factory->SetSimTime(Factory->GetSimTime() + Advance);
 			return true;
 		}
@@ -132,7 +133,7 @@ struct FVehicleLogTest
 
 FAutoConsoleCommandWithWorldAndArgs GCmdVehicles(
 	TEXT("Titanic.Vehicles"),
-	TEXT("차량 기록. export [폴더] | status | autopark 0|1 | park VIN 칸 | unpark VIN | load VIN 배 | test [초] [quit]"),
+	TEXT("차량 기록. export [폴더] | status | park VIN 칸 | unpark VIN | load VIN 배 | test [초] [quit]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : TEXT("status");
@@ -161,10 +162,6 @@ FAutoConsoleCommandWithWorldAndArgs GCmdVehicles(
 			{
 				bOk = F.ExportVehicleLog(Args.Num() > 1 ? Args[1] : FString());
 			}
-			else if (Verb == TEXT("autopark") && Args.Num() > 1)
-			{
-				F.bAutoPark = FCString::Atoi(*Args[1]) != 0;
-			}
 			else if (Verb == TEXT("park") && Args.Num() > 2)
 			{
 				bOk = F.ParkVehicle(Args[1], Args[2]);
@@ -183,9 +180,79 @@ FAutoConsoleCommandWithWorldAndArgs GCmdVehicles(
 			{
 				Parked += Slot.Vehicle >= 0 ? 1 : 0;
 			}
-			UE_LOG(LogTitanic, Display, TEXT("차량 기록 %s: 차량 %d대, 사건 %d건, 주차 %d / %d칸, 자동 주차 %s"), bOk ? TEXT("") : TEXT("(요청 실패)"),
-				static_cast<int32>(Log.Vehicles().size()), static_cast<int32>(Log.Events().size()), Parked, Log.NumSimSlots(), F.bAutoPark ? TEXT("켬") : TEXT("끔"));
+			UE_LOG(LogTitanic, Display, TEXT("차량 기록 %s: 차량 %d대, 사건 %d건, 주차 %d / %d칸"), bOk ? TEXT("") : TEXT("(요청 실패)"),
+				static_cast<int32>(Log.Vehicles().size()), static_cast<int32>(Log.Events().size()), Parked, Log.NumSimSlots());
 		});
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdTakt(
+	TEXT("Titanic.Takt"), TEXT("생산 속도. 인자: 차 한 대가 나오는 간격 (초, 60~240). 인자가 없으면 지금 값을 보여 준다."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const double Seconds = Args.Num() > 0 ? FCString::Atod(*Args[0]) : 0.0;
+		WithFactory(World, [Seconds](ATwinFactory& F)
+		{
+			if (Seconds > 0.0)
+			{
+				F.SetProductionTakt(Seconds);
+			}
+			else
+			{
+				UE_LOG(LogTitanic, Display, TEXT("생산 속도: %.0f 초에 한 대 (시간당 %.0f대)"), F.GetTakt(), 3600.0 / F.GetTakt());
+			}
+		});
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdSim(
+	TEXT("Titanic.Sim"), TEXT("시뮬레이션 모드. on | off | status. 켜면 Content/Data/sim 의 생산계획서와 배치 결과를 읽는다."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : TEXT("status");
+		WithFactory(World, [&Verb](ATwinFactory& F)
+		{
+			if (Verb == TEXT("on") || Verb == TEXT("1"))
+			{
+				F.SetSimulation(true);
+			}
+			else if (Verb == TEXT("off") || Verb == TEXT("0"))
+			{
+				F.SetSimulation(false);
+			}
+			else
+			{
+				UE_LOG(LogTitanic, Display, TEXT("%s"), *F.GetSimulationStatus());
+			}
+		});
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdYard(
+	TEXT("Titanic.Yard"), TEXT("야적장 물류가 서로, 또 고정물과 겹치지 않는지 본다. 인자: [앞으로 볼 초, 기본 900]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const double Seconds = Args.Num() > 0 && FCString::Atod(*Args[0]) > 0.0 ? FCString::Atod(*Args[0]) : 900.0;
+		WithFactory(World, [Seconds](ATwinFactory& F) { F.CheckYard(Seconds); });
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdCamera(
+	TEXT("Titanic.Camera"), TEXT("카메라. factory | door | yard | pier 로 이동, speed <m/s> 로 속도."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		ATwinPawn* Pawn = Player ? Cast<ATwinPawn>(Player->GetPawnOrSpectator()) : nullptr;
+		if (!Pawn || Args.IsEmpty())
+		{
+			return;
+		}
+		const FString Verb = Args[0].ToLower();
+		if (Verb == TEXT("speed") && Args.Num() > 1)
+		{
+			Pawn->SetCameraSpeed(FCString::Atof(*Args[1]));
+		}
+		else
+		{
+			Pawn->GoToPlace(Verb == TEXT("door") ? ETwinPlace::LineOff : Verb == TEXT("yard") ? ETwinPlace::Yard
+				: Verb == TEXT("pier") ? ETwinPlace::Pier : ETwinPlace::Factory);
+		}
 	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdPause(

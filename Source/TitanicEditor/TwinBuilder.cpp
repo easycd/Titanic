@@ -105,12 +105,29 @@ bool FTwinBuilder::Run(bool bMeshes, bool bLevel)
 
 // ---------------------------------------------------------------- 재질
 
+// 야적장에 세워 둔 차는 인스턴스로 그린다. 그 쓰임새 표시가 없는 재질은 게임에서 기본 재질로 바뀌어 버린다.
+static bool AllowInstances(UMaterial* Mat)
+{
+	if (!Mat || Mat->GetUsageByFlag(MATUSAGE_InstancedStaticMeshes))
+	{
+		return false;
+	}
+	Mat->CheckMaterialUsage(MATUSAGE_InstancedStaticMeshes);   // 에디터에서는 표시를 켜고 다시 컴파일한다
+	Mat->PostEditChange();
+	return true;
+}
+
 UMaterial* FTwinBuilder::MasterMaterial(bool bTranslucent)
 {
 	const FString Name = bTranslucent ? TEXT("M_TwinGlass") : TEXT("M_Twin");
 	const FString PackageName = TEXT("/Game/Materials/") + Name;
 	if (UMaterial* Existing = LoadExisting<UMaterial>(PackageName, Name))
 	{
+		if (AllowInstances(Existing))
+		{
+			Existing->MarkPackageDirty();
+			Touched.AddUnique(Existing->GetPackage());
+		}
 		return Existing;                                   // 손으로 고친 재질은 그대로 둔다
 	}
 
@@ -149,6 +166,7 @@ UMaterial* FTwinBuilder::MasterMaterial(bool bTranslucent)
 		Mat->TranslucencyLightingMode = TLM_Surface;
 		UMaterialEditingLibrary::ConnectMaterialProperty(Scalar(TEXT("Opacity"), 0.3f, 700), FString(), MP_Opacity);
 	}
+	Mat->CheckMaterialUsage(MATUSAGE_InstancedStaticMeshes);   // 에디터에서는 표시를 켜고 다시 컴파일한다
 	UMaterialEditingLibrary::RecompileMaterial(Mat);
 
 	FAssetRegistryModule::AssetCreated(Mat);
@@ -172,6 +190,11 @@ UMaterial* FTwinBuilder::PaintMaterial()
 			const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expression);
 			if (Custom && Custom->Code.StartsWith(TwinDetailVersion))
 			{
+				if (AllowInstances(Mat))
+				{
+					Mat->MarkPackageDirty();
+					Touched.AddUnique(Mat->GetPackage());
+				}
 				return Mat;
 			}
 		}
@@ -306,6 +329,14 @@ UMaterialInterface* FTwinBuilder::Material(const FTwinGlbMaterial& Source)
 	UMaterialInstanceConstant* Instance = LoadExisting<UMaterialInstanceConstant>(PackageName, Name);
 	// 마스터 재질을 만드는 동안 GC 가 돌 수 있어서, 빈 패키지와 팩토리는 그 뒤에 만든다
 	UMaterial* Parent = Instance ? nullptr : MasterMaterial(Source.bTranslucent);
+	if (UMaterial* Base = Instance ? Instance->GetMaterial() : nullptr)
+	{
+		if (AllowInstances(Base))                           // 예전에 만든 마스터 재질
+		{
+			Base->MarkPackageDirty();
+			Touched.AddUnique(Base->GetPackage());
+		}
+	}
 	UPackage* Package = Instance ? Instance->GetPackage() : CreatePackage(*PackageName);
 	if (!Instance)
 	{

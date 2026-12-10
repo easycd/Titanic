@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "layout"))
 import gltf
 import render
 
-MODULES = ["a_robots", "a_tools", "a_vehicle", "a_carriers", "a_fixtures", "a_props", "a_building", "a_site", "a_people"]
+MODULES = ["a_robots", "a_tools", "a_vehicle", "a_carriers", "a_fixtures", "a_props", "a_building", "a_site", "a_people", "a_logistics"]
 OUT_GLB = os.path.join(ROOT, "SourceArt", "Models")
 OUT_PREVIEW = os.path.join(ROOT, "Docs", "previews")
 OUT_JSON = os.path.join(ROOT, "Content", "Data", "assets.json")

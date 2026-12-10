@@ -88,6 +88,7 @@ const char* ToString(EVehicleEvent Event)
 	case EVehicleEvent::LineIn: return "LINE_IN";
 	case EVehicleEvent::LineOff: return "LINE_OFF";
 	case EVehicleEvent::TransitStart: return "TRANSIT_START";
+	case EVehicleEvent::Handover: return "HANDOVER";
 	case EVehicleEvent::Parked: return "PARKED";
 	case EVehicleEvent::Unparked: return "UNPARKED";
 	case EVehicleEvent::LoadStart: return "LOAD_START";
@@ -197,11 +198,18 @@ void FVehicleLog::Add(double T, int Vehicle, EVehicleEvent Type, const std::stri
 	Event.bHasPos = true;
 }
 
-int FVehicleLog::Produce(long long Sequence, const std::string& Model, const std::string& ColorName, const std::string& ColorHex, double T, double X, double Y)
+int FVehicleLog::Produce(long long Sequence, const std::string& Model, const std::string& ColorName, const std::string& ColorHex, double T, double X, double Y,
+	const std::string& Region, const std::string& Vin, const std::string& PlanShip)
 {
 	FVehicleRecord Record;
 	Record.Serial = Rule.FirstSerial + Sequence;
-	Record.Vin = MakeVin(Rule, Record.Serial);
+	Record.Vin = Vin.empty() ? MakeVin(Rule, Record.Serial) : Vin;
+	if (ByVin.count(Record.Vin))
+	{
+		return -1;
+	}
+	Record.Region = Region;
+	Record.PlanShip = PlanShip;
 	Record.Model = Model;
 	Record.ColorName = ColorName;
 	Record.ColorHex = ColorHex;
@@ -225,6 +233,27 @@ bool FVehicleLog::LineOff(int Vehicle, double T, double X, double Y)
 	Record.State = EVehicleState::Finished;
 	Add(T, Vehicle, EVehicleEvent::LineOff, "LINE", X, Y, 0.0);
 	return true;
+}
+
+bool FVehicleLog::Handover(int Vehicle, const std::string& Bay, double T, double X, double Y)
+{
+	if (Vehicle < 0 || Vehicle >= static_cast<int>(VehicleList.size()) || VehicleList[static_cast<size_t>(Vehicle)].State != EVehicleState::InTransit)
+	{
+		return false;
+	}
+	Add(T, Vehicle, EVehicleEvent::Handover, Bay, X, Y, 0.0);
+	return true;
+}
+
+void FVehicleLog::Clear()
+{
+	VehicleList.clear();
+	EventList.clear();
+	ByVin.clear();
+	for (FYardSlot& Slot : SlotList)
+	{
+		Slot.Vehicle = -1;
+	}
 }
 
 bool FVehicleLog::StartTransit(int Vehicle, double T)
@@ -349,10 +378,11 @@ void FVehicleLog::LatLon(double X, double Y, double& Lat, double& Lon) const
 
 std::string FVehicleLog::VehiclesCsv() const
 {
-	std::string Out = "vin,serial,model,color,color_hex,state,line_in_s,line_off_s,parked_s,loaded_s,slot,slot_x_m,slot_y_m,slot_yaw_deg,slot_lat,slot_lon,ship\n";
+	std::string Out = "vin,serial,model,color,color_hex,region,plan_ship,state,line_in_s,line_off_s,parked_s,loaded_s,slot,slot_x_m,slot_y_m,slot_yaw_deg,slot_lat,slot_lon,ship\n";
 	for (const FVehicleRecord& V : VehicleList)
 	{
-		Out += V.Vin + "," + std::to_string(V.Serial) + "," + Cell(V.Model) + "," + Cell(V.ColorName) + "," + V.ColorHex + "," + ToString(V.State) + ",";
+		Out += V.Vin + "," + std::to_string(V.Serial) + "," + Cell(V.Model) + "," + Cell(V.ColorName) + "," + V.ColorHex + "," + Cell(V.Region) + "," + Cell(V.PlanShip) + ","
+			+ ToString(V.State) + ",";
 		Out += Num(V.TLineIn, 1) + "," + (V.bLineOff ? Num(V.TLineOff, 1) : "") + "," + (V.bParked ? Num(V.TParked, 1) : "") + ","
 			+ (V.bLoaded ? Num(V.TLoaded, 1) : "") + ",";
 		if (V.LastSlot >= 0)

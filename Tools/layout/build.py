@@ -21,7 +21,7 @@ def build():
     for e in errors:
         print("로봇 프로그램 오류:", e)
     return dict(
-        meta=dict(takt=P.TAKT, pitch=P.PITCH, line_speed=P.V_LINE, unit="m", up="z"),
+        meta=dict(takt=P.TAKT, rate=P.RATE, pitch=P.PITCH, line_speed=P.V_LINE, unit="m", up="z"),
         building=S.building(),
         exits=S.exits(),
         zones=S.zones(),
