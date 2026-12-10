@@ -71,6 +71,22 @@ PALETTE = {
     "helmet": ("f4f4f2", 0.0, 0.4),
     "shoe": ("1b1b1d", 0.0, 0.7),
     "water": ("3b7ea8", 0.0, 0.05, 0.5),
+    "river_water": ("2b4d55", 0.0, 0.08),
+    "turf": ("4f6a3a", 0.0, 1.0),
+    "forest_floor": ("3a5230", 0.0, 1.0),
+    "riprap": ("7b7972", 0.0, 0.95),
+    "sand": ("b7a988", 0.0, 1.0),
+    "forest": ("2b4a2c", 0.0, 1.0),
+    "leaf_dark": ("2f5a31", 0.0, 0.9),
+    "leaf_light": ("5f8a3e", 0.0, 0.9),
+    "ground_grey": ("7f817f", 0.0, 0.95),
+    "ground_town": ("9a988f", 0.0, 0.95),
+    "roof_teal": ("3b8a90", 0.3, 0.55),
+    "wall_old": ("c4c8c6", 0.0, 0.8),
+    "apartment": ("e2e0d8", 0.0, 0.7),
+    "window_dark": ("27323d", 0.0, 0.25),
+    "bike_path": ("8a4b3d", 0.0, 0.9),
+    "ship_blue": ("1c3f73", 0.0, 0.5),
 }
 
 

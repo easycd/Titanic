@@ -164,7 +164,7 @@ def _rect(x, y, lx, ly, yaw):
 
 
 STAIRS = [dict(x=15.5, y=5.0, yaw=0.0), dict(x=161.1, y=9.0, yaw=90.0)]    # 꼭대기가 중이층 가장자리에 닿는다
-BAKED = ["bldg_floor", "bldg_shell", "bldg_roof", "bldg_mezzanine", "bldg_services", "fences", "rails"]
+BAKED = ["bldg_floor", "bldg_shell", "bldg_roof", "bldg_mezzanine", "bldg_services", "fences", "rails", "surroundings"]
 
 
 def wall_mount(add, asset, wall, pos, z):

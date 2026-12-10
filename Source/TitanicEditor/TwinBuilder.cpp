@@ -560,14 +560,14 @@ void FTwinBuilder::PlaceEnvironment(UWorld* World)
 		Sky->GetLightComponent()->MarkRenderStateDirty();
 	}
 	Tagged(World->SpawnActor<ASkyAtmosphere>(ASkyAtmosphere::StaticClass(), FTransform::Identity, Params), TEXT("SkyAtmosphere"), Folder);
-	// 부지 밖은 지면이 없어서 안개로 지평선까지 메운다. 건물 안에는 끼지 않게 멀리서 시작한다.
+	// 먼 산과 바다가 흐려지는 정도의 옅은 안개. 건물 안에는 끼지 않게 멀리서 시작한다.
 	if (AExponentialHeightFog* Fog = Tagged(World->SpawnActor<AExponentialHeightFog>(AExponentialHeightFog::StaticClass(),
 		FTransform(TwinData::ToPoint(SizeX * 0.5, SizeY * 0.5, 0.0)), Params), TEXT("Fog"), Folder))
 	{
-		Fog->GetComponent()->SetFogDensity(0.02f);
-		Fog->GetComponent()->SetFogHeightFalloff(0.2f);
-		Fog->GetComponent()->SetStartDistance(25000.0f);
-		Fog->GetComponent()->SetFogInscatteringColor(FLinearColor(0.32f, 0.33f, 0.31f));
+		Fog->GetComponent()->SetFogDensity(0.006f);
+		Fog->GetComponent()->SetFogHeightFalloff(0.05f);
+		Fog->GetComponent()->SetStartDistance(30000.0f);
+		Fog->GetComponent()->SetFogInscatteringColor(FLinearColor(0.42f, 0.50f, 0.58f));
 	}
 
 	// 자동 노출의 기본 보정(+1 스톱)을 빼서 햇빛 든 바닥이 하얗게 날아가지 않게 한다

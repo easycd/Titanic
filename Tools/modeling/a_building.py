@@ -56,7 +56,8 @@ def _outline(p, rect, mat, w=0.10, z=0.004):
 
 
 # ---------------------------------------------------------------- 바닥
-ROAD_W, SITE = 9.0, 70.0      # 부지 도로 폭, 건물 밖으로 지면이 뻗는 거리
+APRON, ROAD_W = 14.0, 9.0                 # 건물 둘레 에이프런 폭, 구내 도로 폭
+SITE_OUT = APRON + 0.20 + ROAD_W + 0.18   # 건물에서 바깥 연석 끝까지. 그 밖은 a_site 가 맡는다
 
 
 def _ring(p, x0, y0, x1, y1, w, z0, z1, mat, hull=True):
@@ -65,24 +66,17 @@ def _ring(p, x0, y0, x1, y1, w, z0, z1, mat, hull=True):
         _slab(p, r, z0, z1, mat, hull=hull)
 
 
-def _tree(p, x, y, h=6.0):
-    p.add(M.cyl(0.16, h * 0.45, "bark", seg=8, at=(x, y, h * 0.225)))
-    for k, (r, z) in enumerate(((h * 0.30, 0.55), (h * 0.25, 0.75), (h * 0.16, 0.92))):
-        p.add(M.sphere(r, "leaf", seg=10, rings=6, at=(x + 0.3 * (k - 1), y + 0.2 * (1 - k), h * z)), hull=False)
-    p.hull_box(h * 0.5, h * 0.5, h * 0.55, at=(x, y, h * 0.72))
-
-
-def _lamp_post(p, x, y, dx, dy, h=8.0):
-    p.add(M.cone(0.10, 0.06, h, "galvanized", seg=8, at=(x, y, h / 2)))
+def _lamp_post(p, x, y, dx, dy, h=8.0, z=0.0):
+    p.add(M.cone(0.10, 0.06, h - z, "galvanized", seg=8, at=(x, y, (h + z) / 2)))
     p.add(M.pipe([(x, y, h - 0.05), (x + dx * 0.4, y + dy * 0.4, h + 0.35), (x + dx * 1.6, y + dy * 1.6, h + 0.40)], 0.04,
                  "galvanized", seg=6), hull=False)
     p.add(B(0.5, 0.5, 0.10, "paint_grey", at=(x + dx * 1.7, y + dy * 1.7, h + 0.38)), hull=False)
     p.add(B(0.36, 0.36, 0.02, "lamp_white", at=(x + dx * 1.7, y + dy * 1.7, h + 0.32)), hull=False)
 
 
-def _site(p, bx, by, apron):
-    """에이프런 밖: 연석, 부지를 한 바퀴 도는 도로와 차선, 주차장, 잔디, 가로수와 가로등."""
-    x0, y0, x1, y1 = -apron, -apron, bx + apron, by + apron
+def _site(p, bx, by):
+    """에이프런 밖: 연석, 건물을 한 바퀴 도는 구내 도로와 차선, 가로등. 바깥 연석 너머는 a_site 가 만든다."""
+    x0, y0, x1, y1 = -APRON, -APRON, bx + APRON, by + APRON
     _ring(p, x0, y0, x1, y1, 0.20, -0.60, 0.0, "concrete")                        # 연석
     c = 0.20
     _ring(p, x0 - c, y0 - c, x1 + c, y1 + c, ROAD_W, -0.60, -0.15, "asphalt")
@@ -102,37 +96,16 @@ def _site(p, bx, by, apron):
     r0 = c + ROAD_W
     gx0, gy0, gx1, gy1 = x0 - r0, y0 - r0, x1 + r0, y1 + r0
     _ring(p, gx0, gy0, gx1, gy1, 0.18, -0.60, -0.03, "concrete")                  # 바깥 연석
-    _ring(p, gx0 - 0.18, gy0 - 0.18, gx1 + 0.18, gy1 + 0.18, SITE - apron - r0, -0.60, -0.08, "grass")
-    # 직원 주차장: +Y 쪽 잔디 위
-    px0, px1, py0 = bx * 0.15, bx * 0.85, gy1 + 4.0
-    _slab(p, (px0, gy1 + 0.18, px1, py0 + 17.0), -0.079, -0.06, "asphalt", hull=False)
-    n = int((px1 - px0 - 2.0) / 2.6)
-    for row in (py0, py0 + 11.0):
-        _slab(p, (px0 + 1.0, row + 2.45, px0 + 1.0 + n * 2.6, row + 2.55), -0.059, -0.056, "line_white", hull=False)
-        for k in range(n + 1):
-            xa = px0 + 1.0 + k * 2.6
-            _slab(p, (xa - 0.05, row, xa + 0.05, row + 5.0), -0.059, -0.056, "line_white", hull=False)
-    step = 14.0
-    k = 0
-    xa = gx0 + 6.0
-    while xa < gx1 - 4.0:                                   # 가로수와 가로등
-        if not (px0 - 2.0 < xa < px1 + 2.0):
-            _tree(p, xa, gy1 + 5.0, 5.5 + (k % 3) * 0.6)
-        _tree(p, xa + 3.0, gy0 - 5.0, 5.5 + ((k + 1) % 3) * 0.6)
-        if k % 2 == 0:
-            _lamp_post(p, xa + 7.0, gy1 + 1.2, 0, -1)
-            _lamp_post(p, xa + 7.0, gy0 - 1.2, 0, 1)
-        xa += step
-        k += 1
-    ya = gy0 + 8.0
+    xa = gx0 + 13.0
+    while xa < gx1 - 4.0:                                   # 가로등은 바깥 연석 안쪽에 선다
+        _lamp_post(p, xa, gy1 + 0.09, 0, -1, z=-0.03)
+        _lamp_post(p, xa, gy0 - 0.09, 0, 1, z=-0.03)
+        xa += 28.0
+    ya = gy0 + 15.0
     while ya < gy1 - 6.0:
-        _tree(p, gx0 - 5.0, ya, 5.5 + (k % 3) * 0.6)
-        _tree(p, gx1 + 5.0, ya + 4.0, 5.5 + ((k + 1) % 3) * 0.6)
-        if k % 2 == 0:
-            _lamp_post(p, gx0 - 1.2, ya + 7.0, 1, 0)
-            _lamp_post(p, gx1 + 1.2, ya + 7.0, -1, 0)
-        ya += step
-        k += 1
+        _lamp_post(p, gx0 - 0.09, ya, 1, 0, z=-0.03)
+        _lamp_post(p, gx1 + 0.09, ya, -1, 0, z=-0.03)
+        ya += 28.0
 
 
 def floor(L):
@@ -147,12 +120,12 @@ def floor(L):
             pits.append((min(xs), min(ys), max(xs), max(ys)))
     for r in tiles(0.0, 0.0, bx, by, pits):
         _slab(p, r, -0.60, 0.0, "floor_epoxy")
-    apron, t = 14.0, L["building"]["wall_t"]
-    for r in ((-apron, -apron, bx + apron, -t), (-apron, by + t, bx + apron, by + apron),
-              (-apron, -t, -t, by + t), (bx + t, -t, bx + apron, by + t)):
+    t = L["building"]["wall_t"]
+    for r in ((-APRON, -APRON, bx + APRON, -t), (-APRON, by + t, bx + APRON, by + APRON),
+              (-APRON, -t, -t, by + t), (bx + t, -t, bx + APRON, by + t)):
         _slab(p, r, -0.60, 0.0, "concrete")
     _slab(p, (-t, -t, bx + t, by + t), -0.90, -0.60, "concrete")                # 기초
-    _site(p, bx, by, apron)
+    _site(p, bx, by)
     for z in L["zones"]:
         kind = z["kind"]
         if kind == "walkway":

@@ -28,7 +28,7 @@ UnrealEditor-Cmd.exe Titanic.uproject -run=TitanicBuild
 
 `Titanic.Verify`는 플레이 중에 여러 시각으로 옮겨 가며 모든 물체의 충돌체 위치를 배치 데이터와 대조한다. 배치 데이터는 간섭 검사를 통과한 것이라, 여기서 어긋남이 0건이면 엔진 안에서도 겹치는 물체가 없다. 첫 시각에서는 충돌체 껍질마다 트레이스를 쏴서 물리 충돌체가 실제로 만들어졌는지도 확인한다.
 
-`Titanic.Tour`는 정해 둔 시점 14곳을 돌며 스크린샷(`Saved/Screenshots/Tour/`)과 프레임 시간을 남기고, 대피를 한 번 돌린 뒤 `Titanic.Verify`까지 실행한다. 에디터 없이 한 번에 돌리려면:
+`Titanic.Tour`는 정해 둔 시점 17곳을 돌며 스크린샷(`Saved/Screenshots/Tour/`)과 프레임 시간을 남기고, 대피를 한 번 돌린 뒤 `Titanic.Verify`까지 실행한다. 에디터 없이 한 번에 돌리려면:
 
 ```
 UnrealEditor-Cmd.exe Titanic.uproject -game -windowed -ResX=1600 -ResY=900 -ExecCmds="Titanic.Tour 5 quit"
