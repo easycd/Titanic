@@ -161,6 +161,12 @@ public:
 	int NumWorkers() const { return static_cast<int>(Workers.size()); }
 	int WorkerGroup(int Worker) const { return Workers[Worker].Group; }
 
+	// 차량은 택트마다 한 대씩 라인에 들어온다. 순번 n 인 차가 들어오고 나가는 시각과 그 자리.
+	// 묶음(유닛) 하나가 라인을 돌고 나면 다음 순번의 차가 되어 다시 들어온다.
+	int VehicleCount() const { return Vehicle.Count; }
+	bool VehicleTimes(long long Sequence, double& LineIn, double& LineOff) const;
+	void VehicleEnds(double In[2], double Off[2]) const;       // 들어오는 곳과 나가는 곳 (x, y)
+
 	// bStatics 가 false 면 고정물 슬롯은 건드리지 않는다
 	void Evaluate(double T, FFrame& Out, bool bStatics = true, const IWorkerOverride* Override = nullptr) const;
 	FWorkerPose LineWorkerPose(int Worker, double T) const;

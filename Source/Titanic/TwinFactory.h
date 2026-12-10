@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TwinVehicleLog.h"
 #include "TwinWalk.h"
 #include "TwinFactory.generated.h"
 
@@ -21,6 +22,7 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	static ATwinFactory* Find(UWorld* World);
 
@@ -58,6 +60,31 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	int32 Verify();
 
+	// 차량 기록(VIN, 주차 칸, 사건 이력)을 CSV 세 개로 내보낸다. 폴더를 비우면 Saved/VehicleLog.
+	UFUNCTION(BlueprintCallable, Category = "Twin|Vehicles")
+	bool ExportVehicleLog(const FString& Folder);
+
+	// 주차·선적 시뮬레이션이 결과를 적을 때 부른다. VIN 이나 칸 번호가 없거나, 칸이 차 있으면 false.
+	UFUNCTION(BlueprintCallable, Category = "Twin|Vehicles")
+	bool ParkVehicle(const FString& Vin, const FString& SlotId);
+
+	UFUNCTION(BlueprintCallable, Category = "Twin|Vehicles")
+	bool UnparkVehicle(const FString& Vin);
+
+	UFUNCTION(BlueprintCallable, Category = "Twin|Vehicles")
+	bool LoadVehicle(const FString& Vin, const FString& Ship);
+
+	const Twin::FVehicleLog& GetVehicleLog() const { return VehicleLog; }
+
+	// 라인을 나온 차를 이송 시간 뒤에 빈 칸에 차례로 세운다.
+	// 주차 전략을 붙이기 전까지 기록이 끝까지 흐르는지 확인하는 임시 방식이라 기본은 꺼 둔다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin|Vehicles")
+	bool bAutoPark = false;
+
+	// 임시 자동 주차에서 구내 도로를 달리는 속도 (km/h)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin|Vehicles", meta = (ClampMin = "1.0"))
+	float TransitSpeedKmh = 30.0f;
+
 	// 시작 시각 (초). 라인은 택트 주기로 반복되므로 0 부터 정상 가동 상태다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin")
 	double StartTime = 0.0;
@@ -89,6 +116,8 @@ private:
 	int32 VerifyFrame(double Time, bool bStatics, int32& Checked, int32& Traced);
 	UStaticMesh* FindMesh(const FString& MeshName);
 	void PaintLikeCar(int32 Slot);                         // 이 부품을 받을 차량의 색으로 칠한다
+	void StartVehicleLog();
+	void UpdateVehicleLog();                               // 지금 시각까지 라인에 들어오고 나간 차를 기록한다
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ATwinUnit>> Units;                   // 묶음 번호 순서, 고정물 자리는 비어 있다
@@ -99,6 +128,11 @@ private:
 	Twin::FScene Scene;
 	Twin::FFrame Frame;
 	Twin::FEvacuation Evacuation;
+	Twin::FVehicleLog VehicleLog;
+	int64 SeqBase = 0, SeqIn = 0, SeqOff = 0;              // 기록의 첫 차 순번, 다음에 들어올 순번, 다음에 나갈 순번
+	TArray<TPair<double, int32>> Arriving;                 // 임시 자동 주차: 야적장 도착 시각과 차량 번호
+	int32 ArrivingHead = 0;
+	bool bYardFull = false;
 	TArray<FSlotView> Views;                               // 슬롯 번호 순서
 	TArray<Twin::FMat4> Roots;
 	TArray<int32> Cars;                                    // 차량 묶음 번호

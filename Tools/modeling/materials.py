@@ -82,6 +82,7 @@ PALETTE = {
     "g_farm": ("ffffff", 0.0, 1.0),
     "g_water": ("ffffff", 0.0, 0.08),
     "g_asphalt": ("ffffff", 0.0, 0.9),
+    "g_park": ("ffffff", 0.0, 0.9),
     "b_wall": ("ffffff", 0.0, 0.8),
     "b_panel": ("ffffff", 0.15, 0.6),
     "b_roof": ("ffffff", 0.25, 0.5),
@@ -109,7 +110,7 @@ PALETTE = {
 # 셰이더(TwinDetailShader.h)가 그리는 표면 무늬 번호. 도로는 32 + 차로 수 (+16 이면 일방통행)
 DETAIL = {
     "g_soft": 1, "g_canopy": 2, "g_asphalt": 3, "g_hard": 4, "b_flat": 4, "g_water": 5, "b_wall": 6, "b_panel": 7,
-    "b_roof": 8, "g_rock": 9, "g_reed": 10, "b_glass": 11, "g_bare": 12, "g_farm": 13, "t_leaf": 15,
+    "b_roof": 8, "g_rock": 9, "g_reed": 10, "b_glass": 11, "g_bare": 12, "g_farm": 13, "g_park": 14, "t_leaf": 15,
 }
 DETAIL.update({f"road_{n}": 32 + n for n in range(0, 9)})
 DETAIL.update({f"road_o{n}": 48 + n for n in range(1, 5)})

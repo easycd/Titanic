@@ -23,6 +23,7 @@
 - [공장 조사](Docs/factory-research.md)
 - [배치와 동작](Docs/layout.md)
 - [언리얼 프로젝트](Docs/unreal.md)
+- [야적장과 차량 기록](Docs/yard.md)
 
 ## 개발 환경
 

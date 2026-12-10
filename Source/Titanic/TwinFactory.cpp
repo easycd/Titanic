@@ -9,6 +9,8 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Titanic.h"
 #include "TwinData.h"
@@ -54,25 +56,31 @@ const double SkipMax = 0.01;
 
 // GV90 의 유광 외장색 13종. 색 이름은 제네시스 발표를 따르고, 색 값은 이름과 사진을 보고 맞춘 것이다.
 // 라인에 들어오는 순서대로 돌아가며 쓴다. 옆 차와 대비되도록 밝은 색과 어두운 색을 번갈아 둔다.
-const TCHAR* const CarColors[] = {
-	TEXT("C9BDA6"),                                        // 세이셸 베이지
-	TEXT("17233B"),                                        // 소노란 네이비
-	TEXT("EEEDE8"),                                        // 우유니 화이트
-	TEXT("1F3A30"),                                        // 바에나 그린
-	TEXT("B8BCC0"),                                        // 세빌 실버
-	TEXT("4A1820"),                                        // 벨라 버건디
-	TEXT("6F7478"),                                        // 타우포 그레이
-	TEXT("1D3F7A"),                                        // 카프리 블루
-	TEXT("B08A84"),                                        // 자이푸르 로즈
-	TEXT("0D0E10"),                                        // 비크 블랙
-	TEXT("3D5A78"),                                        // 코모 블루
-	TEXT("55585B"),                                        // 마칼루 그레이
-	TEXT("2F4A3C"),                                        // 카디프 그린
+struct FCarColor
+{
+	const TCHAR* Hex;
+	const TCHAR* Name;
+};
+
+const FCarColor CarColors[] = {
+	{TEXT("C9BDA6"), TEXT("세이셸 베이지")},
+	{TEXT("17233B"), TEXT("소노란 네이비")},
+	{TEXT("EEEDE8"), TEXT("우유니 화이트")},
+	{TEXT("1F3A30"), TEXT("바에나 그린")},
+	{TEXT("B8BCC0"), TEXT("세빌 실버")},
+	{TEXT("4A1820"), TEXT("벨라 버건디")},
+	{TEXT("6F7478"), TEXT("타우포 그레이")},
+	{TEXT("1D3F7A"), TEXT("카프리 블루")},
+	{TEXT("B08A84"), TEXT("자이푸르 로즈")},
+	{TEXT("0D0E10"), TEXT("비크 블랙")},
+	{TEXT("3D5A78"), TEXT("코모 블루")},
+	{TEXT("55585B"), TEXT("마칼루 그레이")},
+	{TEXT("2F4A3C"), TEXT("카디프 그린")},
 };
 
 FVector4 CarColor(int32 Car)
 {
-	const FLinearColor Color(FColor::FromHex(CarColors[Car % UE_ARRAY_COUNT(CarColors)]));
+	const FLinearColor Color(FColor::FromHex(CarColors[Car % UE_ARRAY_COUNT(CarColors)].Hex));
 	return FVector4(Color.R, Color.G, Color.B, 1.0);
 }
 
@@ -236,6 +244,7 @@ void ATwinFactory::BeginPlay()
 	SpawnUnits();
 	bReady = true;
 	Apply();
+	StartVehicleLog();
 	UE_LOG(LogTitanic, Log, TEXT("공장 준비 완료: 묶음 %d개, 슬롯 %d개"), Units.Num(), Views.Num());
 }
 
@@ -335,6 +344,7 @@ void ATwinFactory::Tick(float DeltaSeconds)
 		SimTime += Step;
 		Scene.Evaluate(SimTime, Frame, false);
 	}
+	UpdateVehicleLog();
 	const double T1 = FPlatformTime::Seconds();
 	Apply(false);
 	EvaluateMs = (T1 - T0) * 1000.0;
@@ -345,6 +355,7 @@ void ATwinFactory::Tick(float DeltaSeconds)
 		const int32 Cycle = FMath::FloorToInt32(SimTime / Scene.Takt());
 		FString Text = FString::Printf(TEXT("시각 %.1f s  (택트 %d, %.1f / %.0f s)  배속 x%.1f%s"),
 			SimTime, Cycle, SimTime - Cycle * Scene.Takt(), Scene.Takt(), TimeScale, bPaused ? TEXT("  [일시정지]") : TEXT(""));
+		Text += FString::Printf(TEXT("\n차량 기록 %d대"), static_cast<int32>(VehicleLog.Vehicles().size()));
 		if (Evacuation.IsActive())
 		{
 			Text += FString::Printf(TEXT("\n대피 중 %.1f s  집결 %d / %d명"), EvacuationTime, Evacuation.NumArrived(), Scene.NumWorkers());
@@ -464,6 +475,134 @@ void ATwinFactory::PaintLikeCar(int32 Slot)
 	{
 		Component->SetCustomPrimitiveDataVector4(0, CarColor(Best));
 	}
+}
+
+void ATwinFactory::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (bReady && !VehicleLog.Vehicles().empty())
+	{
+		ExportVehicleLog(FString());
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void ATwinFactory::StartVehicleLog()
+{
+	if (!VehicleLog.LoadYard(Scene.Layout()["yard"]))
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("layout.json 에 야적장 정보가 없습니다. 주차 칸 없이 차량만 기록합니다."));
+	}
+	// 지금 라인 위에 있는 차부터 적는다. 이미 나간 차 다음 순번이 기록의 첫 차다.
+	double In = 0.0, Off = 0.0;
+	if (!Scene.VehicleTimes(0, In, Off))
+	{
+		return;
+	}
+	int64 First = FMath::FloorToInt64((SimTime - Off) / Scene.Takt());
+	while (Scene.VehicleTimes(First, In, Off) && Off > SimTime)
+	{
+		--First;
+	}
+	while (Scene.VehicleTimes(First, In, Off) && Off <= SimTime)
+	{
+		++First;
+	}
+	SeqBase = SeqIn = SeqOff = First;
+	UpdateVehicleLog();
+	UE_LOG(LogTitanic, Log, TEXT("차량 기록 시작: 라인 위 %d대, 야적장 %d칸 (EV 공장용 %d칸)"),
+		static_cast<int32>(VehicleLog.Vehicles().size()), static_cast<int32>(VehicleLog.Slots().size()), VehicleLog.NumSimSlots());
+}
+
+void ATwinFactory::UpdateVehicleLog()
+{
+	const int32 Count = Scene.VehicleCount();
+	if (!bReady || Count <= 0)
+	{
+		return;
+	}
+	double InAt[2], OffAt[2];
+	Scene.VehicleEnds(InAt, OffAt);
+	const double Transit = VehicleLog.RouteLength() / (FMath::Max(TransitSpeedKmh, 1.0f) / 3.6);
+	for (;;)
+	{
+		// 들어오는 차, 나가는 차, 야적장에 닿는 차 가운데 가장 이른 일부터 적어서 이력이 시각 순서가 되게 한다
+		double TIn = 0.0, TOff = 0.0, Unused = 0.0;
+		if (!Scene.VehicleTimes(SeqIn, TIn, Unused))
+		{
+			return;
+		}
+		const bool bOff = SeqOff < SeqIn && Scene.VehicleTimes(SeqOff, Unused, TOff) && TOff <= SimTime;
+		const bool bIn = TIn <= SimTime;
+		const bool bArrive = ArrivingHead < Arriving.Num() && Arriving[ArrivingHead].Key <= SimTime;
+		const double TArrive = bArrive ? Arriving[ArrivingHead].Key : TNumericLimits<double>::Max();
+		if (bArrive && (!bOff || TArrive <= TOff) && (!bIn || TArrive <= TIn))
+		{
+			const int32 Slot = VehicleLog.NextFreeSlot(0);
+			if (Slot < 0)
+			{
+				if (!bYardFull)
+				{
+					UE_LOG(LogTitanic, Warning, TEXT("야적장의 EV 공장용 칸이 다 찼습니다. 이후 차량은 주차를 기록하지 않습니다."));
+					bYardFull = true;
+				}
+			}
+			else
+			{
+				VehicleLog.Park(Arriving[ArrivingHead].Value, Slot, TArrive);
+			}
+			++ArrivingHead;
+		}
+		else if (bOff && (!bIn || TOff <= TIn))
+		{
+			const int32 Vehicle = static_cast<int32>(SeqOff - SeqBase);
+			VehicleLog.LineOff(Vehicle, TOff, OffAt[0], OffAt[1]);
+			if (bAutoPark)
+			{
+				VehicleLog.StartTransit(Vehicle, TOff);
+				Arriving.Emplace(TOff + Transit, Vehicle);
+			}
+			++SeqOff;
+		}
+		else if (bIn)
+		{
+			const FCarColor& Color = CarColors[((SeqIn % Count) + Count) % Count % UE_ARRAY_COUNT(CarColors)];
+			VehicleLog.Produce(SeqIn, "GV90", TCHAR_TO_UTF8(Color.Name), TCHAR_TO_UTF8(Color.Hex), TIn, InAt[0], InAt[1]);
+			++SeqIn;
+		}
+		else
+		{
+			break;
+		}
+	}
+}
+
+bool ATwinFactory::ExportVehicleLog(const FString& Folder)
+{
+	const FString Dir = Folder.IsEmpty() ? FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("VehicleLog")) : Folder;
+	const auto Save = [&Dir](const TCHAR* Name, const std::string& Text)
+	{
+		return FFileHelper::SaveStringToFile(FString(UTF8_TO_TCHAR(Text.c_str())), *FPaths::Combine(Dir, Name), FFileHelper::EEncodingOptions::ForceUTF8);
+	};
+	const bool bSaved = Save(TEXT("vehicles.csv"), VehicleLog.VehiclesCsv()) && Save(TEXT("vehicle_events.csv"), VehicleLog.EventsCsv())
+		&& Save(TEXT("yard_slots.csv"), VehicleLog.SlotsCsv());
+	UE_LOG(LogTitanic, Display, TEXT("차량 기록 내보내기 %s: 차량 %d대, 사건 %d건, 칸 %d개 -> %s"), bSaved ? TEXT("완료") : TEXT("실패"),
+		static_cast<int32>(VehicleLog.Vehicles().size()), static_cast<int32>(VehicleLog.Events().size()), static_cast<int32>(VehicleLog.Slots().size()), *Dir);
+	return bSaved;
+}
+
+bool ATwinFactory::ParkVehicle(const FString& Vin, const FString& SlotId)
+{
+	return VehicleLog.Park(VehicleLog.FindVehicle(TCHAR_TO_UTF8(*Vin)), VehicleLog.FindSlot(TCHAR_TO_UTF8(*SlotId)), SimTime);
+}
+
+bool ATwinFactory::UnparkVehicle(const FString& Vin)
+{
+	return VehicleLog.Unpark(VehicleLog.FindVehicle(TCHAR_TO_UTF8(*Vin)), SimTime);
+}
+
+bool ATwinFactory::LoadVehicle(const FString& Vin, const FString& Ship)
+{
+	return VehicleLog.Load(VehicleLog.FindVehicle(TCHAR_TO_UTF8(*Vin)), TCHAR_TO_UTF8(*Ship), SimTime);
 }
 
 void ATwinFactory::SetSimTime(double Seconds)

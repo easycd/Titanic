@@ -8,7 +8,7 @@
 #include "CoreMinimal.h"
 
 // 그래프를 다시 만들어야 하는지 판단하는 표시. 셰이더를 고치면 숫자를 올린다.
-static const TCHAR* TwinDetailVersion = TEXT("// TwinDetail 3");
+static const TCHAR* TwinDetailVersion = TEXT("// TwinDetail 4");
 
 // 컴파일러의 문자열 길이 제한 때문에 여러 토막으로 나눠 잇는다.
 static const TCHAR* TwinDetailCode =
@@ -212,6 +212,19 @@ else if (K == 13)                                         // 논밭
 	float Furrow = sin(dot(P.xy, float2(cos(a), sin(a))) * 6.2832 / 1.4);
 	Col *= (0.75 + 0.5 * h1) * (1.0 + 0.10 * Furrow * Fine);
 	Col = lerp(Col, Col * float3(1.2, 1.05, 0.7), step(0.6, h2) * 0.5);
+}
+)HLSL")
+TEXT(R"HLSL(else if (K == 14)                                         // 야적장 주차 칸 (u 는 칸 너비에 0~1, v 는 칸마다 1)
+{
+	float g1 = D.Noise(P * 30.0).w, g2 = D.Noise(P * 0.4).w;
+	Col *= lerp(1.0, 0.86 + 0.28 * g1, saturate(1.5 - Px * 40.0)) * (0.85 + 0.30 * g2);
+	float2 Size = float2(2.75, 5.6);                       // 칸 크기 (m)
+	float2 q = float2(UV.x, frac(UV.y));
+	float2 d = min(q, 1.0 - q) * Size;                     // 칸 가장자리까지의 거리 (m)
+	float2 aw = max(abs(dUx), abs(dUy)) * Size;
+	float Line = max(1.0 - smoothstep(0.05, 0.05 + aw.x, d.x), 1.0 - smoothstep(0.05, 0.05 + aw.y, d.y));
+	Line *= saturate(1.6 - max(aw.x, aw.y) * 2.2);
+	Col = lerp(Col, float3(0.78, 0.78, 0.76), Line * 0.85);
 }
 else if (K >= 32)                                         // 도로 (u 는 폭 0~1, v 는 길이 m)
 {

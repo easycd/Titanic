@@ -714,6 +714,36 @@ void FScene::Evaluate(double T, FFrame& Out, bool bStatics, const IWorkerOverrid
 	EvalWorkers(T, Out, Override);
 }
 
+bool FScene::VehicleTimes(long long Sequence, double& LineIn, double& LineOff) const
+{
+	if (Vehicle.Asset < 0 || Vehicle.Count <= 0 || Vehicle.Keys.size() < 7)
+	{
+		return false;
+	}
+	// 묶음 I 의 N 번째 바퀴가 순번 N * Count + I 다. 주기가 Count * 택트라서 순번이 하나 늘 때마다 택트 하나씩 늦다.
+	long long Lap = Sequence / Vehicle.Count;
+	if (Sequence % Vehicle.Count < 0)
+	{
+		--Lap;
+	}
+	const long long Unit = Sequence - Lap * Vehicle.Count;
+	LineIn = Vehicle.TStart + static_cast<double>(Unit) * TaktSec + static_cast<double>(Lap) * Vehicle.Period;
+	LineOff = LineIn + Vehicle.Keys[Vehicle.Keys.size() - 7] - Vehicle.TStart;
+	return true;
+}
+
+void FScene::VehicleEnds(double In[2], double Off[2]) const
+{
+	In[0] = In[1] = Off[0] = Off[1] = 0.0;
+	if (Vehicle.Keys.size() >= 7)
+	{
+		In[0] = Vehicle.Keys[1];
+		In[1] = Vehicle.Keys[2];
+		Off[0] = Vehicle.Keys[Vehicle.Keys.size() - 6];
+		Off[1] = Vehicle.Keys[Vehicle.Keys.size() - 5];
+	}
+}
+
 void FScene::EvalVehicles(double T, FFrame& Out) const
 {
 	if (Vehicle.Asset < 0)

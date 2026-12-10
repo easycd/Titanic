@@ -5,7 +5,9 @@
 지형, 물가, 도로, 건물 윤곽, 탱크, 송전탑은 지도에 있는 그대로다. 건물 높이와 외장, 나무와 주차 차량 하나하나의
 자리는 지도에 없어서 종류와 넓이에 맞춰 정한다. 풀, 물결, 창, 차선 같은 무늬는 재질 셰이더가 그린다.
 """
+import json
 import math
+import os
 from collections import defaultdict
 
 import numpy as np
@@ -1116,6 +1118,156 @@ def build_street(G, R, buf):
         x = x1
 
 
+# ---------------------------------------------------------------- 수출 선적부두
+def _yard_layout():
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    with open(os.path.join(root, "Content", "Data", "layout.json"), encoding="utf-8") as f:
+        return json.load(f)["yard"]
+
+
+def _ship(buf, s):
+    """자동차 운반선. 상자 모양 선체에 뱃머리 선교, 뒤쪽 굴뚝, 안벽으로 내린 옆문 램프. 선사 표시는 넣지 않는다."""
+    a = math.radians(s["yaw"])
+    u, w = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])   # 배 앞쪽, 안벽 쪽
+    o = np.array([s["x"], s["y"]])
+    half, b = s["length"] / 2, s["beam"] / 2
+    at = lambda x, y: o + u * x + w * y
+    plan = [(-half, -b), (half * 0.62, -b), (half * 0.84, -b * 0.74), (half * 0.95, -b * 0.40), (half, 0.0),
+            (half * 0.95, b * 0.40), (half * 0.84, b * 0.74), (half * 0.62, b), (-half, b)]
+    poly = [at(x, y) for x, y in plan]
+    deck = Z_WATER + 31.0
+    for z0, z1, col in ((Z_WATER - 2.5, Z_WATER + 1.0, "6b2a24"), (Z_WATER + 1.0, Z_WATER + 12.0, "1e3350"), (Z_WATER + 12.0, deck, "e6e8e6")):
+        buf.prism(poly, z0, z1, "t_matte", "t_matte", T(col), T("5d7f68"), base=Z_WATER)
+    buf.hulls.append(np.array([(*at(x, y), z) for x in (-half, half * 0.62) for y in (-b, b) for z in (Z_WATER - 2.5, deck)]))
+    buf.hulls.append(np.array([(*at(x, y), z) for x, y in ((half * 0.62, -b), (half * 0.62, b), (half, 0.0)) for z in (Z_WATER - 2.5, deck)]))
+    def side(xa, xb, sgn, z0, z1, mat, col, off=0.04):              # 뱃전에 붙이는 판. 바깥을 보게 감는 방향을 맞춘다
+        p, q = at(xa, sgn * (b + off)), at(xb, sgn * (b + off))
+        if sgn > 0:
+            p, q = q, p
+        buf.quads([[(*p, z0), (*q, z0), (*q, z1), (*p, z1)]], mat, col)
+
+    for sgn in (1, -1):
+        for k in range(15):                                         # 화물 갑판 환기구 두 줄
+            x = -half + 10.0 + k * (half * 1.5 / 15)
+            side(x, x + 5.0, sgn, deck - 5.4, deck - 3.8, "t_matte", T("23282c"))
+            if k % 2 == 0:
+                side(x + 1.0, x + 4.0, sgn, deck - 12.6, deck - 11.4, "t_matte", T("23282c"))
+        side(-half, half * 0.62, sgn, Z_WATER + 11.7, Z_WATER + 12.3, "t_matte", T("c9ccc8"))   # 흘수 위 흰 띠
+    c = at(half * 0.70, 0.0)                                        # 선교
+    obox(buf, c[0], c[1], s["yaw"], 16.0, s["beam"] + 5.0, deck, deck + 5.6, "t_matte", T("eceeed"), hull=True)
+    for sgn in (1, -1):
+        q0, q1 = at(half * 0.70 + 8.02, -sgn * (b + 2.0)), at(half * 0.70 + 8.02, sgn * (b + 2.0))
+        if sgn > 0:
+            buf.quads([[(*q0, deck + 3.0), (*q1, deck + 3.0), (*q1, deck + 4.6), (*q0, deck + 4.6)]], "b_glass", T("6f8794"))
+    for sgn in (1, -1):                                             # 선교 옆 창
+        p, q = at(half * 0.70 - 7.6, sgn * (b + 2.52)), at(half * 0.70 + 7.6, sgn * (b + 2.52))
+        if sgn > 0:
+            p, q = q, p
+        buf.quads([[(*p, deck + 3.0), (*q, deck + 3.0), (*q, deck + 4.6), (*p, deck + 4.6)]], "b_glass", T("6f8794"))
+    obox(buf, c[0], c[1], s["yaw"], 0.9, 0.9, deck + 5.6, deck + 15.0, "t_metal", T("d9dcda"))           # 마스트
+    obox(buf, c[0], c[1], s["yaw"], 0.5, 9.0, deck + 11.6, deck + 12.0, "t_metal", T("d9dcda"))
+    for sgn in (1, -1):                                             # 구명정
+        q = at(half * 0.44, sgn * (b - 2.4))
+        obox(buf, q[0], q[1], s["yaw"], 9.0, 3.0, deck, deck + 2.8, "t_matte", T("c8501c"))
+    c = at(-half * 0.78, -b * 0.45)                                 # 굴뚝
+    obox(buf, c[0], c[1], s["yaw"], 9.0, 6.0, deck, deck + 9.5, "t_matte", T("27384f"), hull=True)
+    for k in range(9):                                              # 갑판 위 환기구
+        c = at(-half * 0.6 + k * half * 0.14, (b * 0.55) * (1 if k % 2 else -1))
+        obox(buf, c[0], c[1], s["yaw"], 3.0, 2.2, deck, deck + 2.4, "t_metal", T("c8ccca"))
+    x0, x1 = -half * 0.62, -half * 0.62 + 9.0                       # 옆문과 램프
+    sill = Z_WATER + 5.2
+    reach = b + s["gap"] + 12.0
+    land = s["quay_z"] + 0.05
+    side(x0, x1, 1, sill, sill + 6.5, "t_matte", T("0e1114"), off=0.06)
+    for x in (x0 + 0.3, x1 - 0.3):                                  # 램프를 매단 와이어
+        p, q = at(x, b + 0.1), at(x, reach - 2.0)
+        buf.quads([[(*p, sill + 6.3), (*q, land + 0.1), (*q, land + 0.25), (*p, sill + 6.45)],
+                   [(*q, land + 0.1), (*p, sill + 6.3), (*p, sill + 6.45), (*q, land + 0.25)]], "t_metal", T("3a3f44"))
+    top = [(*at(x0, b), sill), (*at(x1, b), sill), (*at(x1, reach), land), (*at(x0, reach), land)]
+    low = [(x, y, z - 0.35) for x, y, z in top]
+    buf.quads([top, low[::-1]], "t_metal", T("8d9499"))
+    for i in range(4):
+        j = (i + 1) % 4
+        buf.quads([[low[i], low[j], top[j], top[i]]], "t_metal", T("70777c"))
+    buf.hulls.append(np.array(top + low))
+
+
+def build_yard(a, G, R):
+    """선적부두: 안벽, 자동차 운반선, 야적장 주차 칸과 세워 둔 차. 칸 자리는 layout.json 의 yard."""
+    import yard as Y
+    yard = _yard_layout()
+    rng = np.random.default_rng(31)
+    q0, q1 = (np.asarray(q, float) for q in yard["quay"]["line"])
+    u = (q1 - q0) / np.linalg.norm(q1 - q0)
+    out = np.array([u[1], -u[0]])
+    n = int(np.linalg.norm(q1 - q0) // 6.0)
+    inner = q0 + np.outer(np.linspace(0.0, 1.0, n), q1 - q0) - out * yard["quay"]["strip"]
+    top = float(G.z(inner[:, 0], inner[:, 1]).max()) + 0.08
+
+    port = K.Buf()                                                  # 안벽과 배
+    poly = [q0 + out * 1.2, q1 + out * 1.2, q1 - out * yard["quay"]["strip"], q0 - out * yard["quay"]["strip"]]
+    port.prism(poly, Z_WATER - 5.0, top, "g_hard", "g_hard", T("8b8a85"), T("90908b"), base=Z_WATER)
+    port.hulls.append(np.array([(*p, z) for p in poly for z in (Z_WATER - 5.0, top)]))
+    yaw = math.degrees(math.atan2(u[1], u[0]))
+    for d in np.arange(6.0, np.linalg.norm(q1 - q0) - 3.0, 12.0):
+        c = q0 + u * d + out * 1.45                                 # 방충재
+        obox(port, c[0], c[1], yaw, 1.2, 0.5, Z_WATER + 0.4, top - 0.3, "t_matte", T("17191b"))
+        if int(d) % 24 == 6:                                        # 계선주
+            c = q0 + u * d - out * 0.9
+            obox(port, c[0], c[1], yaw, 0.55, 0.55, top, top + 0.6, "t_matte", T("2b2f33"), hull=True)
+    for s in yard["ships"]:
+        _ship(port, dict(s, gap=Y.SHIP["gap"], quay_z=top))
+    port.into(a.part("port"))
+
+    rows = list(Y.slots(yard))
+    xy = np.array([(r[5], r[6]) for r in rows])
+    ang = np.radians([r[7] for r in rows])
+    fw, sd = np.c_[np.cos(ang), np.sin(ang)], np.c_[-np.sin(ang), np.cos(ang)]
+    w, p = yard["slot"]["width"] / 2, yard["slot"]["pitch"] / 2
+    corner = np.stack([xy - sd * w - fw * p, xy + sd * w - fw * p, xy + sd * w + fw * p, xy - sd * w + fw * p], axis=1)
+    cz = G.z(corner[..., 0].ravel(), corner[..., 1].ravel()).reshape(-1, 4) + 0.06
+    k = np.array([r[4] for r in rows], float)
+    uv = np.stack([np.c_[np.ones(len(k)), k - 1], np.c_[np.zeros(len(k)), k - 1], np.c_[np.zeros(len(k)), k], np.c_[np.ones(len(k)), k]], axis=1)
+    cars = K.Buf()                                                  # 주차선이 그려진 바닥
+    base = np.arange(len(rows))[:, None] * 4
+    cars.add(np.dstack([corner, cz[..., None]]).reshape(-1, 3), (0, 0, 1), uv.reshape(-1, 2),
+             np.concatenate([base + (0, 2, 1), base + (0, 3, 2)]), "g_park", T("6c6c6a"))
+
+    # 다른 공장에서 나온 차 (EV 공장용 띠는 비워 둔다)
+    tmpl = _car(True)
+    lamp = K.Buf()                                                  # 앞뒤가 구분되게 전조등과 후미등 띠
+    lamp.quads([[(2.356, -0.8, 0.58), (2.356, 0.8, 0.58), (2.356, 0.8, 0.70), (2.356, -0.8, 0.70)]], "t_gloss", (0.86, 0.87, 0.84))
+    lamp.quads([[(-2.356, 0.8, 0.84), (-2.356, -0.8, 0.84), (-2.356, -0.8, 0.94), (-2.356, 0.8, 0.94)]], "t_gloss", (0.42, 0.02, 0.02))
+    tmpl.add(lamp.mesh())
+    fill, flip = {}, {}
+    put = []
+    col_of = defaultdict(list)
+    for i, r in enumerate(rows):
+        if r[8] == "static":
+            col_of[(r[1], r[2], r[3])].append(i)
+    for (zone, band, _), idx in col_of.items():
+        f = fill.setdefault((zone, band), rng.uniform(0.72, 0.98))
+        flip.setdefault((zone, band), rng.choice((0.0, 180.0)))
+        m = int(round(len(idx) * min(1.0, f + rng.uniform(-0.12, 0.12))))
+        if rng.random() < 0.04:
+            m = 0
+        if m:
+            put.append(idx[:m])
+    sel = np.concatenate(put)
+    z = G.z(xy[sel, 0], xy[sel, 1]) + 0.08
+    yaw_c = np.array([rows[i][7] + flip[(rows[i][1], rows[i][2])] for i in sel])
+    cols = np.array([T(pick(rng, CAR_COLORS)) for _ in sel])
+    scale = np.c_[rng.uniform(0.94, 1.08, len(sel)), np.ones(len(sel)), rng.uniform(0.95, 1.18, len(sel))]
+    cars.inst(tmpl, np.c_[xy[sel], z], yaw_c, scale, cols)
+    for idx in put:                                                 # 한 열에 붙어 선 차들은 충돌체 하나로 묶는다
+        c0, c1 = xy[idx[0]] - fw[idx[0]] * 2.6, xy[idx[-1]] + fw[idx[-1]] * 2.6
+        s_ = sd[idx[0]] * 1.0
+        zz = G.z(xy[idx, 0], xy[idx, 1])
+        cars.hulls.append(np.array([(*q, h) for q in (c0 - s_, c0 + s_, c1 + s_, c1 - s_) for h in (float(zz.min()) + 0.3, float(zz.max()) + 1.6)]))
+    cars.into(a.part("yard"))
+    print("    야적장 칸", len(rows), "세워 둔 차", len(sel))
+
+
 def built_mask(L, data):
     """가까운 격자에 그린 건물과 탱크 자리."""
     g = L.near
@@ -1154,4 +1306,5 @@ def assets():
     built = built_mask(L, data)
     build_green(a, G, R, data, built)
     build_cars(a, G, R, data, built)
+    build_yard(a, G, R)
     return [a]

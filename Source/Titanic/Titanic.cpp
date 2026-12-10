@@ -1,7 +1,9 @@
 #include "Titanic.h"
 
 #include "Engine/World.h"
+#include "Containers/Ticker.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/CoreMisc.h"
 #include "Modules/ModuleManager.h"
 #include "TwinFactory.h"
 
@@ -64,6 +66,126 @@ FAutoConsoleCommandWithWorldAndArgs GCmdVerify(
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
 	{
 		WithFactory(World, [](ATwinFactory& F) { F.Verify(); });
+	}));
+
+// 차량 기록을 끝까지 흘려 보고 스스로 점검한다: 임시 자동 주차를 켜고 시각을 건너뛴 뒤, 주차된 차 몇 대를 배에 싣고 내보낸다.
+struct FVehicleLogTest
+{
+	TWeakObjectPtr<UWorld> World;
+	double Advance = 4.0 * 3600.0;
+	bool bQuit = false;
+	int32 Step = 0;
+
+	bool Tick(float)
+	{
+		ATwinFactory* Factory = ATwinFactory::Find(World.Get());
+		if (!Factory || Factory->GetVehicleLog().Vehicles().empty())
+		{
+			return World.IsValid();                         // 공장이 준비될 때까지 기다린다
+		}
+		if (Step++ == 0)
+		{
+			Factory->bAutoPark = true;
+			Factory->SetSimTime(Factory->GetSimTime() + Advance);
+			return true;
+		}
+		if (Step < 4)
+		{
+			return true;                                    // 건너뛴 시각까지 기록이 따라오게 몇 프레임 둔다
+		}
+		const Twin::FVehicleLog& Log = Factory->GetVehicleLog();
+		TArray<FString> Parked;
+		for (const Twin::FVehicleRecord& Record : Log.Vehicles())
+		{
+			if (Record.State == Twin::EVehicleState::Parked && Parked.Num() < 10)
+			{
+				Parked.Add(UTF8_TO_TCHAR(Record.Vin.c_str()));
+			}
+		}
+		int32 Loaded = 0;
+		for (const FString& Vin : Parked)
+		{
+			Loaded += Factory->LoadVehicle(Vin, TEXT("S1")) ? 1 : 0;
+		}
+		int32 Counts[6] = {0, 0, 0, 0, 0, 0};
+		for (const Twin::FVehicleRecord& Record : Log.Vehicles())
+		{
+			++Counts[static_cast<int32>(Record.State)];
+		}
+		std::string Report;
+		const int32 Bad = Log.Check(Report);
+		const bool bSaved = Factory->ExportVehicleLog(FString());
+		UE_LOG(LogTitanic, Display, TEXT("차량 기록 점검: 차량 %d대 (라인 %d, 완성 %d, 이송 %d, 주차 %d, 선적 %d), 사건 %d건, 선적 시험 %d / %d대, 어긋남 %d건, 내보내기 %s"),
+			static_cast<int32>(Log.Vehicles().size()), Counts[0], Counts[1], Counts[2], Counts[3], Counts[5], static_cast<int32>(Log.Events().size()),
+			Loaded, Parked.Num(), Bad, bSaved ? TEXT("성공") : TEXT("실패"));
+		if (Bad > 0)
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("%s"), UTF8_TO_TCHAR(Report.c_str()));
+		}
+		if (bQuit)
+		{
+			FPlatformMisc::RequestExit(false);
+		}
+		return false;
+	}
+};
+
+FAutoConsoleCommandWithWorldAndArgs GCmdVehicles(
+	TEXT("Titanic.Vehicles"),
+	TEXT("차량 기록. export [폴더] | status | autopark 0|1 | park VIN 칸 | unpark VIN | load VIN 배 | test [초] [quit]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : TEXT("status");
+		if (Verb == TEXT("test"))
+		{
+			TSharedRef<FVehicleLogTest> Test = MakeShared<FVehicleLogTest>();
+			Test->World = World;
+			for (int32 I = 1; I < Args.Num(); ++I)
+			{
+				if (Args[I] == TEXT("quit"))
+				{
+					Test->bQuit = true;
+				}
+				else if (FCString::Atod(*Args[I]) > 0.0)
+				{
+					Test->Advance = FCString::Atod(*Args[I]);
+				}
+			}
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Test](float DeltaTime) { return Test->Tick(DeltaTime); }));
+			return;
+		}
+		WithFactory(World, [&Args, &Verb](ATwinFactory& F)
+		{
+			bool bOk = true;
+			if (Verb == TEXT("export"))
+			{
+				bOk = F.ExportVehicleLog(Args.Num() > 1 ? Args[1] : FString());
+			}
+			else if (Verb == TEXT("autopark") && Args.Num() > 1)
+			{
+				F.bAutoPark = FCString::Atoi(*Args[1]) != 0;
+			}
+			else if (Verb == TEXT("park") && Args.Num() > 2)
+			{
+				bOk = F.ParkVehicle(Args[1], Args[2]);
+			}
+			else if (Verb == TEXT("unpark") && Args.Num() > 1)
+			{
+				bOk = F.UnparkVehicle(Args[1]);
+			}
+			else if (Verb == TEXT("load") && Args.Num() > 2)
+			{
+				bOk = F.LoadVehicle(Args[1], Args[2]);
+			}
+			const Twin::FVehicleLog& Log = F.GetVehicleLog();
+			int32 Parked = 0;
+			for (const Twin::FYardSlot& Slot : Log.Slots())
+			{
+				Parked += Slot.Vehicle >= 0 ? 1 : 0;
+			}
+			UE_LOG(LogTitanic, Display, TEXT("차량 기록 %s: 차량 %d대, 사건 %d건, 주차 %d / %d칸, 자동 주차 %s"), bOk ? TEXT("") : TEXT("(요청 실패)"),
+				static_cast<int32>(Log.Vehicles().size()), static_cast<int32>(Log.Events().size()), Parked, Log.NumSimSlots(), F.bAutoPark ? TEXT("켬") : TEXT("끔"));
+		});
 	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdPause(

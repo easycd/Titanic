@@ -46,6 +46,7 @@
 - 지도의 구내 도로 한 구간(1동 남쪽)이 건물 에이프런에 걸쳐 있어 7 m 남쪽으로 옮겼다.
 - 울산대교는 주탑 간격 1,150 m, 주탑 높이 203 m 의 현수교로 만들었다. 상판 높이(수면 위 64 m)는 추정이다.
 - 풀, 숲, 물결, 창, 골강판, 차선 같은 무늬는 텍스처 없이 재질 셰이더가 그린다(`Source/TitanicEditor/TwinDetailShader.h`, 번호는 `materials.py`의 `DETAIL`).
+- 수출 선적부두의 안벽과 자동차 운반선 2척, 야적장 주차 칸과 세워 둔 차량은 `Tools/layout/yard.py`가 정한 배치대로 만든다. 지도에는 주차 칸이 그려져 있지 않아 위성 사진에서 읽은 윤곽을 같은 크기의 칸으로 채웠다. 자세한 것은 [야적장과 차량 기록](yard.md).
 - 지면은 굴곡에 맞춰 나눈 기둥 모양 충돌체로 덮고, 건물·탱크·교각·나무 줄기·가까운 주차 차량도 하나씩 충돌체가 있다. 물은 수면 바로 아래(0.4 m)에 걸리는 판을 둔다.
 
 자료 출처: 지도는 © OpenStreetMap contributors (ODbL, <https://www.openstreetmap.org/copyright>), 고도는 Terrain Tiles (AWS Open Data, <https://registry.opendata.aws/terrain-tiles/>). `python Tools/geo/build.py`가 두 자료를 다시 받아 `ulsan.json.gz`를 갱신한다. 평소에는 돌릴 필요가 없다.
