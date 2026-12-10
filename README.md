@@ -28,3 +28,142 @@
 - Unreal Engine 5.8, Visual Studio 2022 (C++ 게임 개발 워크로드)
 - Git LFS (`git lfs install` 후 클론)
 - 모델과 배치를 다시 만들 때만: Python 3.10 이상(numpy, scipy, pillow), C 컴파일러(gcc 또는 Visual Studio의 MSVC)
+
+## 협업 규칙
+
+여러 명이 같은 저장소를 쓰므로 아래 규칙을 지킨다. 언리얼 에셋은 병합이 안 되기 때문에 특히 "같은 파일을 동시에 고치지 않는다"가 가장 중요하다.
+
+### 처음 설정
+
+```
+git lfs install
+git clone https://github.com/easycd/titanic
+git config user.name "GitHub 아이디"
+git config user.email "GitHub에 등록한 메일"
+```
+
+클론 뒤 `git lfs ls-files`로 GLB와 uasset이 LFS로 받아졌는지 확인한다.
+
+### 작업 나누기
+
+1. 시작하기 전에 GitHub Issues에 할 일을 올리고 본인을 담당자로 지정한다. 같은 영역을 맡은 사람이 있으면 먼저 이야기한다.
+2. 이슈 하나에 브랜치 하나, PR 하나를 원칙으로 한다.
+
+### 브랜치
+
+- `main`은 언제 받아도 빌드되고 플레이되는 상태로 둔다. `main`에 직접 push하지 않고 PR로만 넣는다.
+- 작업 브랜치 이름은 `종류/이슈번호-영문요약`으로 짓는다.
+
+| 종류 | 용도 | 예 |
+| --- | --- | --- |
+| `feat` | 기능 추가 (C++, 블루프린트, UI) | `feat/12-fire-alarm` |
+| `fix` | 버그 수정 | `fix/15-door-carrier-collision` |
+| `model` | 3D 모델 추가·수정 | `model/18-forklift` |
+| `layout` | 배치·로봇 프로그램 변경 | `layout/21-trim-line-gap` |
+| `level` | 레벨 편집, 조명, 연출 | `level/24-evac-signs` |
+| `docs` | 문서 | `docs/27-setup-guide` |
+
+- 작업이 하루를 넘기면 `main`을 자주 받아 merge한다. 바이너리 파일이 섞여 있으니 rebase나 강제 push는 하지 않는다.
+- 병합된 브랜치는 지운다.
+
+### 커밋 메시지
+
+기존 이력처럼 한국어로, 무엇을 바꿨는지 한두 문장으로 쓴다. 마침표 없이 끝내도 된다.
+
+```
+작업자 모델 다시 제작. 손가락 있는 장갑, 안전화, 반사띠 조끼 추가
+트림 1공정 도어 캐리어와 로봇 R80 간섭 수정
+```
+
+- 한 커밋에는 한 가지 변경만 넣는다.
+- 생성 스크립트를 고쳤으면 스크립트와 다시 만든 결과물(GLB, json, uasset)을 같은 커밋에 넣는다.
+- "수정", "update"처럼 내용을 알 수 없는 메시지는 쓰지 않는다.
+
+### PR
+
+- 제목은 커밋 메시지 규칙을 따른다. 본문 첫 줄에 `close #이슈번호`를 적는다.
+- 본문에는 바꾼 것, 확인한 것(아래 "올리기 전 확인" 결과), 화면이 바뀌었으면 스크린샷을 넣는다.
+- 한 명 이상 승인을 받은 뒤 작성자가 Squash merge 한다.
+- 리뷰어는 하루 안에 확인한다. 바이너리 변경은 diff가 안 보이니 브랜치를 받아 에디터에서 직접 열어 본다.
+
+### 언리얼 에셋 (.uasset, .umap)
+
+바이너리라 두 사람이 같은 파일을 고치면 한쪽 작업은 버려야 한다.
+
+- 이미 있는 에셋이나 레벨을 고치기 전에 잠근다. 다 고치고 PR이 병합되면 푼다.
+
+```
+git lfs lock Content/Maps/Factory.umap     # 잠그기
+git lfs locks                              # 누가 무엇을 잠갔는지 보기
+git lfs unlock Content/Maps/Factory.umap   # 풀기
+```
+
+- 남이 잠근 파일은 고치지 않는다. 급하면 잠근 사람에게 먼저 말한다.
+- 레벨 작업은 `Content/Maps/Work/이름_주제.umap` 서브레벨에서 하고, 완성되면 `Factory` 레벨에 스트리밍으로 붙인다. `Factory.umap`을 여러 명이 동시에 잡지 않기 위해서다.
+- 에셋 이동·이름 변경은 탐색기가 아니라 에디터 콘텐츠 브라우저에서 하고, 폴더 우클릭 "Fix Up Redirectors"를 실행한 뒤 커밋한다.
+- 에디터를 닫은 상태에서 pull 한다. 열어 둔 채로 받으면 에셋이 덮어써지지 않거나 깨질 수 있다.
+
+### 직접 고치면 안 되는 파일
+
+아래 파일은 스크립트나 `Titanic.Build`가 만든다. 손으로 고치면 다음에 다시 만들 때 사라진다. 원본 스크립트를 고치고 다시 생성한다.
+
+| 생성물 | 만드는 곳 | 다시 만드는 방법 |
+| --- | --- | --- |
+| `SourceArt/Models/*.glb`, `Content/Data/assets.json`, `Docs/previews/` | `Tools/modeling/` | `python Tools/modeling/build.py [에셋 이름]` |
+| `Content/Data/layout.json`, `Docs/layout-plan.png` | `Tools/layout/` | `python Tools/layout/build.py` |
+| `Content/Meshes/SM_*`, `Content/Materials/` | `TwinBuilder.cpp` | 에디터 콘솔 `Titanic.Build meshes` |
+| `Factory.umap` 안의 `TwinGenerated` 태그 액터 | `TwinBuilder.cpp` | 에디터 콘솔 `Titanic.Build level` |
+
+`Factory` 레벨에 직접 놓은 액터(태그 없는 것)는 `Titanic.Build level`을 돌려도 남는다.
+
+### 새로 만드는 에셋
+
+자동 생성 폴더(`Content/Meshes`, `Content/Materials`)와 섞이지 않게 아래 폴더에 둔다.
+
+| 폴더 | 내용 |
+| --- | --- |
+| `Content/Blueprints/` | 블루프린트 |
+| `Content/UI/` | 위젯 |
+| `Content/Art/` | 직접 만든 메시, 텍스처, 재질 |
+| `Content/Effects/` | 나이아가라 (화재, 연기, 침수 등) |
+| `Content/Audio/` | 사운드 |
+| `Content/Maps/Work/` | 개인 작업용 서브레벨 |
+
+이름은 영문으로 짓고 종류별 접두사를 붙인다.
+
+| 접두사 | 종류 | 접두사 | 종류 |
+| --- | --- | --- | --- |
+| `BP_` | 블루프린트 | `T_` | 텍스처 |
+| `WBP_` | 위젯 블루프린트 | `NS_` | 나이아가라 시스템 |
+| `SM_` | 스태틱 메시 | `SK_` | 스켈레탈 메시 |
+| `M_` | 재질 | `MI_` | 재질 인스턴스 |
+| `SFX_` | 사운드 | `DT_` | 데이터 테이블 |
+
+### C++
+
+- Unreal 코딩 표준을 따른다. 이 프로젝트 클래스에는 `Twin` 접두사를 붙인다 (`ATwinUnit`, `FTwinBuilder`).
+- `Source/Titanic/Core/`에는 엔진 헤더를 넣지 않는다. 파이썬 검사 도구와 같이 엔진 없이 빌드돼야 한다.
+- 주석은 한국어로, 코드만 봐서는 알 수 없는 이유를 적는다.
+- `Development Editor` 빌드에서 새 경고가 나오지 않게 한다.
+
+### 좌표와 단위
+
+- 모든 물체 위치의 기준은 `Tools/layout/`이다. 레벨에서 설비나 로봇을 손으로 옮기지 말고 배치 스크립트를 고친다.
+- 배치 데이터는 m, 오른손 좌표(+Y 북쪽)이고 언리얼은 cm, 왼손 좌표라 Y 부호가 반대다. 변환은 `TwinData.h`의 `ToPoint`로 한다.
+
+### 올리기 전 확인
+
+바꾼 범위에 맞는 검사를 돌리고 결과를 PR 본문에 적는다.
+
+| 바꾼 것 | 확인 |
+| --- | --- |
+| 배치, 로봇 프로그램, 모델 | `python Tools/check/collide.py` 간섭 0건 |
+| `Source/Titanic/Core/` | `python Tools/check/core_test/compare.py` 차이 없음 |
+| C++, 에셋, 레벨 | 에디터 빌드 성공, 플레이 후 콘솔 `Titanic.Verify` 어긋남 0건 |
+| 화면에 보이는 것 | 바뀐 곳 스크린샷 첨부 |
+
+### 하지 않는 것
+
+- `Binaries/`, `Intermediate/`, `Saved/`, `DerivedDataCache/` 커밋 (`.gitignore`에 있음)
+- `main`에 강제 push, 남의 브랜치에 강제 push
+- 100MB가 넘는 파일을 LFS 밖에서 커밋. 새 바이너리 확장자가 생기면 `.gitattributes`에 먼저 추가한다.
