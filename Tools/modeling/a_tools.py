@@ -154,8 +154,8 @@ def seat_gripper():
     for sy in (-0.2, 0.2):                                 # 패들을 여닫는 실린더
         p.add(M.cyl(0.022, 0.24, "aluminum", seg=10, axis="y", at=(0.60, sy, 0.03)), hull=False)
     for sy in (-0.33, 0.33):
-        p.add(M.box(tip - 0.66, 0.02, 0.10, DARK, 0.004, at=((tip + 0.66) / 2, sy, 0.03)))
-        p.add(M.box(tip - 0.70, 0.006, 0.08, PAD, at=((tip + 0.66) / 2, sy * 0.965, 0.03)), hull=False)
+        p.add(M.box(tip - 0.66, 0.02, 0.08, DARK, 0.004, at=((tip + 0.66) / 2, sy, 0.04)))
+        p.add(M.box(tip - 0.70, 0.006, 0.06, PAD, at=((tip + 0.66) / 2, sy * 0.965, 0.04)), hull=False)
     return a
 
 

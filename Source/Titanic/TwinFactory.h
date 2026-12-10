@@ -80,12 +80,15 @@ private:
 		double ScaleZ = 1.0;
 		bool bVisible = true;
 		bool bPlaced = false;
+		int32 CarPart = INDEX_NONE;                        // 차량 밖에 있는 차체 부품이면, 차량 묶음 안에서 같은 부품의 순번
+		bool bPainted = false;
 	};
 
 	void SpawnUnits();
 	void Apply(bool bExact = true);                        // bExact 가 아니면 화면에서 안 보일 만큼의 이동은 건너뛴다
 	int32 VerifyFrame(double Time, bool bStatics, int32& Checked, int32& Traced);
 	UStaticMesh* FindMesh(const FString& MeshName);
+	void PaintLikeCar(int32 Slot);                         // 이 부품을 받을 차량의 색으로 칠한다
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ATwinUnit>> Units;                   // 묶음 번호 순서, 고정물 자리는 비어 있다
@@ -98,6 +101,7 @@ private:
 	Twin::FEvacuation Evacuation;
 	TArray<FSlotView> Views;                               // 슬롯 번호 순서
 	TArray<Twin::FMat4> Roots;
+	TArray<int32> Cars;                                    // 차량 묶음 번호
 	double SimTime = 0.0;
 	double EvacuationTime = 0.0;
 	double EvaluateMs = 0.0, ApplyMs = 0.0;

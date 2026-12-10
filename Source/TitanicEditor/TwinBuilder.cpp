@@ -26,10 +26,13 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionAppendVector.h"
 #include "Materials/MaterialExpressionComponentMask.h"
+#include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionOneMinus.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
+#include "Materials/MaterialExpressionVertexColor.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "MeshDescription.h"
 #include "Misc/PackageName.h"
@@ -154,15 +157,26 @@ UMaterial* FTwinBuilder::PaintMaterial()
 {
 	const FString Name = TEXT("M_TwinPaint");
 	const FString PackageName = TEXT("/Game/Materials/") + Name;
-	if (UMaterial* Existing = LoadExisting<UMaterial>(PackageName, Name))
+	UMaterial* Mat = LoadExisting<UMaterial>(PackageName, Name);
+	if (Mat)
 	{
-		return Existing;
+		for (const UMaterialExpression* Expression : Mat->GetExpressions())
+		{
+			if (Expression && Expression->IsA<UMaterialExpressionVertexColor>())
+			{
+				return Mat;
+			}
+		}
+		UMaterialEditingLibrary::DeleteAllMaterialExpressions(Mat);   // 차체 색 입력이 없는 예전 그래프
 	}
-
-	UPackage* Package = CreatePackage(*PackageName);
-	UMaterialFactoryNew* Factory = NewObject<UMaterialFactoryNew>();
-	UMaterial* Mat = CastChecked<UMaterial>(Factory->FactoryCreateNew(
-		UMaterial::StaticClass(), Package, *Name, RF_Public | RF_Standalone, nullptr, GWarn));
+	else
+	{
+		UMaterialFactoryNew* Factory = NewObject<UMaterialFactoryNew>();
+		Mat = CastChecked<UMaterial>(Factory->FactoryCreateNew(
+			UMaterial::StaticClass(), CreatePackage(*PackageName), *Name, RF_Public | RF_Standalone, nullptr, GWarn));
+		FAssetRegistryModule::AssetCreated(Mat);
+	}
+	UPackage* Package = Mat->GetOutermost();
 
 	const auto Channel = [Mat](int32 Coordinate, bool bFirst, int32 Y)
 	{
@@ -186,7 +200,43 @@ UMaterial* FTwinBuilder::PaintMaterial()
 		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionAppendVector::StaticClass(), -500, 0));
 	UMaterialEditingLibrary::ConnectMaterialExpressions(RG, FString(), Color, TEXT("A"));
 	UMaterialEditingLibrary::ConnectMaterialExpressions(Channel(2, true, 150), FString(), Color, TEXT("B"));
-	UMaterialEditingLibrary::ConnectMaterialProperty(Color, FString(), MP_BaseColor);
+
+	// 차체 도장면은 정점 색 R 이 0 이다. 컴포넌트가 커스텀 프리미티브 데이터로 색을 주면 그 색으로 바뀐다.
+	// 0~2 번이 색, 3 번이 1 이면 적용. 주지 않으면 0 이라 메시에 담긴 색 그대로다.
+	UMaterialExpressionVertexColor* Vertex = CastChecked<UMaterialExpressionVertexColor>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionVertexColor::StaticClass(), -900, 800));
+	UMaterialExpressionComponentMask* VertexR = CastChecked<UMaterialExpressionComponentMask>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionComponentMask::StaticClass(), -700, 800));
+	VertexR->R = true;
+	VertexR->G = false;
+	VertexR->B = false;
+	VertexR->A = false;
+	UMaterialEditingLibrary::ConnectMaterialExpressions(Vertex, FString(), VertexR, FString());
+	UMaterialExpressionOneMinus* Painted = CastChecked<UMaterialExpressionOneMinus>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionOneMinus::StaticClass(), -550, 800));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(VertexR, FString(), Painted, FString());
+	UMaterialExpressionVectorParameter* CarPaint = CastChecked<UMaterialExpressionVectorParameter>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionVectorParameter::StaticClass(), -900, 1000));
+	CarPaint->ParameterName = TEXT("CarPaint");
+	CarPaint->DefaultValue = FLinearColor(0.0f, 0.0f, 0.0f, 0.0f);
+	CarPaint->bUseCustomPrimitiveData = true;
+	CarPaint->PrimitiveDataIndex = 0;
+	UMaterialExpressionScalarParameter* CarPaintOn = CastChecked<UMaterialExpressionScalarParameter>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionScalarParameter::StaticClass(), -900, 1200));
+	CarPaintOn->ParameterName = TEXT("CarPaintOn");
+	CarPaintOn->DefaultValue = 0.0f;
+	CarPaintOn->bUseCustomPrimitiveData = true;
+	CarPaintOn->PrimitiveDataIndex = 3;
+	UMaterialExpressionMultiply* Amount = CastChecked<UMaterialExpressionMultiply>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionMultiply::StaticClass(), -400, 900));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(Painted, FString(), Amount, TEXT("A"));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(CarPaintOn, FString(), Amount, TEXT("B"));
+	UMaterialExpressionLinearInterpolate* Base = CastChecked<UMaterialExpressionLinearInterpolate>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionLinearInterpolate::StaticClass(), -250, 0));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(Color, FString(), Base, TEXT("A"));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(CarPaint, FString(), Base, TEXT("B"));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(Amount, FString(), Base, TEXT("Alpha"));
+	UMaterialEditingLibrary::ConnectMaterialProperty(Base, FString(), MP_BaseColor);
 	UMaterialEditingLibrary::ConnectMaterialProperty(Channel(2, false, 300), FString(), MP_Metallic);
 	UMaterialEditingLibrary::ConnectMaterialProperty(Channel(3, true, 450), FString(), MP_Roughness);
 
@@ -197,7 +247,6 @@ UMaterial* FTwinBuilder::PaintMaterial()
 	UMaterialEditingLibrary::ConnectMaterialProperty(Glow, FString(), MP_EmissiveColor);
 	UMaterialEditingLibrary::RecompileMaterial(Mat);
 
-	FAssetRegistryModule::AssetCreated(Mat);
 	Package->MarkPackageDirty();
 	Touched.AddUnique(Package);
 	return Mat;
@@ -299,6 +348,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 			SlotNames[Group] = SlotName;
 		}
 
+		const bool bCarPaint = Source.Name == TEXT("car_paint");   // 차량마다 색을 바꿀 수 있는 면
 		Corners.Reset(Prim.Positions.Num());
 		for (int32 I = 0; I < Prim.Positions.Num(); ++I)
 		{
@@ -310,7 +360,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 			UVs.Set(Corner, 1, FVector2f(Source.Color.R, Source.Color.G));
 			UVs.Set(Corner, 2, FVector2f(Source.Color.B, Source.Metallic));
 			UVs.Set(Corner, 3, FVector2f(Source.Roughness, Source.Emissive));
-			Colors[Corner] = FVector4f(1.0f, 1.0f, 1.0f, 1.0f);
+			Colors[Corner] = FVector4f(bCarPaint ? 0.0f : 1.0f, 1.0f, 1.0f, 1.0f);
 			Corners.Add(Corner);
 		}
 		for (int32 I = 0; I + 2 < Prim.Indices.Num(); I += 3)

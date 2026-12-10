@@ -24,13 +24,17 @@ DOOR_SLOT = dict(rear=0.75, front=-0.75)
 DOOR_ORIGIN_Z = 0.45
 
 # 차량 좌표의 부품 기준점
-HEADLINER = dict(z=1.62, width=0.96, t=0.02)   # 패널 중심 높이, 폭, 두께. A 필러 사이를 지날 수 있는 폭이다
-HEADLINER_FLANGE = (0.845, 0.0, HEADLINER["z"] - HEADLINER["t"] / 2 - 0.0025 + 0.3625)
-FEM_FLANGE = (2.68, 0.0, 1.25)
+X_DOOR = dict(front=(0.87, -0.26), rear=(-0.26, -1.345))    # 도어의 앞끝과 뒤끝
+X_DASH = 0.96               # 크래시패드 앞끝 (차 중심선)
+X_SEAT = dict(front=0.03, second=-0.75, third=-1.82)
+# 헤드라이닝 패널의 중심 높이, 폭, 두께, 중심 x, 길이. 폭은 A 필러 사이를 지날 수 있는 값이다
+HEADLINER = dict(z=1.62, width=0.96, t=0.02, x=-1.02, length=2.38)
+HEADLINER_FLANGE = (HEADLINER["x"] + 1.78, 0.0, HEADLINER["z"] - HEADLINER["t"] / 2 - 0.0025 + 0.3625)
+FEM_FLANGE = (2.70, 0.0, 1.25)
 GLASS_PRESENT = 0.5         # 유리 로봇이 실러 로봇에게 유리를 내미는 위치 (로봇 대기 위치 기준, 라인 방향)
 GLASS = dict(
-    front=dict(center=(0.743, 0.0, 1.462), n=(0.535, 0.0, 0.845), up=(-0.845, 0.0, 0.535)),
-    rear=dict(center=(-2.472, 0.0, 1.445), n=(-0.809, 0.0, 0.588), up=(0.588, 0.0, 0.809)),
+    front=dict(center=(0.578, 0.0, 1.508), n=(0.470, 0.0, 0.883), up=(-0.883, 0.0, 0.470)),
+    rear=dict(center=(-2.48, 0.0, 1.51), n=(-0.799, 0.0, 0.601), up=(0.601, 0.0, 0.799)),
 )
 
 
@@ -99,7 +103,7 @@ def door_task(c):
     remove = c.r["station"][0] == "T"
     s = c.s
     name = f"gv90_door_{'f' if front else 'r'}{'l' if s > 0 else 'r'}"
-    xd = 0.475 if front else -0.62125
+    xd = sum(X_DOOR["front" if front else "rear"]) / 2
     door = xf((xd, s * 0.95, 0.75))
     grip = pose((xd, s * (0.95 + 0.058 + TCP["door_gripper"]), 0.75), (0, -s, 0))
     part = inv(grip) @ door
@@ -136,7 +140,7 @@ def pin_task(c):
     front = c.r["station"] in ("T02", "F09")
     remove = c.r["station"][0] == "T"
     s = c.s
-    xh = 1.05 if front else -0.10
+    xh = X_DOOR["front" if front else "rear"][0]
     # FOH 의 프런트 핀 로봇은 행거 기둥과 도어 사이에 서서 거의 옆에서 들어간다
     a = unit((-0.25, -s * 0.97, 0.0)) if front and not remove else unit((-0.6, -s * 0.8, 0.0))
 
@@ -186,16 +190,18 @@ def sealer_task(c):
     mc = Ctx(mate, c.veh)
     glass_c = mc.point(GLASS_PRESENT, 3.9, mate["z"] + 1.0)
     inner = glass_c + mc.far * 0.02
-    w, h = (0.50, 0.20) if c.r["station"] == "T12" else (0.45, 0.17)
+    # 유리는 좌우로 휘어 있어, 가운데에서 du 만큼 벗어나면 bow * du² 만큼 안쪽으로 다가온다
+    w, h, bow = (0.50, 0.20, 0.17) if c.r["station"] == "T12" else (0.45, 0.17, 0.14)
 
     def at(du, dv):
-        return pose(inner + mc.far * TCP["sealer_gun"] + mc.down * du + np.array([0, 0, dv]), -mc.far)
+        return pose(inner + mc.far * (TCP["sealer_gun"] + bow * du * du) + mc.down * du + np.array([0, 0, dv]), -mc.far)
 
     back = shift(at(-w, -h), dx=-0.20, local=True)
     home = (mc.side_angle(downstream=True),) + READY[1:]   # 유리 로봇이 거치대로 돌아가는 쪽을 비켜 선다
     p = c.program(home)
-    p.q(15, home).ptp(23, "world", back).lin(25, "world", at(-w, -h)).lin(29, "world", at(w, -h))
-    p.lin(33, "world", at(w, h)).lin(38, "world", at(-w, h)).lin(42, "world", at(-w, -h)).lin(44, "world", back)
+    p.q(15, home).ptp(23, "world", back).lin(25, "world", at(-w, -h)).lin(27, "world", at(0.0, -h)).lin(29, "world", at(w, -h))
+    p.lin(33, "world", at(w, h)).lin(35.5, "world", at(0.0, h)).lin(38, "world", at(-w, h)).lin(42, "world", at(-w, -h))
+    p.lin(44, "world", back)
     p.q(52, home)
     return p, None
 
@@ -221,14 +227,14 @@ def headliner_task(c):
     side = inv(c.base(0.0)) @ wait                        # 복귀하는 동안은 베이스 기준으로 움직인다
     p.lin(74, "base", side).hold(100).lin(106, "world", pick).hold(P.TAKT)        # 받침판이 하류 쪽에서 피더 밑으로 든다
     p.grab(110, "gv90_headliner", part, stage=stage, stage_from=62.0).release(P.T_PLACE_HEAD)
-    fixture = dict(asset="feeder_headliner", ref=(-0.935, 0.0, HEADLINER["z"]), half=1.4)
+    fixture = dict(asset="feeder_headliner", ref=(HEADLINER["x"], 0.0, HEADLINER["z"]), half=1.4)
     return p, fixture
 
 
 # ---------------------------------------------------------------- 크래시패드
 def crashpad_task(c):
     s = c.s
-    fin = pose((0.55, s * CRASHPAD_REACH, 1.0), (0, -s, 0))
+    fin = pose((X_DASH - 0.65, s * CRASHPAD_REACH, 1.0), (0, -s, 0))
     part = inv(fin)
     fwd = shift(fin, dz=0.05)
     inside = shift(fwd, dx=-0.40)
@@ -245,7 +251,7 @@ def crashpad_task(c):
     p.lin(56, "car", fin).hold(63).release(P.T_PLACE)
     p.lin(67, "car", shift(fin, dx=-0.40)).lin(78, "car", shift(pre, dz=-0.05))
     p.ptp(114, "world", pick_pre).hold(P.TAKT)
-    fixture = dict(asset="stand_crashpad", ref=(0.97, 0.0, 1.02), half=1.0)
+    fixture = dict(asset="stand_crashpad", ref=(X_DASH - 0.23, 0.0, 1.02), half=1.0)
     return p, fixture
 
 
@@ -253,7 +259,7 @@ def crashpad_task(c):
 def seat_task(c):
     s = c.s
     second = c.r["station"] == "F03"
-    x_fin, y_seat, x_in = (-0.78, 0.44, -0.62) if second else (0.22, 0.43, 0.40)
+    x_fin, y_seat, x_in = (X_SEAT["second"], 0.44, -0.63) if second else (X_SEAT["front"], 0.43, 0.21)
     name = "gv90_seat_second" if second else "gv90_seat_front"
     fin = pose((x_fin, s * (y_seat + SEAT_REACH), 0.42 + 0.17), (0, -s, 0))
     part = inv(fin) @ xf((x_fin, s * y_seat, 0.42))
@@ -298,7 +304,7 @@ def fem_task(c):
     p.lin(11, "world", pick_up).ptp(28, "car", pre_out).lin(44, "car", pre_c).lin(54, "car", fin).hold(66)
     p.release(P.T_PLACE)
     p.lin(70, "car", pre_c).lin(82, "car", pre_out).ptp(114, "world", pick_pre).hold(P.TAKT)
-    fixture = dict(asset="stand_fem", ref=(2.38, 0.0, 0.69), half=1.0)
+    fixture = dict(asset="stand_fem", ref=(2.40, 0.0, 0.69), half=1.0)
     return p, fixture
 
 
@@ -306,8 +312,9 @@ def fem_task(c):
 def wheel_task(c):
     s = c.s
     xw = math.copysign(E.XC, c.r["car_dx"])
-    wheel = xf((xw, s * P.TRACK_W / 2, P.WHEEL_R), rot("z", 0.0 if s > 0 else 180.0))
-    fin = pose((xw, s * (P.TRACK_W / 2 + 0.1425 + TCP["wheel_gripper"]), P.WHEEL_R), (0, -s, 0))
+    yw = (P.TRACK_F if xw > 0 else P.TRACK_R) / 2
+    wheel = xf((xw, s * yw, P.WHEEL_R), rot("z", 0.0 if s > 0 else 180.0))
+    fin = pose((xw, s * (yw + 0.1425 + TCP["wheel_gripper"]), P.WHEEL_R), (0, -s, 0))
     part = inv(fin) @ wheel
     pre = shift(fin, dy=s * 0.35)
     pick = pose(c.point(0.0, c.r["lateral"] + 1.75, P.Z_CH_LOW + P.WHEEL_R), c.far)

@@ -52,6 +52,30 @@ double PoseError(const Twin::FMat4& A, const Twin::FMat4& B)
 const double SkipPerMeter = 0.0004;
 const double SkipMax = 0.01;
 
+// GV90 의 유광 외장색 13종. 색 이름은 제네시스 발표를 따르고, 색 값은 이름과 사진을 보고 맞춘 것이다.
+// 라인에 들어오는 순서대로 돌아가며 쓴다. 옆 차와 대비되도록 밝은 색과 어두운 색을 번갈아 둔다.
+const TCHAR* const CarColors[] = {
+	TEXT("C9BDA6"),                                        // 세이셸 베이지
+	TEXT("17233B"),                                        // 소노란 네이비
+	TEXT("EEEDE8"),                                        // 우유니 화이트
+	TEXT("1F3A30"),                                        // 바에나 그린
+	TEXT("B8BCC0"),                                        // 세빌 실버
+	TEXT("4A1820"),                                        // 벨라 버건디
+	TEXT("6F7478"),                                        // 타우포 그레이
+	TEXT("1D3F7A"),                                        // 카프리 블루
+	TEXT("B08A84"),                                        // 자이푸르 로즈
+	TEXT("0D0E10"),                                        // 비크 블랙
+	TEXT("3D5A78"),                                        // 코모 블루
+	TEXT("55585B"),                                        // 마칼루 그레이
+	TEXT("2F4A3C"),                                        // 카디프 그린
+};
+
+FVector4 CarColor(int32 Car)
+{
+	const FLinearColor Color(FColor::FromHex(CarColors[Car % UE_ARRAY_COUNT(CarColors)]));
+	return FVector4(Color.R, Color.G, Color.B, 1.0);
+}
+
 // 충돌체 꼭짓점을 월드로 옮긴 상자 (cm)
 FBox CollisionBox(const UStaticMeshComponent* Component)
 {
@@ -228,6 +252,29 @@ void ATwinFactory::SpawnUnits()
 	Params.ObjectFlags |= RF_Transient;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
+	Cars.Reset();
+	TMap<FString, int32> CarParts;                         // 차량을 이루는 메시 이름과 차량 묶음 안에서의 순번
+	for (int32 G = 0; G < Units.Num(); ++G)
+	{
+		const Twin::FGroup& Group = Groups[static_cast<size_t>(G)];
+		if (Group.Kind != Twin::EGroupKind::Vehicle)
+		{
+			continue;
+		}
+		if (Cars.IsEmpty())
+		{
+			for (int32 K = 0; K < Group.NumSlots; ++K)
+			{
+				const FString MeshName = UTF8_TO_TCHAR(Scene.MeshName(Slots[static_cast<size_t>(Group.FirstSlot + K)]).c_str());
+				if (!CarParts.Contains(MeshName))
+				{
+					CarParts.Add(MeshName, K);
+				}
+			}
+		}
+		Cars.Add(G);
+	}
+
 	for (int32 G = 0; G < Units.Num(); ++G)
 	{
 		const Twin::FGroup& Group = Groups[static_cast<size_t>(G)];
@@ -235,6 +282,7 @@ void ATwinFactory::SpawnUnits()
 		{
 			continue;
 		}
+		const int32 Car = Cars.IndexOfByKey(G);
 		const FTransform RootTransform = TwinData::ToTransform(Frame.Roots[static_cast<size_t>(G)]);
 		ATwinUnit* Unit = GetWorld()->SpawnActor<ATwinUnit>(ATwinUnit::StaticClass(), RootTransform, Params);
 		if (!Unit)
@@ -252,8 +300,17 @@ void ATwinFactory::SpawnUnits()
 		for (int32 S = Group.FirstSlot; S < Group.FirstSlot + Group.NumSlots; ++S)
 		{
 			const Twin::FSlot& Slot = Slots[static_cast<size_t>(S)];
-			UStaticMesh* Mesh = FindMesh(UTF8_TO_TCHAR(Scene.MeshName(Slot).c_str()));
-			Views[S].Component = Unit->AddPart(UTF8_TO_TCHAR(Slot.Label.c_str()), Mesh);
+			const FString MeshName = UTF8_TO_TCHAR(Scene.MeshName(Slot).c_str());
+			UStaticMeshComponent* Part = Unit->AddPart(UTF8_TO_TCHAR(Slot.Label.c_str()), FindMesh(MeshName));
+			Views[S].Component = Part;
+			if (Car != INDEX_NONE)
+			{
+				Part->SetCustomPrimitiveDataVector4(0, CarColor(Car));
+			}
+			else if (const int32* Same = CarParts.Find(MeshName))
+			{
+				Views[S].CarPart = *Same;
+			}
 		}
 	}
 }
@@ -353,10 +410,16 @@ void ATwinFactory::Apply(bool bExact)
 				View.bVisible = State.bVisible;
 				Component->SetVisibility(State.bVisible);
 				Component->SetCollisionEnabled(State.bVisible ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+				View.bPainted = false;
 			}
 			if (!State.bVisible)
 			{
 				continue;
+			}
+			if (View.CarPart != INDEX_NONE && !View.bPainted)
+			{
+				PaintLikeCar(S);
+				View.bPainted = true;
 			}
 			const Twin::FMat4 Local = Inverse * State.World;
 			if (!View.bPlaced || State.ScaleZ != View.ScaleZ
@@ -371,9 +434,45 @@ void ATwinFactory::Apply(bool bExact)
 	}
 }
 
+void ATwinFactory::PaintLikeCar(int32 Slot)
+{
+	// 로봇이나 캐리어가 든 도어, 범퍼 같은 부품은 그것을 받을 차의 색이어야 한다.
+	// 그 부품이 아직 안 달린 차량 중 가장 가까운 차가 받을 차다. 보이기 시작할 때 한 번 정한다.
+	const std::vector<Twin::FGroup>& Groups = Scene.Groups();
+	const Twin::FMat4& World = Frame.Slots[static_cast<size_t>(Slot)].World;
+	int32 Best = INDEX_NONE;
+	double BestScore = TNumericLimits<double>::Max();
+	for (int32 Car = 0; Car < Cars.Num(); ++Car)
+	{
+		const int32 G = Cars[Car];
+		const Twin::FMat4& Root = Frame.Roots[static_cast<size_t>(G)];
+		double Score = FMath::Square(Root.M[0][3] - World.M[0][3]) + FMath::Square(Root.M[1][3] - World.M[1][3])
+			+ FMath::Square(Root.M[2][3] - World.M[2][3]);
+		const int32 Same = Groups[static_cast<size_t>(G)].FirstSlot + Views[Slot].CarPart;
+		if (Frame.Slots[static_cast<size_t>(Same)].bVisible)
+		{
+			Score += 1e9;                                   // 이미 달린 차는 다른 후보가 없을 때만
+		}
+		if (Score < BestScore)
+		{
+			BestScore = Score;
+			Best = Car;
+		}
+	}
+	UStaticMeshComponent* Component = Views[Slot].Component.Get();
+	if (Component && Best != INDEX_NONE)
+	{
+		Component->SetCustomPrimitiveDataVector4(0, CarColor(Best));
+	}
+}
+
 void ATwinFactory::SetSimTime(double Seconds)
 {
 	SimTime = Seconds;
+	for (FSlotView& View : Views)
+	{
+		View.bPainted = false;                              // 시각을 건너뛰면 받을 차가 달라진다
+	}
 	if (Evacuation.IsActive())
 	{
 		EndEvacuation();
@@ -529,6 +628,10 @@ int32 ATwinFactory::Verify()
 
 	SimTime = Saved;
 	Scene.Evaluate(SimTime, Frame, false);
+	for (FSlotView& View : Views)
+	{
+		View.bPainted = false;
+	}
 	Apply();
 	if (bWasEvacuating)
 	{

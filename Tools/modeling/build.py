@@ -60,12 +60,17 @@ def main():
         for fn in os.listdir(OUT_PREVIEW):
             if fn.endswith(".png") and fn[:-4] not in table:
                 os.remove(os.path.join(OUT_PREVIEW, fn))
-    if not filters:                                        # 검사와 미리보기에서 다시 쓰는 캐시
-        import pickle
-        cache = os.path.join(ROOT, "Intermediate", "modeling")
-        os.makedirs(cache, exist_ok=True)
-        with open(os.path.join(cache, "assets.pkl"), "wb") as f:
-            pickle.dump({a.name: a for a in assets}, f)
+    import pickle                                          # 검사와 미리보기에서 다시 쓰는 캐시
+    cache = os.path.join(ROOT, "Intermediate", "modeling")
+    os.makedirs(cache, exist_ok=True)
+    path = os.path.join(cache, "assets.pkl")
+    cached = {}
+    if filters and os.path.exists(path):                   # 일부만 다시 만들 때도 캐시가 낡지 않게 갈아 끼운다
+        with open(path, "rb") as f:
+            cached = pickle.load(f)
+    cached.update({a.name: a for a in assets})
+    with open(path, "wb") as f:
+        pickle.dump(cached, f)
 
 
 if __name__ == "__main__":

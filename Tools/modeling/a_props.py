@@ -277,7 +277,7 @@ def _deck(p, lx, ly, holes, depth=0.30):
 
 
 def _wheel_spots():
-    return [(sx * V.XC, sy * P.TRACK_W / 2) for sx in (-1, 1) for sy in (-1, 1)]
+    return [(sx * V.XC, sy * (P.TRACK_F if sx > 0 else P.TRACK_R) / 2) for sx in (-1, 1) for sy in (-1, 1)]
 
 
 def _console(p, x, y):
