@@ -43,7 +43,7 @@ PALETTE = {
     "roof_metal": ("c5c9cc", 0.6, 0.5),
     "wood": ("b08a57", 0.0, 0.8),
     "cardboard": ("b7925e", 0.0, 0.85),
-    "car_paint": ("e8e8e4", 0.5, 0.25),
+    "car_paint": ("dcd6c8", 0.5, 0.28),
     "car_underbody": ("2a2c2f", 0.2, 0.7),
     "car_trim": ("1a1b1d", 0.0, 0.5),
     "car_gloss_black": ("0b0c0e", 0.3, 0.12),
