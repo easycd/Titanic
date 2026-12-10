@@ -26,9 +26,22 @@
 
 ## 개발 환경
 
-- Unreal Engine 5.8, Visual Studio 2022 (C++ 게임 개발 워크로드)
+- Unreal Engine 5.8 (5.8.x면 된다)
 - Git LFS (`git lfs install` 후 클론)
+- C++를 고칠 때만: Visual Studio 2022 또는 2026, "C++를 사용한 게임 개발" 워크로드, MSVC v14.44 이상, Windows 11 SDK(10.0.26100)
 - 모델과 배치를 다시 만들 때만: Python 3.10 이상(numpy, scipy, pillow), C 컴파일러(gcc 또는 Visual Studio의 MSVC)
+
+### 컴파일된 모듈
+
+`Binaries/Win64`의 `UnrealEditor-Titanic.dll`, `UnrealEditor-TitanicEditor.dll`, `UnrealEditor.modules`는 저장소에 들어 있다. 언리얼 5.8이면 Visual Studio 없이 `Titanic.uproject`를 바로 열 수 있다.
+
+- "Titanic could not be compiled" 창이 뜨면 위 세 파일이 최신 `main`과 같은지, 엔진이 5.8인지 확인한다.
+- `Source/`를 고친 사람은 에디터에서 빌드한 뒤 위 세 파일을 같은 커밋에 넣는다. 빠뜨리면 다른 팀원이 열 때 다시 컴파일하라는 창이 뜬다.
+- 직접 컴파일할 때 오류 내용은 아래 명령으로 볼 수 있다. 엔진 경로는 설치 위치에 맞춘다.
+
+```
+"C:\Program Files\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat" TitanicEditor Win64 Development -Project="%CD%\Titanic.uproject" -WaitMutex
+```
 
 ## 협업 규칙
 
