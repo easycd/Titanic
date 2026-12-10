@@ -11,13 +11,23 @@
 *.xcworkspace
 
 # Unreal 빌드 산출물
-Binaries/
+Binaries/*
+!Binaries/Win64/
+Binaries/Win64/*
+!Binaries/Win64/UnrealEditor-Titanic.dll
+!Binaries/Win64/UnrealEditor-TitanicEditor.dll
+!Binaries/Win64/UnrealEditor.modules
 Build/*
 !Build/**/*.ico
 DerivedDataCache/
 Intermediate/
 Saved/
-Plugins/**/Binaries/
+Plugins/**/Binaries/*
+!Binaries/Win64/
+Binaries/Win64/*
+!Binaries/Win64/UnrealEditor-Titanic.dll
+!Binaries/Win64/UnrealEditor-TitanicEditor.dll
+!Binaries/Win64/UnrealEditor.modules
 Plugins/**/Intermediate/
 
 # 기타
