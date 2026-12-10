@@ -19,6 +19,7 @@ from scipy.spatial import Delaunay, cKDTree
 import mesh as M
 import siteland as SL
 import sitekit as K
+import siteship
 from asset import Asset
 from materials import tint as T
 
@@ -1125,73 +1126,6 @@ def _yard_layout():
         return json.load(f)["yard"]
 
 
-def _ship(buf, s):
-    """자동차 운반선. 상자 모양 선체에 뱃머리 선교, 뒤쪽 굴뚝, 안벽으로 내린 옆문 램프. 선사 표시는 넣지 않는다."""
-    a = math.radians(s["yaw"])
-    u, w = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])   # 배 앞쪽, 안벽 쪽
-    o = np.array([s["x"], s["y"]])
-    half, b = s["length"] / 2, s["beam"] / 2
-    at = lambda x, y: o + u * x + w * y
-    plan = [(-half, -b), (half * 0.62, -b), (half * 0.84, -b * 0.74), (half * 0.95, -b * 0.40), (half, 0.0),
-            (half * 0.95, b * 0.40), (half * 0.84, b * 0.74), (half * 0.62, b), (-half, b)]
-    poly = [at(x, y) for x, y in plan]
-    deck = Z_WATER + 31.0
-    for z0, z1, col in ((Z_WATER - 2.5, Z_WATER + 1.0, "6b2a24"), (Z_WATER + 1.0, Z_WATER + 12.0, "1e3350"), (Z_WATER + 12.0, deck, "e6e8e6")):
-        buf.prism(poly, z0, z1, "t_matte", "t_matte", T(col), T("5d7f68"), base=Z_WATER)
-    buf.hulls.append(np.array([(*at(x, y), z) for x in (-half, half * 0.62) for y in (-b, b) for z in (Z_WATER - 2.5, deck)]))
-    buf.hulls.append(np.array([(*at(x, y), z) for x, y in ((half * 0.62, -b), (half * 0.62, b), (half, 0.0)) for z in (Z_WATER - 2.5, deck)]))
-    def side(xa, xb, sgn, z0, z1, mat, col, off=0.04):              # 뱃전에 붙이는 판. 바깥을 보게 감는 방향을 맞춘다
-        p, q = at(xa, sgn * (b + off)), at(xb, sgn * (b + off))
-        if sgn > 0:
-            p, q = q, p
-        buf.quads([[(*p, z0), (*q, z0), (*q, z1), (*p, z1)]], mat, col)
-
-    for sgn in (1, -1):
-        for k in range(15):                                         # 화물 갑판 환기구 두 줄
-            x = -half + 10.0 + k * (half * 1.5 / 15)
-            side(x, x + 5.0, sgn, deck - 5.4, deck - 3.8, "t_matte", T("23282c"))
-            if k % 2 == 0:
-                side(x + 1.0, x + 4.0, sgn, deck - 12.6, deck - 11.4, "t_matte", T("23282c"))
-        side(-half, half * 0.62, sgn, Z_WATER + 11.7, Z_WATER + 12.3, "t_matte", T("c9ccc8"))   # 흘수 위 흰 띠
-    c = at(half * 0.70, 0.0)                                        # 선교
-    obox(buf, c[0], c[1], s["yaw"], 16.0, s["beam"] + 5.0, deck, deck + 5.6, "t_matte", T("eceeed"), hull=True)
-    for sgn in (1, -1):
-        q0, q1 = at(half * 0.70 + 8.02, -sgn * (b + 2.0)), at(half * 0.70 + 8.02, sgn * (b + 2.0))
-        if sgn > 0:
-            buf.quads([[(*q0, deck + 3.0), (*q1, deck + 3.0), (*q1, deck + 4.6), (*q0, deck + 4.6)]], "b_glass", T("6f8794"))
-    for sgn in (1, -1):                                             # 선교 옆 창
-        p, q = at(half * 0.70 - 7.6, sgn * (b + 2.52)), at(half * 0.70 + 7.6, sgn * (b + 2.52))
-        if sgn > 0:
-            p, q = q, p
-        buf.quads([[(*p, deck + 3.0), (*q, deck + 3.0), (*q, deck + 4.6), (*p, deck + 4.6)]], "b_glass", T("6f8794"))
-    obox(buf, c[0], c[1], s["yaw"], 0.9, 0.9, deck + 5.6, deck + 15.0, "t_metal", T("d9dcda"))           # 마스트
-    obox(buf, c[0], c[1], s["yaw"], 0.5, 9.0, deck + 11.6, deck + 12.0, "t_metal", T("d9dcda"))
-    for sgn in (1, -1):                                             # 구명정
-        q = at(half * 0.44, sgn * (b - 2.4))
-        obox(buf, q[0], q[1], s["yaw"], 9.0, 3.0, deck, deck + 2.8, "t_matte", T("c8501c"))
-    c = at(-half * 0.78, -b * 0.45)                                 # 굴뚝
-    obox(buf, c[0], c[1], s["yaw"], 9.0, 6.0, deck, deck + 9.5, "t_matte", T("27384f"), hull=True)
-    for k in range(9):                                              # 갑판 위 환기구
-        c = at(-half * 0.6 + k * half * 0.14, (b * 0.55) * (1 if k % 2 else -1))
-        obox(buf, c[0], c[1], s["yaw"], 3.0, 2.2, deck, deck + 2.4, "t_metal", T("c8ccca"))
-    x0, x1 = -half * 0.62, -half * 0.62 + 9.0                       # 옆문과 램프
-    sill = Z_WATER + 5.2
-    reach = b + s["gap"] + 12.0
-    land = s["quay_z"] + 0.05
-    side(x0, x1, 1, sill, sill + 6.5, "t_matte", T("0e1114"), off=0.06)
-    for x in (x0 + 0.3, x1 - 0.3):                                  # 램프를 매단 와이어
-        p, q = at(x, b + 0.1), at(x, reach - 2.0)
-        buf.quads([[(*p, sill + 6.3), (*q, land + 0.1), (*q, land + 0.25), (*p, sill + 6.45)],
-                   [(*q, land + 0.1), (*p, sill + 6.3), (*p, sill + 6.45), (*q, land + 0.25)]], "t_metal", T("3a3f44"))
-    top = [(*at(x0, b), sill), (*at(x1, b), sill), (*at(x1, reach), land), (*at(x0, reach), land)]
-    low = [(x, y, z - 0.35) for x, y, z in top]
-    buf.quads([top, low[::-1]], "t_metal", T("8d9499"))
-    for i in range(4):
-        j = (i + 1) % 4
-        buf.quads([[low[i], low[j], top[j], top[i]]], "t_metal", T("70777c"))
-    buf.hulls.append(np.array(top + low))
-
-
 def build_yard(a, G, R):
     """선적부두: 안벽, 자동차 운반선, 야적장 주차 칸과 세워 둔 차. 칸 자리는 layout.json 의 yard."""
     import yard as Y
@@ -1216,7 +1150,8 @@ def build_yard(a, G, R):
             c = q0 + u * d - out * 0.9
             obox(port, c[0], c[1], yaw, 0.55, 0.55, top, top + 0.6, "t_matte", T("2b2f33"), hull=True)
     for s in yard["ships"]:
-        _ship(port, dict(s, gap=Y.SHIP["gap"], quay_z=top))
+        left = np.array([-math.sin(math.radians(s["yaw"])), math.cos(math.radians(s["yaw"]))])
+        siteship.build(port, s, Z_WATER, top, Y.SHIP["gap"], -1 if float(left @ out) > 0 else 1)
     port.into(a.part("port"))
 
     rows = list(Y.slots(yard))

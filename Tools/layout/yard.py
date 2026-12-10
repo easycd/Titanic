@@ -36,7 +36,8 @@ SIM_BANDS = {"B": (1, 2, 3)}        # EV 공장 차량에 비워 두는 띠. 나
 
 QUAY = [(3023.5, -264.7), (3911.8, -452.9)]          # 안벽선 (지도의 해안선)
 SHIP = dict(length=200.0, beam=32.3, gap=3.0)        # 6,500대급 자동차 운반선. 안벽에서 gap 만큼 띄운다
-BERTHS = [("S1", 125.0), ("S2", 395.0)]              # 안벽선 시작점에서 배 중심까지의 거리. 사진에 접안해 있던 두 자리
+# 안벽선 시작점에서 배 중심까지의 거리(사진에 접안해 있던 두 자리)와 선체 도색
+BERTHS = [("S1", 125.0, "glovis"), ("S2", 395.0, "eukor")]
 GATE = (3347.4, -144.0)                              # EV 공장에서 오는 구내 도로가 야적장에 닿는 곳
 ROUTE_FROM = (954.8, 14.0)                           # EV 공장 3동 동쪽
 
@@ -161,11 +162,11 @@ def ships():
     q0, q1 = np.asarray(QUAY[0]), np.asarray(QUAY[1])
     u = (q1 - q0) / np.linalg.norm(q1 - q0)
     out = np.array([u[1], -u[0]])                                           # 물 쪽
-    yaw = math.degrees(math.atan2(u[1], u[0]))
+    yaw = math.degrees(math.atan2(-u[1], -u[0]))                            # 뱃머리를 상류로 두고 우현을 안벽에 댄다
     res = []
-    for sid, along in BERTHS:
+    for sid, along, livery in BERTHS:
         c = q0 + u * along + out * (SHIP["gap"] + SHIP["beam"] / 2)
-        res.append(dict(id=sid, x=round(float(c[0]), 2), y=round(float(c[1]), 2), yaw=round(yaw, 3), length=SHIP["length"], beam=SHIP["beam"]))
+        res.append(dict(id=sid, x=round(float(c[0]), 2), y=round(float(c[1]), 2), yaw=round(yaw, 3), length=SHIP["length"], beam=SHIP["beam"], livery=livery))
     return res
 
 
