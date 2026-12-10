@@ -465,6 +465,23 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	Settings.bGenerateLightmapUVs = false;                 // 조명은 전부 동적이다
 	Settings.bUseFullPrecisionUVs = true;                  // 색과 m 단위 UV 를 그대로 싣는다
 	Settings.bBuildReversedIndexBuffer = false;
+	if (MeshName.StartsWith(TEXT("gv90_yard")))
+	{
+		// 야적장에는 같은 차가 수천 대 선다. 가까운 차만 원래 모델로 그리고 먼 차는 엔진이 줄인 단계로 그린다.
+		static const float Percent[] = {1.0f, 0.3f, 0.08f, 0.02f};
+		static const float Screen[] = {1.0f, 0.3f, 0.1f, 0.035f};
+		const int32 NumLods = UE_ARRAY_COUNT(Percent);
+		const FMeshBuildSettings Base = Settings;
+		Mesh->SetNumSourceModels(NumLods);
+		Mesh->SetAutoComputeLODScreenSize(false);
+		for (int32 Lod = 0; Lod < NumLods; ++Lod)
+		{
+			FStaticMeshSourceModel& Model = Mesh->GetSourceModel(Lod);
+			Model.BuildSettings = Base;
+			Model.ReductionSettings.PercentTriangles = Percent[Lod];
+			Model.ScreenSize.Default = Screen[Lod];
+		}
+	}
 	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
 	Mesh->CommitMeshDescription(0, UStaticMesh::FCommitMeshDescriptionParams());
 	Mesh->SetStaticMaterials(StaticMaterials);

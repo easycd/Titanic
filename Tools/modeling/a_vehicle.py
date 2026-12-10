@@ -955,43 +955,25 @@ def vehicle_assets():
     return out
 
 
-def yard_car():
-    """야적장에 수백 대씩 세우는 GV90. 같은 차체를 한 단계 덜 나눈 겉면 한 장이고 실내와 하부는 없다."""
-    verts, polys, tags = _split(1)
+def yard_car(parts):
+    """야적장에 세우는 GV90. 라인에서 조립하는 구성품을 다 붙인 모습 그대로 한 덩어리로 합친 것이다.
 
-    def mat_of(t):
-        key = t.split("#")[0].split(":")[0]
-        if ":glass" in t or key in ("windshield", "glass_rear", "glass_qtr"):
-            return "glass_dark"
-        if key.startswith("door"):
-            return _door_mat(t)
-        if key.startswith("bumper"):
-            return "car_trim" if ":low" in t else "car_paint"
-        return "car_paint" if key == "fem" else _body_mat(t)
-
-    keep = [(p, t) for p, t in zip(polys, tags) if "#in" not in t]
-    m = M.from_polys(verts, [k[0] for k in keep], crease=35.0, mats=[mat_of(k[1]) for k in keep])
+    라인을 나온 차와 같은 차여야 하므로 따로 만들지 않는다. 수백 대를 세워도 되도록 먼 차는 엔진이 단순화한 단계(LOD)로 그린다.
+    """
+    by_name = {a.name: a for a in parts}
+    car = by_name["gv90"]
+    m = M.Mesh()
+    for c in car.meta["components"]:
+        piece = by_name[c["asset"]].parts[0].mesh.copy()
+        piece.turn(*c["rpy"])
+        piece.move(*c["pos"])
+        m.add(piece)
     lo, hi = m.bounds()
-    m.add(M.box(hi[0] - lo[0] - 1.5, hi[1] - lo[1] - 0.5, 0.03, "car_underbody", at=((lo[0] + hi[0]) / 2, 0, 0.27)))
-    sk = Skin(verts, polys, tags)
-    for x, half in ((XC, P.TRACK_F / 2), (-XC, P.TRACK_R / 2)):
-        for sy in (-1, 1):
-            m.add(M.cyl(P.WHEEL_R, 0.285, "tire", seg=16, axis="y", at=(x, sy * half, P.WHEEL_R), bevel=0.02))
-            m.add(M.cyl(P.RIM_R, 0.02, "aluminum", seg=12, axis="y", at=(x, sy * (half + 0.135), P.WHEEL_R)))
-            m.add(M.cyl(0.10, 0.03, "car_gloss_black", seg=8, axis="y", at=(x, sy * (half + 0.14), P.WHEEL_R)))
-    for x0, d, z0, mat in ((hi[0] + 1.0, -1.0, 0.80, "lamp_white"), (lo[0] - 1.0, 1.0, 0.94, "lamp_red")):   # 두 줄 램프: 겉면을 따라 붙인다
-        for sy in (-1, 1):
-            for dz in (0.0, 0.075):
-                hit = [sk.cast((x0, sy * y, z0 + dz), (d, 0.0, 0.0)) for y in (0.42, 0.56, 0.70, 0.82)]
-                pts = [h[0] for h in hit if h is not None]
-                for a_, b_ in zip(pts[:-1], pts[1:]):
-                    ln = float(np.hypot(b_[0] - a_[0], b_[1] - a_[1]))
-                    seg = M.box(0.03, ln + 0.01, 0.026, mat).turn(yaw=math.degrees(math.atan2(b_[1] - a_[1], b_[0] - a_[0])) - 90.0)
-                    m.add(seg.move((a_[0] + b_[0]) / 2 - d * 0.004, (a_[1] + b_[1]) / 2, z0 + dz))
     a = Asset("gv90_yard", kind="vehicle")
     p = a.part()
     p.add(m, hull=False)
-    p.hull_box(hi[0] - lo[0], hi[1] - lo[1], 0.84, at=((lo[0] + hi[0]) / 2, 0, 0.70))
+    width = 2 * P.CAR_HALF_W + 0.027                       # 차체 폭. 사이드미러는 충돌체 밖으로 조금 나온다
+    p.hull_box(hi[0] - lo[0], width, 0.84, at=((lo[0] + hi[0]) / 2, 0, 0.70))
     p.hull_box(3.50, 1.80, hi[2] - 1.12, at=(-0.70, 0, (hi[2] + 1.12) / 2))
     return a
 
@@ -1002,5 +984,5 @@ _CACHE = []
 def assets():
     if not _CACHE:
         _CACHE.extend(vehicle_assets())
-        _CACHE.append(yard_car())
+        _CACHE.append(yard_car(_CACHE))
     return _CACHE
