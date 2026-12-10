@@ -40,15 +40,20 @@ class Mesh:
         self.tri = np.zeros((0, 3), int)
         self.mat = []
         self.hull_pts = None      # 충돌체를 메시와 다르게 줄 때의 점들 (asset.Part.add 가 쓴다)
+        self.col = None           # 정점별 색 배율 (선형 RGB). 없으면 재질 색 그대로
 
     def copy(self):
         m = Mesh()
         m.v, m.n, m.uv, m.tri, m.mat = self.v.copy(), self.n.copy(), self.uv.copy(), self.tri.copy(), list(self.mat)
+        m.col = None if self.col is None else self.col.copy()
         m.hull_pts = None if self.hull_pts is None else self.hull_pts.copy()
         return m
 
     def add(self, other):
         off = len(self.v)
+        if self.col is not None or other.col is not None:
+            mine = np.ones((len(self.v), 3)) if self.col is None else self.col
+            self.col = np.vstack([mine, np.ones((len(other.v), 3)) if other.col is None else other.col])
         self.v = np.vstack([self.v, other.v])
         self.n = np.vstack([self.n, other.n])
         self.uv = np.vstack([self.uv, other.uv])

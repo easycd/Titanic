@@ -7,6 +7,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Editor.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
@@ -26,13 +27,17 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionAppendVector.h"
 #include "Materials/MaterialExpressionComponentMask.h"
+#include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionOneMinus.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
+#include "Materials/MaterialExpressionTime.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionVertexColor.h"
+#include "Materials/MaterialExpressionVertexNormalWS.h"
+#include "Materials/MaterialExpressionWorldPosition.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "MeshDescription.h"
 #include "Misc/PackageName.h"
@@ -42,6 +47,7 @@
 #include "StaticMeshAttributes.h"
 #include "Titanic.h"
 #include "TwinData.h"
+#include "TwinDetailShader.h"
 #include "TwinFactory.h"
 #include "TwinGlb.h"
 #include "UObject/Package.h"
@@ -152,7 +158,8 @@ UMaterial* FTwinBuilder::MasterMaterial(bool bTranslucent)
 }
 
 // 불투명 면은 메시마다 한 구역으로 합치고 색을 UV 에 싣는다. 구역 수가 그리기 호출 수라서 프레임에 바로 영향을 준다.
-//   UV1 = (R, G), UV2 = (B, 금속성), UV3 = (거칠기, 발광 세기)
+//   UV1 = (R, G), UV2 = (B, 금속성), UV3 = (거칠기, 발광 세기), UV4 = (표면 무늬 번호, 0)
+// 표면 무늬(풀밭, 물결, 창, 차선 등)는 TwinDetailShader.h 의 코드가 계산으로 그린다.
 UMaterial* FTwinBuilder::PaintMaterial()
 {
 	const FString Name = TEXT("M_TwinPaint");
@@ -162,12 +169,13 @@ UMaterial* FTwinBuilder::PaintMaterial()
 	{
 		for (const UMaterialExpression* Expression : Mat->GetExpressions())
 		{
-			if (Expression && Expression->IsA<UMaterialExpressionVertexColor>())
+			const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expression);
+			if (Custom && Custom->Code.StartsWith(TwinDetailVersion))
 			{
 				return Mat;
 			}
 		}
-		UMaterialEditingLibrary::DeleteAllMaterialExpressions(Mat);   // 차체 색 입력이 없는 예전 그래프
+		UMaterialEditingLibrary::DeleteAllMaterialExpressions(Mat);   // 예전 그래프
 	}
 	else
 	{
@@ -236,15 +244,50 @@ UMaterial* FTwinBuilder::PaintMaterial()
 	UMaterialEditingLibrary::ConnectMaterialExpressions(Color, FString(), Base, TEXT("A"));
 	UMaterialEditingLibrary::ConnectMaterialExpressions(CarPaint, FString(), Base, TEXT("B"));
 	UMaterialEditingLibrary::ConnectMaterialExpressions(Amount, FString(), Base, TEXT("Alpha"));
-	UMaterialEditingLibrary::ConnectMaterialProperty(Base, FString(), MP_BaseColor);
-	UMaterialEditingLibrary::ConnectMaterialProperty(Channel(2, false, 300), FString(), MP_Metallic);
-	UMaterialEditingLibrary::ConnectMaterialProperty(Channel(3, true, 450), FString(), MP_Roughness);
 
 	UMaterialExpressionMultiply* Glow = CastChecked<UMaterialExpressionMultiply>(
 		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionMultiply::StaticClass(), -250, 600));
 	UMaterialEditingLibrary::ConnectMaterialExpressions(Color, FString(), Glow, TEXT("A"));
 	UMaterialEditingLibrary::ConnectMaterialExpressions(Channel(3, false, 600), FString(), Glow, TEXT("B"));
-	UMaterialEditingLibrary::ConnectMaterialProperty(Glow, FString(), MP_EmissiveColor);
+
+	// 표면 무늬: UV4 에 담긴 번호에 따라 색, 거칠기, 법선을 바꾼다. 번호가 0 이면 그대로 통과한다.
+	UMaterialExpression* Kind = Channel(4, true, 1400);
+	UMaterialExpressionTextureCoordinate* UV0 = CastChecked<UMaterialExpressionTextureCoordinate>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionTextureCoordinate::StaticClass(), -550, 1600));
+	UV0->CoordinateIndex = 0;
+	UMaterialExpression* WorldPos = UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionWorldPosition::StaticClass(), -550, 1700);
+	UMaterialExpression* VertexNormal = UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionVertexNormalWS::StaticClass(), -550, 1800);
+	UMaterialExpression* Time = UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionTime::StaticClass(), -550, 1900);
+
+	UMaterialExpressionCustom* Detail = CastChecked<UMaterialExpressionCustom>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionCustom::StaticClass(), 0, 800));
+	Detail->Description = TEXT("TwinDetail");
+	Detail->Code = FString(TwinDetailVersion) + TEXT("\n") + TwinDetailCode;
+	Detail->OutputType = CMOT_Float3;
+	Detail->Inputs.Reset();
+	UMaterialExpression* Sources[] = {Base, Channel(2, false, 300), Channel(3, true, 450), Glow, Kind, WorldPos, UV0, VertexNormal, Time};
+	const TCHAR* Names[] = {TEXT("Base"), TEXT("Metal"), TEXT("Rough"), TEXT("Glow"), TEXT("Kind"), TEXT("WP"), TEXT("UV"), TEXT("VN"), TEXT("T")};
+	for (int32 I = 0; I < UE_ARRAY_COUNT(Names); ++I)
+	{
+		FCustomInput& Input = Detail->Inputs.AddDefaulted_GetRef();
+		Input.InputName = Names[I];
+		Input.Input.Connect(0, Sources[I]);
+	}
+	const TPair<const TCHAR*, ECustomMaterialOutputType> Outputs[] = {
+		{TEXT("OutRough"), CMOT_Float1}, {TEXT("OutMetal"), CMOT_Float1}, {TEXT("OutGlow"), CMOT_Float3}, {TEXT("OutNormal"), CMOT_Float3}};
+	for (const TPair<const TCHAR*, ECustomMaterialOutputType>& Pair : Outputs)
+	{
+		FCustomOutput& Output = Detail->AdditionalOutputs.AddDefaulted_GetRef();
+		Output.OutputName = Pair.Key;
+		Output.OutputType = Pair.Value;
+	}
+	Detail->RebuildOutputs();
+	Mat->bTangentSpaceNormal = false;                      // 법선은 월드 기준으로 내보낸다
+	UMaterialEditingLibrary::ConnectMaterialProperty(Detail, FString(), MP_BaseColor);
+	UMaterialEditingLibrary::ConnectMaterialProperty(Detail, TEXT("OutMetal"), MP_Metallic);
+	UMaterialEditingLibrary::ConnectMaterialProperty(Detail, TEXT("OutRough"), MP_Roughness);
+	UMaterialEditingLibrary::ConnectMaterialProperty(Detail, TEXT("OutGlow"), MP_EmissiveColor);
+	UMaterialEditingLibrary::ConnectMaterialProperty(Detail, TEXT("OutNormal"), MP_Normal);
 	UMaterialEditingLibrary::RecompileMaterial(Mat);
 
 	Package->MarkPackageDirty();
@@ -319,7 +362,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
 	TPolygonGroupAttributesRef<FName> SlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
 
-	UVs.SetNumChannels(4);
+	UVs.SetNumChannels(5);
 
 	TArray<FStaticMaterial> StaticMaterials;
 	TArray<FVertexInstanceID> Corners;
@@ -349,6 +392,8 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 		}
 
 		const bool bCarPaint = Source.Name == TEXT("car_paint");   // 차량마다 색을 바꿀 수 있는 면
+		const bool bTint = Prim.Tints.Num() == Prim.Positions.Num();
+		const float Detail = static_cast<float>(Source.Detail);
 		Corners.Reset(Prim.Positions.Num());
 		for (int32 I = 0; I < Prim.Positions.Num(); ++I)
 		{
@@ -357,9 +402,11 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 			const FVertexInstanceID Corner = Desc.CreateVertexInstance(Vertex);
 			Normals[Corner] = Prim.Normals[I];
 			UVs.Set(Corner, 0, Prim.UVs[I]);
-			UVs.Set(Corner, 1, FVector2f(Source.Color.R, Source.Color.G));
-			UVs.Set(Corner, 2, FVector2f(Source.Color.B, Source.Metallic));
+			const FVector3f Tint = bTint ? Prim.Tints[I] : FVector3f::OneVector;
+			UVs.Set(Corner, 1, FVector2f(Source.Color.R * Tint.X, Source.Color.G * Tint.Y));
+			UVs.Set(Corner, 2, FVector2f(Source.Color.B * Tint.Z, Source.Metallic));
 			UVs.Set(Corner, 3, FVector2f(Source.Roughness, Source.Emissive));
+			UVs.Set(Corner, 4, FVector2f(Detail, 0.0f));
 			Colors[Corner] = FVector4f(bCarPaint ? 0.0f : 1.0f, 1.0f, 1.0f, 1.0f);
 			Corners.Add(Corner);
 		}
@@ -385,6 +432,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	Settings.bUseMikkTSpace = true;
 	Settings.bRemoveDegenerates = true;
 	Settings.bGenerateLightmapUVs = false;                 // 조명은 전부 동적이다
+	Settings.bUseFullPrecisionUVs = true;                  // 색과 m 단위 UV 를 그대로 싣는다
 	Settings.bBuildReversedIndexBuffer = false;
 	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
 	Mesh->CommitMeshDescription(0, UStaticMesh::FCommitMeshDescriptionParams());
@@ -543,7 +591,7 @@ void FTwinBuilder::PlaceEnvironment(UWorld* World)
 
 	Tagged(World->SpawnActor<ATwinFactory>(ATwinFactory::StaticClass(), FTransform::Identity, Params), TEXT("TwinFactory"), TEXT("Twin"));
 
-	// 햇빛은 남쪽 높은 곳에서 들어온다. 남쪽이 -Y(공장) 라 언리얼에서는 +Y 쪽이다.
+	// 햇빛은 남쪽 높은 곳에서 들어온다. 실제 방위로 남쪽은 공장 좌표의 (+X, -Y) 쪽이고, 이른 오후의 해에 맞춘다.
 	// 조명 액터는 기본 회전이 있어서 스폰 변환에 넣으면 그 위에 겹친다. 방향은 스폰 뒤에 따로 준다.
 	if (ADirectionalLight* Sun = Tagged(World->SpawnActor<ADirectionalLight>(ADirectionalLight::StaticClass(),
 		FTransform(TwinData::ToPoint(SizeX * 0.5, SizeY * 0.5, 60.0)), Params), TEXT("Sun"), Folder))
@@ -560,6 +608,7 @@ void FTwinBuilder::PlaceEnvironment(UWorld* World)
 		Sky->GetLightComponent()->MarkRenderStateDirty();
 	}
 	Tagged(World->SpawnActor<ASkyAtmosphere>(ASkyAtmosphere::StaticClass(), FTransform::Identity, Params), TEXT("SkyAtmosphere"), Folder);
+	Tagged(World->SpawnActor<AVolumetricCloud>(AVolumetricCloud::StaticClass(), FTransform::Identity, Params), TEXT("Clouds"), Folder);
 	// 먼 산과 바다가 흐려지는 정도의 옅은 안개. 건물 안에는 끼지 않게 멀리서 시작한다.
 	if (AExponentialHeightFog* Fog = Tagged(World->SpawnActor<AExponentialHeightFog>(AExponentialHeightFog::StaticClass(),
 		FTransform(TwinData::ToPoint(SizeX * 0.5, SizeY * 0.5, 0.0)), Params), TEXT("Fog"), Folder))

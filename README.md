@@ -12,6 +12,7 @@
 | `Tools/layout/` | 라인 배치와 로봇 프로그램 정의. 모든 좌표의 기준 |
 | `Tools/modeling/` | 3D 모델 생성 스크립트 (파이썬, GLB 출력) |
 | `Tools/check/` | 간섭 검사, 미리보기 렌더, GLB 검증, C++ 코어 대조 |
+| `Tools/geo/` | 공장 주변의 실제 지도·지형 자료(OpenStreetMap, Terrain Tiles)를 공장 좌표로 정리한 것 |
 | `SourceArt/Models/` | 생성된 GLB 모델 (Git LFS) |
 | `Content/Data/` | 언리얼이 읽는 배치(`layout.json`)와 에셋 정보(`assets.json`) |
 | `Source/Titanic/` | 런타임 모듈. `Core/`는 엔진 없이도 빌드되는 장면 계산 코드 |

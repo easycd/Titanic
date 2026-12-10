@@ -101,6 +101,7 @@ bool LoadTwinGlb(const FString& Path, FTwinGlb& Out, FString& OutError)
 		Mat.Metallic = static_cast<float>(Pbr["metallicFactor"].AsNum(1.0));
 		Mat.Roughness = static_cast<float>(Pbr["roughnessFactor"].AsNum(1.0));
 		Mat.bTranslucent = JMat["alphaMode"].AsStr() == "BLEND";
+		Mat.Detail = JMat["extras"]["detail"].AsInt(0);
 		if (JMat.Has("emissiveFactor"))
 		{
 			Mat.Emissive = static_cast<float>(JMat["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"].AsNum(1.0));
@@ -130,6 +131,17 @@ bool LoadTwinGlb(const FString& Path, FTwinGlb& Out, FString& OutError)
 		Prim.Positions.SetNumUninitialized(Pos.Count);
 		Prim.Normals.SetNumUninitialized(Pos.Count);
 		Prim.UVs.SetNumUninitialized(Pos.Count);
+		if (Attr.Has("COLOR_0"))
+		{
+			const FGlbView Col = Accessor(Doc, Bytes, BinStart, BinSize, Attr["COLOR_0"].AsInt(-1), GlbFloat, "VEC3", 12);
+			if (!Col.Data || Col.Count != Pos.Count)
+			{
+				OutError = TEXT("정점 색 형식이 예상과 다릅니다");
+				return false;
+			}
+			Prim.Tints.SetNumUninitialized(Pos.Count);
+			FMemory::Memcpy(Prim.Tints.GetData(), Col.Data, static_cast<SIZE_T>(Pos.Count) * 12);
+		}
 		for (int32 I = 0; I < Pos.Count; ++I)
 		{
 			// glTF (x, y, z) 는 공장 좌표 (x, -z, y) 이고, 언리얼은 다시 y 를 뒤집어 (x, z, y) 가 된다. m 를 cm 로.

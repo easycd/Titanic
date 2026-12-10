@@ -8,6 +8,7 @@ import os
 
 import numpy as np
 
+import materials
 import mesh as M
 from asset import Asset
 
@@ -56,56 +57,7 @@ def _outline(p, rect, mat, w=0.10, z=0.004):
 
 
 # ---------------------------------------------------------------- 바닥
-APRON, ROAD_W = 14.0, 9.0                 # 건물 둘레 에이프런 폭, 구내 도로 폭
-SITE_OUT = APRON + 0.20 + ROAD_W + 0.18   # 건물에서 바깥 연석 끝까지. 그 밖은 a_site 가 맡는다
-
-
-def _ring(p, x0, y0, x1, y1, w, z0, z1, mat, hull=True):
-    """사각형 (x0, y0, x1, y1) 바깥을 폭 w 로 두르는 띠."""
-    for r in ((x0 - w, y0 - w, x1 + w, y0), (x0 - w, y1, x1 + w, y1 + w), (x0 - w, y0, x0, y1), (x1, y0, x1 + w, y1)):
-        _slab(p, r, z0, z1, mat, hull=hull)
-
-
-def _lamp_post(p, x, y, dx, dy, h=8.0, z=0.0):
-    p.add(M.cone(0.10, 0.06, h - z, "galvanized", seg=8, at=(x, y, (h + z) / 2)))
-    p.add(M.pipe([(x, y, h - 0.05), (x + dx * 0.4, y + dy * 0.4, h + 0.35), (x + dx * 1.6, y + dy * 1.6, h + 0.40)], 0.04,
-                 "galvanized", seg=6), hull=False)
-    p.add(B(0.5, 0.5, 0.10, "paint_grey", at=(x + dx * 1.7, y + dy * 1.7, h + 0.38)), hull=False)
-    p.add(B(0.36, 0.36, 0.02, "lamp_white", at=(x + dx * 1.7, y + dy * 1.7, h + 0.32)), hull=False)
-
-
-def _site(p, bx, by):
-    """에이프런 밖: 연석, 건물을 한 바퀴 도는 구내 도로와 차선, 가로등. 바깥 연석 너머는 a_site 가 만든다."""
-    x0, y0, x1, y1 = -APRON, -APRON, bx + APRON, by + APRON
-    _ring(p, x0, y0, x1, y1, 0.20, -0.60, 0.0, "concrete")                        # 연석
-    c = 0.20
-    _ring(p, x0 - c, y0 - c, x1 + c, y1 + c, ROAD_W, -0.60, -0.15, "asphalt")
-    m = c + ROAD_W / 2                                      # 중앙선
-    for r in ((x0 - m, y0 - m, x1 + m, y0 - m), (x0 - m, y1 + m, x1 + m, y1 + m)):
-        n = int((r[2] - r[0]) / 6.0)
-        for k in range(n):
-            xa = r[0] + 1.5 + k * 6.0
-            _slab(p, (xa, r[1] - 0.07, xa + 3.0, r[1] + 0.07), -0.149, -0.146, "line_yellow", hull=False)
-    for xc in (x0 - m, x1 + m):
-        n = int((y1 - y0 + 2 * m) / 6.0)
-        for k in range(n):
-            ya = y0 - m + 1.5 + k * 6.0
-            _slab(p, (xc - 0.07, ya, xc + 0.07, ya + 3.0), -0.149, -0.146, "line_yellow", hull=False)
-    for off in (c + 0.25, c + ROAD_W - 0.25):               # 가장자리 선
-        _ring(p, x0 - off, y0 - off, x1 + off, y1 + off, 0.12, -0.149, -0.146, "line_white", hull=False)
-    r0 = c + ROAD_W
-    gx0, gy0, gx1, gy1 = x0 - r0, y0 - r0, x1 + r0, y1 + r0
-    _ring(p, gx0, gy0, gx1, gy1, 0.18, -0.60, -0.03, "concrete")                  # 바깥 연석
-    xa = gx0 + 13.0
-    while xa < gx1 - 4.0:                                   # 가로등은 바깥 연석 안쪽에 선다
-        _lamp_post(p, xa, gy1 + 0.09, 0, -1, z=-0.03)
-        _lamp_post(p, xa, gy0 - 0.09, 0, 1, z=-0.03)
-        xa += 28.0
-    ya = gy0 + 15.0
-    while ya < gy1 - 6.0:
-        _lamp_post(p, gx0 - 0.09, ya, 1, 0, z=-0.03)
-        _lamp_post(p, gx1 + 0.09, ya, -1, 0, z=-0.03)
-        ya += 28.0
+APRON = 14.0                              # 건물 둘레 에이프런 폭. 그 밖은 a_site 가 맡는다
 
 
 def floor(L):
@@ -125,7 +77,6 @@ def floor(L):
               (-APRON, -t, -t, by + t), (bx + t, -t, bx + APRON, by + t)):
         _slab(p, r, -0.60, 0.0, "concrete")
     _slab(p, (-t, -t, bx + t, by + t), -0.90, -0.60, "concrete")                # 기초
-    _site(p, bx, by)
     for z in L["zones"]:
         kind = z["kind"]
         if kind == "walkway":
@@ -264,8 +215,11 @@ def roof(L):
             p.add(B(bx, 0.10, 0.14, "galvanized", at=(bx / 2, y, zr - 0.08)), hull=False)
         y += 4.5
     sky = [(s["x"] - s["w"] / 2, s["y"] - s["d"] / 2, s["x"] + s["w"] / 2, s["y"] + s["d"] / 2) for s in bd["skylights"]]
-    for r in tiles(-t, -t, bx + t, by + t, sky):
-        _slab(p, r, zr, zr + 0.15, "roof_metal")
+    for x0, y0, x1, y1 in tiles(-t, -t, bx + t, by + t, sky):
+        m = B(x1 - x0, y1 - y0, 0.15, "b_roof", at=((x0 + x1) / 2, (y0 + y1) / 2, zr + 0.075))
+        m.uv = m.v[:, :2].copy()                           # 지붕 골 무늬는 m 단위 UV 로 그린다. 색은 a_site 의 1동 지붕과 같다
+        m.col = np.tile(materials.tint("e2e4e6"), (len(m.v), 1))
+        p.add(m)
     for r in sky:
         _slab(p, r, zr + 0.05, zr + 0.10, "glass")
         _outline(p, (r[0] - 0.1, r[1] - 0.1, r[2] + 0.1, r[3] + 0.1), "galvanized", w=0.1, z=zr + 0.22)

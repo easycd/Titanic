@@ -40,7 +40,6 @@ PALETTE = {
     "line_red": ("c8201e", 0.0, 0.6),
     "panel_white": ("e4e6e3", 0.2, 0.6),
     "panel_grey": ("b4b8ba", 0.3, 0.6),
-    "roof_metal": ("c5c9cc", 0.6, 0.5),
     "wood": ("b08a57", 0.0, 0.8),
     "cardboard": ("b7925e", 0.0, 0.85),
     "car_paint": ("dcd6c8", 0.5, 0.10),
@@ -73,23 +72,47 @@ PALETTE = {
     "helmet": ("f4f4f2", 0.0, 0.4),
     "shoe": ("1b1b1d", 0.0, 0.7),
     "water": ("3b7ea8", 0.0, 0.05, 0.5),
-    "river_water": ("2b4d55", 0.0, 0.08),
-    "turf": ("4f6a3a", 0.0, 1.0),
-    "forest_floor": ("3a5230", 0.0, 1.0),
-    "riprap": ("7b7972", 0.0, 0.95),
-    "sand": ("b7a988", 0.0, 1.0),
-    "forest": ("2b4a2c", 0.0, 1.0),
-    "leaf_dark": ("2f5a31", 0.0, 0.9),
-    "leaf_light": ("5f8a3e", 0.0, 0.9),
-    "ground_grey": ("7f817f", 0.0, 0.95),
-    "ground_town": ("9a988f", 0.0, 0.95),
-    "roof_teal": ("3b8a90", 0.3, 0.55),
-    "wall_old": ("c4c8c6", 0.0, 0.8),
-    "apartment": ("e2e0d8", 0.0, 0.7),
-    "window_dark": ("27323d", 0.0, 0.25),
-    "bike_path": ("8a4b3d", 0.0, 0.9),
-    "ship_blue": ("1c3f73", 0.0, 0.5),
+    # 외부(a_site): 색은 정점별 배율로 주고, 무늬는 아래 DETAIL 번호에 따라 셰이더가 그린다
+    "g_soft": ("ffffff", 0.0, 1.0),
+    "g_canopy": ("ffffff", 0.0, 1.0),
+    "g_hard": ("ffffff", 0.0, 0.92),
+    "g_rock": ("ffffff", 0.0, 0.95),
+    "g_reed": ("ffffff", 0.0, 1.0),
+    "g_bare": ("ffffff", 0.0, 1.0),
+    "g_farm": ("ffffff", 0.0, 1.0),
+    "g_water": ("ffffff", 0.0, 0.08),
+    "g_asphalt": ("ffffff", 0.0, 0.9),
+    "b_wall": ("ffffff", 0.0, 0.8),
+    "b_panel": ("ffffff", 0.15, 0.6),
+    "b_roof": ("ffffff", 0.25, 0.5),
+    "b_flat": ("ffffff", 0.0, 0.9),
+    "b_glass": ("ffffff", 0.0, 0.2),
+    "t_leaf": ("ffffff", 0.0, 0.9),
+    "t_matte": ("ffffff", 0.0, 0.85),
+    "t_gloss": ("ffffff", 0.4, 0.32),
+    "t_metal": ("ffffff", 0.7, 0.45),
+    "road_0": ("37383a", 0.0, 0.88),
+    "road_1": ("37383a", 0.0, 0.88),
+    "road_2": ("37383a", 0.0, 0.88),
+    "road_3": ("37383a", 0.0, 0.88),
+    "road_4": ("37383a", 0.0, 0.88),
+    "road_5": ("37383a", 0.0, 0.88),
+    "road_6": ("37383a", 0.0, 0.88),
+    "road_7": ("37383a", 0.0, 0.88),
+    "road_8": ("37383a", 0.0, 0.88),
+    "road_o1": ("37383a", 0.0, 0.88),
+    "road_o2": ("37383a", 0.0, 0.88),
+    "road_o3": ("37383a", 0.0, 0.88),
+    "road_o4": ("37383a", 0.0, 0.88),
 }
+
+# 셰이더(TwinDetailShader.h)가 그리는 표면 무늬 번호. 도로는 32 + 차로 수 (+16 이면 일방통행)
+DETAIL = {
+    "g_soft": 1, "g_canopy": 2, "g_asphalt": 3, "g_hard": 4, "b_flat": 4, "g_water": 5, "b_wall": 6, "b_panel": 7,
+    "b_roof": 8, "g_rock": 9, "g_reed": 10, "b_glass": 11, "g_bare": 12, "g_farm": 13, "t_leaf": 15,
+}
+DETAIL.update({f"road_{n}": 32 + n for n in range(0, 9)})
+DETAIL.update({f"road_o{n}": 48 + n for n in range(1, 5)})
 
 
 def srgb_to_linear(c):
@@ -105,6 +128,11 @@ def get(name):
     alpha = spec[3] if len(spec) > 3 else 1.0
     emis = spec[4] if len(spec) > 4 else 0.0
     return lin + [alpha], spec[1], spec[2], [c * emis for c in lin]
+
+
+def tint(hexc):
+    """sRGB 16진 색을 정점 색 배율(선형 RGB)로."""
+    return [srgb_to_linear(int(hexc[i:i + 2], 16) / 255.0) for i in (0, 2, 4)]
 
 
 def srgb(name):

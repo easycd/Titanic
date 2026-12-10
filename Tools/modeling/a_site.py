@@ -1,650 +1,1157 @@
-"""부지 밖 주변. 현대차 울산 EV 공장 조감도의 배치를 따른다.
+"""부지 밖 주변. 실측 지도와 고도 자료(Tools/geo/ulsan.json.gz)를 공장 좌표로 그대로 옮긴다.
 
-하역장이 있는 남쪽으로 녹지, 간선도로, 강둑, 강이 차례로 놓이고 강은 동쪽 하류에서 바다와 만난다.
-서쪽에는 고리 모양 진입로와 숲이 덮인 곶, 지류를 건너는 다리가 있고, 북쪽으로 EV 공장의 이웃 동,
-청록 지붕의 기존 공장, 아파트 단지, 산이 이어진다. 하류 쪽 물가에는 수출 부두와 자동차 운반선이 있다.
-건물과 구내 도로(바깥 연석까지)는 a_building 이 만들고, 여기서는 그 밖만 만든다. 전부 공장 좌표다.
+원점은 실제 EV 공장 1동 윤곽의 강 쪽 서쪽 모서리이고 +X 는 강을 따라 하류로 간다.
+의장 건물(a_building)은 1동의 그 모서리 180 x 108 m 를 차지한다. 1동의 나머지와 2·3동은 여기서 겉모습만 만든다.
+지형, 물가, 도로, 건물 윤곽, 탱크, 송전탑은 지도에 있는 그대로다. 건물 높이와 외장, 나무와 주차 차량 하나하나의
+자리는 지도에 없어서 종류와 넓이에 맞춰 정한다. 풀, 물결, 창, 차선 같은 무늬는 재질 셰이더가 그린다.
 """
 import math
-import random
+from collections import defaultdict
 
 import numpy as np
+from PIL import ImageDraw
+from scipy import ndimage
+from scipy.interpolate import LinearNDInterpolator
+from scipy.spatial import Delaunay, cKDTree
 
 import mesh as M
-import plant as P
-from a_building import SITE_OUT
+import siteland as SL
+import sitekit as K
 from asset import Asset
+from materials import tint as T
 
-B = M.box
+Z_WATER, Z_LAND, BLD = SL.Z_WATER, SL.Z_LAND, SL.BLD
+ROOF_Z, PARAPET = 13.35, 1.25                       # 의장 건물 지붕 윗면, 난간벽 높이
 
-# 높이
-Z_BASE, Z_LAND, Z_ROAD, Z_WALK = -1.2, -0.20, -0.15, -0.03
-Z_WATER, Z_BED = -3.2, -5.0
+# 1동에서 의장 건물과 둘레 통로(15 m)를 뺀 나머지, 2동, 3동. 지도의 건물 윤곽이다.
+HALL_A = [(195.0, 0.0), (560.5, 0.0), (560.5, 148.4), (236.3, 148.4), (236.3, 189.0), (180.5, 189.0), (180.5, 289.6),
+          (0.0, 289.6), (0.0, 123.0), (195.0, 123.0)]
+HALL_B = [(261.6, 162.8), (631.4, 162.8), (631.4, 281.4), (261.6, 281.4)]
+HALL_C = [(670.2, 3.5), (931.5, 3.5), (931.5, 13.0), (943.8, 13.0), (943.8, 33.4), (931.5, 33.4), (931.5, 263.0),
+          (712.3, 263.0), (712.3, 286.6), (692.5, 286.6), (692.5, 263.0), (670.2, 263.0)]
+RECTS_A = [(195.0, 0.0, 560.5, 148.4), (0.0, 123.0, 195.0, 148.4), (0.0, 148.4, 180.5, 289.6), (180.5, 148.4, 236.3, 189.0)]
+RECTS_B = [(261.6, 162.8, 631.4, 281.4)]
+RECTS_C = [(670.2, 3.5, 931.5, 263.0), (931.5, 13.0, 943.8, 33.4), (692.5, 263.0, 712.3, 286.6)]
+LINKS = [[(560.5, 126.6, 613.3, 148.4), (597.3, 148.4, 613.3, 162.8)], [(631.4, 271.5, 686.2, 281.4), (670.2, 263.0, 686.2, 271.5)]]
+HALL_IDS = {1475182543, 1475182544, 1475182586, 1475182587, 1475182588}
+HALL_RECTS = RECTS_A + RECTS_B + RECTS_C + [(-0.3, -0.3, 195.0, 123.0)]
+LAWN = (-18.0, -45.0, 940.0, -26.0)                 # 구내 도로 사이의 녹지 띠 (추정)
 
-# 건물 부지 (바깥 연석 끝)
-SX0, SY0, SX1, SY1 = -SITE_OUT, -SITE_OUT, P.BX + SITE_OUT, P.BY + SITE_OUT
-
-# 땅과 물가
-X_W, Y_N = -3000.0, 3600.0          # 땅의 서쪽, 북쪽 끝
-Y_ART, ART_W = -62.0, 26.0          # 간선도로 중심과 폭 (편도 3차로)
-Y_BELT = Y_ART + ART_W / 2 + 3.0    # 도로 북쪽 보도 끝
-YS = Y_ART - ART_W / 2 - 5.0        # 강변 산책로 끝. 이 남쪽은 물가까지 띠 모양 녹지다
-Y_SHORE = -92.0                     # 둑마루
-CAPE_X, CAPE_HALF, CAPE_OUT = -160.0, 190.0, 150.0
-X_TURN, Y_TURN, R_ROAD, R_COAST = 880.0, 18.0, 80.0, 110.0   # 하구에서 도로와 해안이 북으로 꺾이는 곳
-X_COAST = X_TURN + R_COAST
-INLET = (-372.0, -330.0)            # 지류 (x 범위)
-Y_INLET = 620.0                     # 지류가 복개되는 곳
-Y_FAR = -520.0                      # 강 건너 둑마루
-FAR_BANK = [(680.0, -2600.0), (680.0, -700.0), (650.0, -600.0), (590.0, -545.0), (500.0, Y_FAR)]
-QUAY = (560.0, -200.0, 820.0, -86.0)
-
-# 이웃 건물
-HALL_B = (40.0, 165.0, 220.0, 265.0, 30.0)
-HALL_C = (250.0, -12.0, 520.0, 118.0, 16.5)
-HALL_D = (580.0, 0.0, 845.0, 150.0, 15.0)
-Y_STREET = 285.0
-X_PERI_W, X_PERI_E = -60.0, 535.0
-YARD = (-54.0, 50.0, SX0 - 0.6, 126.0)
-
-CAR_PAINTS = ("paint_white", "paint_white", "paint_grey", "paint_dark", "paint_navy", "plastic_grey")
+GROUND = {SL.URBAN: ("g_hard", "787874"), SL.GRASS: ("g_soft", "66783f"), SL.WOOD: ("g_canopy", "4a6336"),
+          SL.FARM: ("g_farm", "8d8c58"), SL.REED: ("g_reed", "a48a55"), SL.BARE: ("g_bare", "8d7c60"),
+          SL.SAND: ("g_bare", "cdbd95"), SL.ROCK: ("g_rock", "85837d"), SL.YARD: ("g_hard", "84847f"),
+          SL.TOWN: ("g_hard", "7b7a75")}
+BANDS = [(0.0, 600.0, 12.0), (600.0, 2400.0, 30.0), (2400.0, 6000.0, 80.0), (6000.0, 1e9, 220.0)]
 
 
-def shore(x):
-    """북쪽 강기슭의 둑마루 y. 서쪽에서 곶으로 불룩 나오고, 동쪽 끝에서 북으로 꺾여 바다와 만난다."""
-    if x > X_TURN:
-        return Y_TURN - math.sqrt(max(R_COAST ** 2 - (x - X_TURN) ** 2, 0.0))
-    u = (x - CAPE_X) / CAPE_HALF
-    return Y_SHORE - (CAPE_OUT * (1.0 - u * u) ** 2 if abs(u) < 1.0 else 0.0)
+def site_dist(x, y):
+    """EV 공장 부지에서 떨어진 거리."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    return np.hypot(np.maximum(np.maximum(-100.0 - x, x - 1050.0), 0), np.maximum(np.maximum(-150.0 - y, y - 320.0), 0))
 
 
-# ---------------------------------------------------------------- 도구
-class Bag:
-    """메시를 모았다가 한 번에 파트에 붙인다. 하나씩 붙이면 그때마다 배열을 새로 만든다."""
-
-    def __init__(self, part):
-        self.part, self.items = part, []
-
-    def add(self, m, hull=True):
-        self.items.append(m)
-        if hull is True:
-            self.part.hull(m.v)
-        elif hull is not False and hull is not None:
-            self.part.hull(hull)
-
-    def box(self, rect, z0, z1, mat, hull=True):
-        x0, y0, x1, y1 = rect
-        self.add(B(x1 - x0, y1 - y0, z1 - z0, mat, at=((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)), hull)
-
-    def flat(self, rect, z, mat, cell=250.0):
-        """바닥에 깐 면. 넓으면 cell 크기로 나눈다."""
-        x0, y0, x1, y1 = rect
-        nx, ny = max(1, math.ceil((x1 - x0) / cell)), max(1, math.ceil((y1 - y0) / cell))
-        v = [(x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny, z) for j in range(ny + 1) for i in range(nx + 1)]
-        polys = [(j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i)
-                 for j in range(ny) for i in range(nx)]
-        self.add(M.from_polys(v, polys, mat), hull=False)
-
-    def slab(self, rect, z0, z1, mat):
-        """넓은 땅. 윗면은 나눠서 만들고 충돌체는 상자 하나로 둔다."""
-        x0, y0, x1, y1 = rect
-        self.flat(rect, z1, mat)
-        for r in ((x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)):
-            self.add(M.from_polys([(r[0], r[1], z0), (r[2], r[3], z0), (r[2], r[3], z1), (r[0], r[1], z1)], [(0, 1, 2, 3)], mat), hull=False)
-        self.part.hull_box(x1 - x0, y1 - y0, z1 - z0, at=((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
-
-    def prism(self, poly, z0, z1, mat, hull=True):
-        """볼록 다각형 기둥."""
-        self.add(M.extrude(poly, z1 - z0, mat, z0=z0), hull)
-
-    def close(self):
-        ms = [m for m in [self.part.mesh] + self.items if len(m.v)]
-        off = np.cumsum([0] + [len(m.v) for m in ms[:-1]])
-        out = M.Mesh()
-        out.v, out.n, out.uv = (np.vstack([getattr(m, k) for m in ms]) for k in ("v", "n", "uv"))
-        out.tri = np.vstack([m.tri + o for m, o in zip(ms, off)])
-        out.mat = [t for m in ms for t in m.mat]
-        self.part.mesh = out
-        self.items = []
+def in_rect(r, x, y, pad=0.0):
+    return (x > r[0] - pad) & (x < r[2] + pad) & (y > r[1] - pad) & (y < r[3] + pad)
 
 
-def _arc(cx, cy, r, a0, a1, step=7.5):
-    n = max(2, int(round(abs(a1 - a0) / step)))
-    return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * k / n)), cy + r * math.sin(math.radians(a0 + (a1 - a0) * k / n)))
-            for k in range(n + 1)]
-
-
-def _seg(a, b, step=60.0):
-    n = max(1, int(math.ceil(math.dist(a, b) / step)))
-    return [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n + 1)]
-
-
-def _path(*pieces):
-    out = []
-    for pc in pieces:
-        for q in pc:
-            if not out or math.dist(out[-1], q) > 1e-6:
-                out.append((float(q[0]), float(q[1])))
+def in_halls(x, y, pad=0.0):
+    out = np.zeros(np.shape(x), bool)
+    for r in HALL_RECTS + [BLD]:
+        out |= in_rect(r, x, y, pad)
     return out
 
 
-def _left(pts):
-    """마디마다 진행 방향의 왼쪽 단위 벡터."""
-    d = np.gradient(np.asarray(pts, float), axis=0)
-    d /= np.linalg.norm(d, axis=1, keepdims=True)
-    return np.stack([-d[:, 1], d[:, 0]], axis=1)
+def smooth(t):
+    t = np.clip(t, 0.0, 1.0)
+    return t * t * (3 - 2 * t)
 
 
-def _offset(pts, d):
-    return np.asarray(pts, float) + _left(pts) * d
+def pick(rng, table):
+    """(값, 비중) 목록에서 하나."""
+    w = np.array([t[1] for t in table], float)
+    return table[int(rng.choice(len(table), p=w / w.sum()))][0]
 
 
-def _ribbon(bag, path, width, z0, z1, mat, off=0.0, hull=True):
-    """path 를 따라가는 폭 width 의 판. 충돌체는 마디 사이마다 하나씩 준다."""
-    c, n = _offset(path, off), _left(path)
-    l, r = c + n * width / 2, c - n * width / 2
-    k = len(c)
-    v = [(x, y, z1) for x, y in l] + [(x, y, z1) for x, y in r] + [(x, y, z0) for x, y in l] + [(x, y, z0) for x, y in r]
-    polys = [(0, 2 * k, 3 * k, k), (k - 1, 2 * k - 1, 4 * k - 1, 3 * k - 1)]
-    for i in range(k - 1):
-        polys += [(i, k + i, k + i + 1, i + 1), (i, i + 1, 2 * k + i + 1, 2 * k + i), (k + i + 1, k + i, 3 * k + i, 3 * k + i + 1)]
-    bag.add(M.from_polys(v, polys, mat, crease=30.0), hull=False)
+def ring_of(pts):
+    """닫힌 윤곽에서 겹친 점을 뺀다."""
+    p = np.asarray(pts, float)
+    keep = np.concatenate([[True], np.hypot(*np.diff(p, axis=0).T) > 0.05])
+    p = p[keep]
+    if len(p) > 2 and np.hypot(*(p[0] - p[-1])) < 0.05:
+        p = p[:-1]
+    return p
+
+
+def corners(x0, y0, x1, y1, z0, z1):
+    return np.array([(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)])
+
+
+def strut(buf, p0, p1, r, mat, col):
+    """두 점을 잇는 네모 막대."""
+    p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+    ax = (p1 - p0) / np.linalg.norm(p1 - p0)
+    u = np.cross(ax, (0, 0, 1) if abs(ax[2]) < 0.9 else (1, 0, 0))
+    u /= np.linalg.norm(u)
+    w = np.cross(ax, u)
+    ring = [u * r + w * r, -u * r + w * r, -u * r - w * r, u * r - w * r]
+    buf.quads([[p0 + ring[k], p0 + ring[(k + 1) % 4], p1 + ring[(k + 1) % 4], p1 + ring[k]] for k in range(4)], mat, col)
+
+
+def obox(buf, cx, cy, yaw, lx, ly, z0, z1, mat, col=None, hull=False, roof=None, roof_col=None, base=None):
+    """yaw(도) 만큼 돌린 상자."""
+    a = math.radians(yaw)
+    u, w = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+    o = np.array([cx, cy])
+    c = [o + u * sx * lx / 2 + w * sy * ly / 2 for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    buf.prism(c, z0, z1, mat, roof or mat, col, col if roof_col is None else roof_col, base=z0 if base is None else base)
     if hull:
-        va = np.asarray(v)
-        for i in range(k - 1):
-            bag.part.hull(va[[i, i + 1, k + i, k + i + 1, 2 * k + i, 2 * k + i + 1, 3 * k + i, 3 * k + i + 1]])
+        buf.hulls.append(np.array([(x, y, z) for x, y in c for z in (z0, z1)]))
 
 
-def _stripe(bag, path, off, w, mat, dash=None, z=Z_ROAD + 0.004):
-    """노면 표시. dash=(길이, 간격) 이면 점선."""
-    c = _offset(path, off)
-    pieces = [c]
-    if dash:
-        s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))])
-        ts = np.arange(dash[1] / 2, s[-1] - dash[0], dash[0] + dash[1])
-        pieces = [np.stack([np.interp((t, t + dash[0]), s, c[:, 0]), np.interp((t, t + dash[0]), s, c[:, 1])], axis=1) for t in ts]
-    v, polys = [], []
-    for pc in pieces:
-        n = _left(pc)
-        l, r = pc + n * w / 2, pc - n * w / 2
-        b, k = len(v), len(pc)
-        v += [(x, y, z) for x, y in l] + [(x, y, z) for x, y in r]
-        polys += [(b + i, b + k + i, b + k + i + 1, b + i + 1) for i in range(k - 1)]
-    if polys:
-        bag.add(M.from_polys(v, polys, mat), hull=False)
+# ---------------------------------------------------------------- 지면
+class Ground:
+    """삼각형으로 나눈 지면. z() 는 그 메시 표면의 높이라서 도로와 건물이 지면에 정확히 앉는다."""
+
+    def __init__(self, L):
+        self.L = L
+        rng = np.random.default_rng(11)
+        fx0, fy0, fx1, fy1, _ = SL.FAR
+        pts = []
+        for lo, hi, step in BANDS:
+            x0, x1 = max(fx0, -100.0 - hi), min(fx1, 1050.0 + hi)
+            y0, y1 = max(fy0, -150.0 - hi), min(fy1, 320.0 + hi)
+            xs, ys = np.arange(x0, x1 + step, step), np.arange(y0, y1 + step, step * 0.866)
+            gx, gy = np.meshgrid(xs, ys)
+            gx = gx + (np.arange(len(ys)) % 2)[:, None] * step / 2 + (rng.random(gx.shape) - 0.5) * step * 0.3
+            gy = gy + (rng.random(gy.shape) - 0.5) * step * 0.3
+            d = site_dist(gx, gy)
+            m = (d >= lo) & (d < hi) & (gx >= fx0) & (gx <= fx1) & (gy >= fy0) & (gy <= fy1)
+            pts.append(np.c_[gx[m], gy[m]])
+        for g, sd, levels in ((L.near, L.sd_near, (-3.0, 0.7, 5.2, 10.0)), (L.far, L.sd_far, (-4.0, 2.0, 9.0))):
+            cx, cy = g.centers()
+            for level in levels:                                    # 물가를 따라 촘촘히
+                iy, ix = np.nonzero(np.abs(sd - level) < g.step * 0.6)
+                pts.append(self._thin(cx[ix], cy[iy], g is L.far, (5.0, 18.0, 50.0, 120.0)))
+        cls = L.cls_near                                            # 지면 종류가 바뀌는 경계도 촘촘히
+        edge = np.zeros(cls.shape, bool)
+        edge[:, 1:] |= cls[:, 1:] != cls[:, :-1]
+        edge[:, :-1] |= cls[:, 1:] != cls[:, :-1]
+        edge[1:, :] |= cls[1:, :] != cls[:-1, :]
+        edge[:-1, :] |= cls[1:, :] != cls[:-1, :]
+        cx, cy = L.near.centers()
+        iy, ix = np.nonzero(edge)
+        x, y = cx[ix], cy[iy]
+        m = site_dist(x, y) < 1200.0
+        pts.append(self._thin(x[m], y[m], False, (2.5, 2.5, 2.5, 2.5)))
+        p = np.vstack(pts)
+        p = p[~in_rect(BLD, p[:, 0], p[:, 1], 3.0)]
+        bx0, by0, bx1, by1 = BLD                                    # 건물 자리는 비운다
+        xs, ys = np.arange(bx0, bx1 + 0.1, 4.0), np.arange(by0, by1 + 0.1, 4.0)
+        ring = [np.c_[xs, np.full(len(xs), by0)], np.c_[xs, np.full(len(xs), by1)],
+                np.c_[np.full(len(ys) - 2, bx0), ys[1:-1]], np.c_[np.full(len(ys) - 2, bx1), ys[1:-1]]]
+        p = np.unique(np.round(np.vstack([p] + ring), 2), axis=0)
+        self.p = p
+        self.zv = L.height(p[:, 0], p[:, 1])
+        self.tri = Delaunay(p)
+        self._interp = LinearNDInterpolator(self.tri, self.zv)
+
+    def _thin(self, x, y, far, spacing):
+        d = site_dist(x, y)
+        keep = ~self.L.near.inside(x, y) if far else np.ones(len(x), bool)
+        sp = np.select([d < 600.0, d < 2400.0, d < 6000.0], spacing[:3], spacing[3])
+        key = np.c_[np.floor(x / sp), np.floor(y / sp), sp]
+        _, idx = np.unique(key[keep], axis=0, return_index=True)
+        return np.c_[x[keep][idx], y[keep][idx]]
+
+    def z(self, x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        v = self._interp(x, y)
+        bad = np.isnan(v)
+        if np.any(bad):
+            v = np.where(bad, self.L.height(x, y), v)
+        return v
+
+    def build(self, a):
+        L, p, z = self.L, self.p, self.zv
+        t = self.tri.simplices.copy()
+        c = p[t].mean(axis=1)
+        sd = L.shore(p[:, 0], p[:, 1])
+        keep = ~in_rect(BLD, c[:, 0], c[:, 1]) & ~np.all(sd[t] < -12.0, axis=1)
+        t, c = t[keep], c[keep]
+        v = np.c_[p, z]
+        fn = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
+        flip = fn[:, 2] < 0
+        t[flip] = t[flip][:, ::-1]
+        fn[flip] *= -1
+        n = np.zeros_like(v)
+        for k in range(3):
+            np.add.at(n, t[:, k], fn)
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+        kv, kc = L.kind(p[:, 0], p[:, 1]), L.kind(c[:, 0], c[:, 1])
+        col = np.array([T(GROUND[k][1]) for k in range(10)])[kv]
+        col[sd < 0.4] = T("5a5346")                                 # 물 밑 뻘
+        mats = np.array([GROUND[k][0] for k in range(10)])[kc]
+        mats[L.shore(c[:, 0], c[:, 1]) < 0.3] = "g_bare"
+        buf = K.Buf()
+        buf.add(v, n, p, t, mats.tolist(), col)
+        self._skirt(buf)
+        self._hulls(buf)
+        buf.into(a.part("land"))
+
+    def _skirt(self, buf):
+        """자료가 끝나는 곳에서 지평선까지. 물이면 물로, 땅이면 숲으로 잇는다."""
+        fx0, fy0, fx1, fy1, _ = SL.FAR
+        n = 48
+        edge = [(fx0 + (fx1 - fx0) * i / n, fy0) for i in range(n)] + [(fx1, fy0 + (fy1 - fy0) * i / n) for i in range(n)] + \
+               [(fx1 - (fx1 - fx0) * i / n, fy1) for i in range(n)] + [(fx0, fy1 - (fy1 - fy0) * i / n) for i in range(n)]
+        e = np.asarray(edge)
+        mid = np.array([(fx0 + fx1) / 2, (fy0 + fy1) / 2])
+        out = mid + (e - mid) * 6.0
+        z = self.z(e[:, 0], e[:, 1])
+        wet = self.L.shore(e[:, 0], e[:, 1]) < 0
+        self.far_water = K.Buf()
+        for i in range(len(e)):
+            j = (i + 1) % len(e)
+            if wet[i] and wet[j]:
+                q = [(*e[i], Z_WATER), (*out[i], Z_WATER), (*out[j], Z_WATER), (*e[j], Z_WATER)]
+                self.far_water.quads([q], "g_water", col=T("1e3f52"))
+            else:
+                q = [(*e[i], z[i]), (*out[i], max(z[i], 40.0)), (*out[j], max(z[j], 40.0)), (*e[j], z[j])]
+                buf.quads([q], "g_canopy", col=T("4a6336"))
+
+    def _hulls(self, buf):
+        """충돌체. 평평한 곳은 큰 칸 하나로, 굴곡진 곳은 잘게 나눈 기둥으로 덮는다."""
+        L = self.L
+        fx0, fy0, fx1, fy1, _ = SL.FAR
+
+        def emit(x0, y0, x1, y1, f):
+            pieces = [(x0, y0, x1, y1)]
+            if x0 < BLD[2] and x1 > BLD[0] and y0 < BLD[3] and y1 > BLD[1]:
+                pieces = [(x0, y0, x1, min(y1, BLD[1])), (x0, max(y0, BLD[3]), x1, y1),
+                          (x0, max(y0, BLD[1]), min(x1, BLD[0]), min(y1, BLD[3])),
+                          (max(x0, BLD[2]), max(y0, BLD[1]), x1, min(y1, BLD[3]))]
+            for a0, b0, a1, b1 in pieces:
+                if a1 - a0 < 0.05 or b1 - b0 < 0.05:
+                    continue
+                xy = [(a0, b0), (a1, b0), (a1, b1), (a0, b1)]
+                zc = [f(x, y) for x, y in xy]
+                lo = min(zc) - 2.0
+                buf.hulls.append(np.array([(x, y, zz) for (x, y), zz in zip(xy, zc)] + [(x, y, lo) for x, y in xy]))
+
+        def rec(x0, y0, s):
+            d = float(site_dist(x0 + s / 2, y0 + s / 2))
+            tol, smin = (0.25, 16.0) if d < 300.0 + s else (1.5, 64.0) if d < 2500.0 else (1e9, 256.0)
+            gx, gy = np.meshgrid(np.linspace(x0, x0 + s, 5), np.linspace(y0, y0 + s, 5))
+            z = L.height(gx, gy)
+            u, w = np.meshgrid(np.linspace(0, 1, 5), np.linspace(0, 1, 5))
+            flat = z[0, 0] * (1 - u) * (1 - w) + z[0, 4] * u * (1 - w) + z[4, 0] * (1 - u) * w + z[4, 4] * u * w
+            if s > smin and float(np.abs(z - flat).max()) > tol:
+                h = s / 2
+                for dx in (0, h):
+                    for dy in (0, h):
+                        rec(x0 + dx, y0 + dy, h)
+                return
+
+            def f(x, y):
+                a, b = (x - x0) / s, (y - y0) / s
+                return float(z[0, 0] * (1 - a) * (1 - b) + z[0, 4] * a * (1 - b) + z[4, 0] * (1 - a) * b + z[4, 4] * a * b)
+            emit(x0, y0, min(x0 + s, fx1), min(y0 + s, fy1), f)
+
+        for x0 in np.arange(fx0, fx1, 256.0):
+            for y0 in np.arange(fy0, fy1, 256.0):
+                rec(float(x0), float(y0), 256.0)
 
 
-def _bank(bag, pts, mat, run=9.0):
-    """둑마루에서 강바닥으로 내려가는 비탈. pts 를 따라 걸을 때 오른쪽이 물이다. mat 은 이름이나 x 의 함수."""
-    c = np.asarray(pts, float)
-    toe = c - _left(c) * run
-    k = len(c)
-    v = [(x, y, Z_LAND) for x, y in c] + [(x, y, Z_BED) for x, y in toe]
-    polys = [(i, k + i, k + i + 1, i + 1) for i in range(k - 1)]
-    mats = [mat if isinstance(mat, str) else mat((c[i][0] + c[i + 1][0]) / 2) for i in range(k - 1)]
-    bag.add(M.from_polys(v, polys, mats=mats, crease=50.0), hull=False)
-    for i in range(k - 1):
-        bag.part.hull([(*c[i], Z_LAND), (*c[i + 1], Z_LAND), (*c[i], Z_BED), (*c[i + 1], Z_BED), (*toe[i], Z_BED), (*toe[i + 1], Z_BED)])
+def build_water(a, G):
+    L = G.L
+    fx0, fy0, fx1, fy1, _ = SL.FAR
+    step = 250.0
+    xs, ys = np.arange(fx0, fx1 + 1, step), np.arange(fy0, fy1 + 1, step)
+    gx, gy = np.meshgrid(xs, ys)
+    wet = L.shore(gx, gy) < step * 1.5
+    cell = wet[:-1, :-1] | wet[1:, :-1] | wet[:-1, 1:] | wet[1:, 1:]
+    iy, ix = np.nonzero(cell)
+    idx = np.arange(gx.size).reshape(gx.shape)
+    tri = np.concatenate([np.c_[idx[iy, ix], idx[iy, ix + 1], idx[iy + 1, ix + 1]], np.c_[idx[iy, ix], idx[iy + 1, ix + 1], idx[iy + 1, ix]]])
+    sea = smooth((gx.ravel() - 2500.0) / 4000.0)[:, None]          # 강은 짙은 녹색, 바다로 갈수록 푸르다
+    col = np.asarray(T("2a403d")) * (1 - sea) + np.asarray(T("1f3c4c")) * sea
+    buf = G.far_water
+    buf.add(np.c_[gx.ravel(), gy.ravel(), np.full(gx.size, Z_WATER)], (0, 0, 1), None, tri, "g_water", col)
+    buf.hulls.append(corners(fx0, fy0, fx1, fy1, Z_WATER - 6.0, Z_WATER - 0.4))     # 수면 바로 아래에서 걸린다
+    buf.into(a.part("water"))
 
 
-def _hill(bag, x, y, rx, ry, h, rng, mat="forest", z=Z_LAND - 0.5):
-    """둘레가 고르지 않은 둥근 봉우리."""
-    seg, ts = 14, (1.0, 0.82, 0.62, 0.42, 0.24, 0.10)
-    f1, f2 = rng.uniform(0, 6.28), rng.uniform(0, 6.28)
-    v = []
-    for t in ts:
-        for k in range(seg):
-            a = 2 * math.pi * k / seg
-            w = 1.0 + 0.16 * math.sin(3 * a + f1) + 0.09 * math.sin(5 * a + f2)
-            v.append((x + rx * t * w * math.cos(a), y + ry * t * w * math.sin(a), z + h * math.cos(t * math.pi / 2) ** 1.4))
-    v.append((x, y, z + h))
-    polys = []
-    for i in range(len(ts) - 1):
-        polys += [(i * seg + k, i * seg + (k + 1) % seg, (i + 1) * seg + (k + 1) % seg, (i + 1) * seg + k) for k in range(seg)]
-    top = (len(ts) - 1) * seg
-    polys += [(top + k, top + (k + 1) % seg, len(v) - 1) for k in range(seg)]
-    bag.add(M.from_polys(v, polys, mat, crease=70.0))
+# ---------------------------------------------------------------- 도로
+LANES = dict(trunk=(4, 3), primary=(4, 3), secondary=(4, 2), tertiary=(2, 1), unclassified=(2, 1), motorway=(4, 2))
+PLAIN = dict(residential=6.0, living_street=5.0, service=4.5, road=6.0)
+PATHS = dict(footway=2.2, path=1.8, cycleway=3.0, pedestrian=5.0, steps=2.0, track=3.0)
+PRIORITY = dict(trunk=6, primary=5, secondary=4, tertiary=3, unclassified=2, residential=1, living_street=1, road=1, service=0)
+REACH = dict(trunk=1e9, primary=1e9, secondary=1e9, motorway=1e9, tertiary=6000.0, unclassified=6000.0, residential=4000.0,
+             living_street=4000.0, road=4000.0, service=2500.0)
 
 
-class Trees:
-    """나무. 본 몇 개를 키와 방향만 바꿔 심는다. 충돌체는 수관을 덮는 상자다."""
-
-    def __init__(self, part):
-        self.bag, self.rng = Bag(part), random.Random(11)
-
-        def trunk(h):
-            return M.cyl(0.03, h, "bark", seg=5, at=(0, 0, h / 2))
-
-        full = trunk(0.45)
-        full.add(M.sphere(0.30, "leaf", seg=8, rings=5, at=(0, 0, 0.60), squash=(1, 1, 1.15)))
-        full.add(M.sphere(0.22, "leaf_light", seg=7, rings=4, at=(0.10, 0.06, 0.80)))
-        self.kinds = [full]                                 # 0: 가로수
-        for leaf in ("leaf", "leaf_dark"):                  # 1, 2: 숲을 채우는 단순한 나무
-            m = trunk(0.40)
-            self.kinds.append(m.add(M.sphere(0.32, leaf, seg=7, rings=4, at=(0, 0, 0.64), squash=(1, 1, 1.2))))
-        pine = trunk(0.30)
-        self.kinds.append(pine.add(M.cone(0.24, 0.01, 0.74, "leaf_dark", seg=7, at=(0, 0, 0.63))))   # 3: 소나무
-
-    def put(self, x, y, h, z=Z_LAND, kind=0):
-        self.bag.add(self.kinds[kind].copy().scale(h).turn(yaw=self.rng.uniform(0, 360)).move(x, y, z), hull=False)
-        self.bag.part.hull_box(h * 0.5, h * 0.5, h * 0.62, at=(x, y, z + h * 0.66))
-
-    def wild(self, x, y, z=Z_LAND, lo=5.0, hi=9.0):
-        self.put(x, y, self.rng.uniform(lo, hi), z, self.rng.choice((1, 1, 2, 2, 3)))
+def road_spec(r):
+    """(재질, 폭, 우선순위, 닿는 거리). 그리지 않는 길이면 None."""
+    c = r["c"]
+    base = c.replace("_link", "")
+    one = bool(r.get("o"))
+    n = int(r["l"]) if r.get("l") else 0
+    if base in LANES or (c == "service" and n >= 2):
+        if c.endswith("_link"):
+            n = n or (1 if one else 2)
+        n = n or LANES.get(base, (2, 1))[1 if one else 0]
+        n = min(n, 4) if one else min(max(n, 2), 8)
+        return (f"road_o{n}" if one else f"road_{n}"), n * 3.3 + 1.0, PRIORITY.get(base, 0), REACH.get(base, 2500.0)
+    if c in PLAIN:
+        return "road_0", float(r.get("w") or PLAIN[c]), PRIORITY[c], REACH[c]
+    return None
 
 
-class Cars:
-    """세워 둔 차. 상자 두세 개로 된 단순한 모양이다."""
-
-    def __init__(self, part):
-        self.bag, self.rng = Bag(part), random.Random(5)
-        self.kinds = []
-        for mat in CAR_PAINTS:
-            m = B(4.6, 1.85, 0.62, mat, at=(0, 0, 0.60))
-            m.add(B(2.6, 1.66, 0.50, "window_dark", at=(-0.25, 0, 1.16)))
-            self.kinds.append(m.add(B(4.0, 1.87, 0.30, "rubber", at=(0, 0, 0.15))))
-
-    def put(self, x, y, along_x, z=Z_ROAD):
-        m = self.rng.choice(self.kinds).copy()
-        if not along_x:
-            m.turn(yaw=90.0)
-        self.bag.add(m.turn(yaw=self.rng.choice((0.0, 180.0))).move(x, y, z), hull=False)
-        sx, sy = (4.6, 1.87) if along_x else (1.87, 4.6)
-        self.bag.part.hull_box(sx, sy, 1.41, at=(x, y, z + 0.705))
+def runs(ok):
+    """참이 이어지는 구간들 (점 둘 이상)."""
+    out, start = [], None
+    for i, v in enumerate(ok):
+        if v and start is None:
+            start = i
+        if not v and start is not None:
+            if i - start >= 2:
+                out.append(slice(start, i))
+            start = None
+    if start is not None and len(ok) - start >= 2:
+        out.append(slice(start, len(ok)))
+    return out
 
 
-# ---------------------------------------------------------------- 길
-def _roads():
-    """도로 중심선. 이름: (점 목록, 폭)."""
-    art = _path(_seg((X_W, Y_ART), (X_TURN, Y_ART)), _arc(X_TURN, Y_TURN, R_ROAD, -90, 0),
-                _seg((X_TURN + R_ROAD, Y_TURN), (X_TURN + R_ROAD, Y_N)))
-    gate = _path(_seg((SX0, 40.0), (-215.0, 40.0), 30.0), _arc(-215.0, 2.0, 38.0, 90, 270),
-                 _seg((-215.0, -36.0), (-130.0, -36.0), 30.0), [(-110.0, -38.0), (-92.0, -43.0), (-76.0, -47.5), (-60.0, -49.5)])
-    return dict(
-        art=(art, ART_W),
-        gate=(gate, 7.5),
-        west=(_seg((X_PERI_W, 40.0), (X_PERI_W, Y_STREET)), 7.5),
-        street=(_seg((INLET[1] + 10.0, Y_STREET), (X_TURN + R_ROAD - ART_W / 2, Y_STREET)), 7.5),
-        east=(_path(_seg((SX1, SY0 + 0.18 + 4.5), (X_PERI_E - 30.0, SY0 + 0.18 + 4.5)),
-                    _arc(X_PERI_E - 30.0, SY0 + 34.68, 30.0, -90, 0), _seg((X_PERI_E, SY0 + 34.68), (X_PERI_E, Y_STREET))), 7.5),
-    )
-
-
-def _near(roads, x, y, pad=2.5):
-    """(x, y) 가 도로에 걸리는가."""
-    q = np.array([x, y])
-    for pts, w in roads.values():
-        a = np.asarray(pts)
-        ab = a[1:] - a[:-1]
-        t = np.clip(((q - a[:-1]) * ab).sum(axis=1) / (ab * ab).sum(axis=1), 0.0, 1.0)
-        if np.linalg.norm(a[:-1] + ab * t[:, None] - q, axis=1).min() < w / 2 + pad:
-            return True
-    return False
-
-
-def _lamp(bag, x, y, h=10.0):
-    """중앙분리대의 양팔 가로등."""
-    bag.add(M.cone(0.12, 0.07, h, "galvanized", seg=6, at=(x, y, Z_WALK + h / 2)))
-    for s in (-1, 1):
-        bag.add(B(0.08, 2.4, 0.08, "galvanized", at=(x, y + s * 1.2, Z_WALK + h)), hull=False)
-        bag.add(B(0.30, 0.70, 0.08, "lamp_white", at=(x, y + s * 2.3, Z_WALK + h - 0.07)), hull=False)
-
-
-def build_roads(a, roads):
-    bag = Bag(a.part("roads"))
-    art, _ = roads["art"]
-    near = [q for q in art if q[0] >= -900.0 and q[1] <= 900.0]     # 차선은 보이는 구간만 긋는다
-    _ribbon(bag, art, ART_W, -0.60, Z_ROAD, "asphalt")
-    _ribbon(bag, art, 1.2, Z_ROAD, Z_WALK, "concrete", hull=False)                      # 중앙분리대
-    _ribbon(bag, art, 5.0, -0.60, Z_WALK, "concrete", off=-(ART_W / 2 + 2.5))           # 강변 산책로
-    _stripe(bag, near, -(ART_W / 2 + 1.1), 1.8, "bike_path", z=Z_WALK + 0.004)
-    merge = (-100.0, -52.0)                                 # 진입로가 붙는 곳은 보도와 가장자리 선을 끊는다
-    for part in ([q for q in art if q[0] <= merge[0]] + [(merge[0], Y_ART)], [(merge[1], Y_ART)] + [q for q in art if q[0] >= merge[1]]):
-        _ribbon(bag, part, 3.0, -0.60, Z_WALK, "concrete", off=ART_W / 2 + 1.5)
-        _stripe(bag, [q for q in part if q[0] >= -900.0 and q[1] <= 900.0], ART_W / 2 - 0.9, 0.15, "line_white")
-    _stripe(bag, near, -(ART_W / 2 - 0.9), 0.15, "line_white")
-    for s in (-1, 1):
-        _stripe(bag, near, s * 0.85, 0.15, "line_yellow")
-        for lane in (1, 2):
-            _stripe(bag, near, s * (0.6 + 3.5 * lane), 0.15, "line_white", dash=(3.0, 5.0))
-    for x in np.arange(-600.0, X_TURN - 5.0, 45.0):
-        _lamp(bag, float(x), Y_ART)
-    for name in ("gate", "west", "street", "east"):
-        pts, w = roads[name]
-        _ribbon(bag, pts, w, -0.60, Z_ROAD, "asphalt")
-        _stripe(bag, pts, 0.0, 0.12, "line_yellow", dash=(3.0, 3.0))
-
-    # 지류를 건너는 다리: 거더, 교각, 난간
-    x0, x1 = INLET[0] - 2.0, INLET[1] + 2.0
-    bag.box((x0, YS - 0.5, x1, Y_BELT + 0.5), -1.6, -0.60, "concrete")
-    bag.box(((x0 + x1) / 2 - 1.0, YS + 2.0, (x0 + x1) / 2 + 1.0, Y_BELT - 2.0), Z_BED, -1.6, "concrete")
-    for y in (YS - 0.2, Y_BELT + 0.05):
-        bag.box((x0 - 6.0, y, x1 + 6.0, y + 0.15), Z_WALK, Z_WALK + 1.1, "galvanized")
-
-    # 직원 주차장 (건물 북쪽)
-    px0, px1, py0 = P.BX * 0.15, P.BX * 0.85, SY1 + 3.82
-    bag.flat((px0, SY1, px1, py0 + 17.0), Z_ROAD, "asphalt")
-    n = int((px1 - px0 - 2.0) / 2.6)
-    cars = Cars(a.part("cars"))
-    for row in (py0, py0 + 11.0):
-        bag.flat((px0 + 1.0, row + 2.45, px0 + 1.0 + n * 2.6, row + 2.55), Z_ROAD + 0.004, "line_white")
-        for k in range(n + 1):
-            xa = px0 + 1.0 + k * 2.6
-            bag.flat((xa - 0.05, row, xa + 0.05, row + 5.0), Z_ROAD + 0.004, "line_white")
-        for k in range(n):
-            if cars.rng.random() < 0.7:
-                cars.put(px0 + 1.0 + (k + 0.5) * 2.6, row + (1.3 if row == py0 else 3.7), False)
-
-    # 서쪽 화물 마당과 세워 둔 트레일러
-    bag.flat(YARD, Z_ROAD, "asphalt")
-    for k in range(6):
-        x, y = (YARD[0] + YARD[2]) / 2, YARD[1] + 9.0 + k * 11.5
-        bag.flat((YARD[0] + 4.0, y - 5.8, YARD[2] - 4.0, y - 5.7), Z_ROAD + 0.004, "line_white")
-        if k in (1, 4):
-            continue
-        bag.add(B(12.2, 2.5, 2.7, "paint_white", at=(x, y, Z_ROAD + 2.60)))
-        bag.add(B(12.2, 2.4, 0.25, "paint_dark", at=(x, y, Z_ROAD + 1.12)), hull=False)
-        bag.add(B(2.6, 2.5, 1.0, "rubber", at=(x - 4.2, y, Z_ROAD + 0.5)))
-        bag.add(B(0.3, 2.0, 1.0, "steel_dark", at=(x + 4.4, y, Z_ROAD + 0.5)))
-
-    # 정문: 경비실과 캐노피
-    gx = -42.0
-    bag.box((gx - 2.0, 46.5, gx + 2.0, 50.0), Z_LAND, 3.0, "paint_white")
-    bag.box((gx - 2.05, 46.45, gx + 2.05, 50.05), 1.0, 2.2, "window_dark", hull=False)
-    bag.box((gx - 5.0, 33.5, gx + 5.0, 51.0), 5.2, 5.55, "paint_white")
-    for dx in (-4.5, 4.5):
-        for y in (34.2, 45.8):
-            bag.box((gx + dx - 0.15, y - 0.15, gx + dx + 0.15, y + 0.15), Z_LAND, 5.2, "paint_grey")
-    bag.close()
-    return cars
-
-
-# ---------------------------------------------------------------- 땅과 물
-def build_land(a, rng):
-    bag = Bag(a.part("land"))
-    for r in ((X_W, -100.0, INLET[0], Y_N), (INLET[0], Y_INLET, INLET[1], Y_N), (INLET[1], YS, SX0, Y_N),
-              (SX0, YS, SX1, SY0), (SX0, SY1, SX1, Y_N), (SX1, YS, X_TURN, Y_N)):
-        bag.slab(r, Z_BASE, Z_LAND, "turf")
-    xs = np.linspace(INLET[1], X_TURN, 82)
-    for xa, xb in zip(xs[:-1], xs[1:]):                     # 산책로 남쪽, 물가까지
-        bag.prism([(xa, YS), (xa, shore(xa)), (xb, shore(xb)), (xb, YS)], Z_BASE, Z_LAND, "forest_floor" if xb < 70.0 else "turf")
-    corner = _arc(X_TURN, Y_TURN, R_COAST, -90, 0)
-    bag.prism(corner + [(X_COAST, Y_TURN), (X_TURN, Y_TURN)], Z_BASE, Z_LAND, "turf")
-    bag.slab((X_TURN, Y_TURN, X_COAST, Y_N), Z_BASE, Z_LAND, "turf")
-    coast = _path([(float(x), shore(float(x))) for x in xs], corner, _seg((X_COAST, Y_TURN), (X_COAST, Y_N), 400.0))
-    _bank(bag, coast, lambda x: "sand" if INLET[1] < x < CAPE_X + CAPE_HALF else "riprap")
-    _bank(bag, _seg((X_W, -100.0), (INLET[0], -100.0), 400.0), "riprap")
-
-    # 지류의 옹벽. 다리 밑은 낮게 둔다
-    for x in (INLET[0], INLET[1] - 0.8):
-        for y0, y1, top in ((-110.0, YS - 0.6, 0.1), (YS - 0.6, Y_BELT + 0.6, -1.6), (Y_BELT + 0.6, Y_INLET, 0.1)):
-            bag.box((x, y0, x + 0.8, y1), Z_BED, top, "concrete")
-    bag.box((INLET[0], Y_INLET, INLET[1], Y_INLET + 0.8), Z_BED, 0.1, "concrete")
-    bag.box((INLET[0] + 12.0, Y_INLET - 0.05, INLET[1] - 12.0, Y_INLET), Z_WATER, -0.9, "paint_dark", hull=False)
-
-    # 강 건너
-    bag.prism(FAR_BANK[1:] + [(500.0, FAR_BANK[1][1])], Z_BASE, Z_LAND, "turf")      # 하구 쪽 모서리
-    bag.slab((X_W, FAR_BANK[0][1], 500.0, Y_FAR), Z_BASE, Z_LAND, "turf")
-    bag.slab((500.0, FAR_BANK[0][1], FAR_BANK[0][0], FAR_BANK[1][1]), Z_BASE, Z_LAND, "turf")
-    _bank(bag, _path(FAR_BANK, _seg(FAR_BANK[-1], (X_W, Y_FAR), 500.0)), "riprap")
-
-    # 고리 진입로 안의 둔덕
-    _hill(bag, -172.0, 2.0, 56.0, 22.0, 5.0, rng, mat="forest_floor", z=Z_LAND - 0.05)
-
-    # 포장된 구역
-    z = Z_LAND + 0.03
-    for r, mat in (((INLET[1] + 4.0, 297.0, X_TURN + R_ROAD - ART_W / 2 - 4.0, 745.0), "ground_grey"),
-                   ((-1600.0, -40.0, INLET[0] - 6.0, 745.0), "ground_grey"),
-                   ((-2200.0, 745.0, X_COAST - 20.0, 1400.0), "ground_town"),
-                   ((-1100.0, -1600.0, 660.0, -610.0), "ground_grey"),
-                   ((HALL_B[0] - 10.0, HALL_B[1] - 6.0, HALL_B[2] + 10.0, HALL_B[3] + 6.0), "concrete"),
-                   ((HALL_C[0] - 8.0, HALL_C[1] - 3.0, HALL_C[2] + 8.0, HALL_C[3] + 8.0), "concrete"),
-                   ((HALL_D[0] - 8.0, HALL_D[1] - 6.0, HALL_D[2] + 8.0, HALL_D[3] + 8.0), "concrete")):
-        bag.flat(r, z, mat)
-    bag.close()
-
-    w = Bag(a.part("water"))
-    x0, y0, x1, y1, cell = X_W - 500.0, -4000.0, 7000.0, Y_N + 500.0, 500.0
-    nx, ny = int((x1 - x0) / cell), int((y1 - y0) / cell)
-    v = [(x0 + i * cell, y0 + j * cell, Z_WATER) for j in range(ny + 1) for i in range(nx + 1)]
-    polys = [(j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i)
-             for j in range(ny) for i in range(nx)]
-    w.add(M.from_polys(v, polys, "river_water"), hull=False)
-    w.part.hull_box(x1 - x0, y1 - y0, Z_WATER - Z_BED, at=((x0 + x1) / 2, (y0 + y1) / 2, (Z_WATER + Z_BED) / 2))
-    w.close()
-
-
-def mound_z(x, y):
-    t = math.hypot((x + 172.0) / 56.0, (y - 2.0) / 22.0)
-    return Z_LAND - 0.05 + 5.0 * math.cos(t * math.pi / 2) ** 1.4 if t < 1.0 else None
-
-
-# ---------------------------------------------------------------- 나무
-def _in(rect, x, y, pad=0.0):
-    return rect[0] - pad < x < rect[2] + pad and rect[1] - pad < y < rect[3] + pad
-
-
-def build_trees(a, roads):
-    t = Trees(a.part("trees"))
-    rng = t.rng
-    keep_out = (HALL_B[:4], HALL_C[:4], HALL_D[:4], YARD, (-49.0, 32.0, -35.0, 52.0), (SX0, SY0, SX1, SY1),
-                (P.BX * 0.15 - 2.0, SY1, P.BX * 0.85 + 2.0, SY1 + 23.0))
-
-    def free(x, y, pad=3.0):
-        return not _near(roads, x, y, pad) and not any(_in(r, x, y, 2.5) for r in keep_out)
-
-    def row(x0, x1, y, step, along_x=True, h=(6.0, 7.6)):
-        for s in np.arange(x0, x1, step):
-            x, yy = (float(s), y) if along_x else (y, float(s))
-            if free(x, yy):
-                t.put(x, yy, rng.uniform(*h))
-
-    row(SX0 + 4.0, SX1 - 2.0, SY0 - 5.5, 9.0)                         # 구내 도로 남쪽
-    row(-300.0, X_TURN - 10.0, Y_BELT + 5.0, 10.0)                    # 간선도로 북쪽 보도
-    row(INLET[1] + 10.0, X_TURN - 10.0, YS - 4.0, 11.0, h=(5.0, 6.5)) # 강변 산책로
-    for x in (SX1 + 12.0, HALL_C[0] - 14.0):                          # 이웃 동과의 사이
-        row(SY0 + 12.0, SY1 - 6.0, x, 10.0, along_x=False)
-    row(HALL_B[0] - 8.0, HALL_B[2] + 8.0, HALL_B[1] - 6.5, 10.0)
-    row(X_PERI_W + 12.0, X_PERI_E - 8.0, Y_STREET - 8.0, 12.0)
-    row(SY1 + 6.0, Y_STREET - 14.0, X_PERI_W + 8.0, 11.0, along_x=False)
-    for x in (X_PERI_E + 9.0, HALL_D[2] + 14.0):
-        row(HALL_D[1], Y_STREET - 14.0, x, 11.0, along_x=False)
-    scatter_later = ((60, HALL_D[2] + 20.0, X_TURN + R_ROAD - ART_W / 2 - 8.0, Y_BELT + 12.0, Y_STREET - 12.0),
-                     (50, HALL_D[0], HALL_D[2], HALL_D[3] + 14.0, Y_STREET - 12.0))
-
-    def scatter(n, x0, x1, y_lo, y_hi, pad=4.0, **kw):
-        k = tries = 0
-        while k < n and tries < n * 30:
-            tries += 1
-            x = rng.uniform(x0, x1)
-            lo, hi = (y_lo(x) if callable(y_lo) else y_lo), (y_hi(x) if callable(y_hi) else y_hi)
-            if hi <= lo:
+class Roads:
+    def __init__(self, G, data):
+        self.G, self.L = G, G.L
+        self.ways = []
+        ends = {}
+        for i, r in enumerate(data["roads"]):
+            p = np.asarray(r["p"], float)
+            if r.get("t") or len(p) < 2:
                 continue
-            y = rng.uniform(lo, hi)
-            if free(x, y, pad) and mound_z(x, y) is None:
-                t.wild(x, y, **kw)
-                k += 1
+            if r["c"] == "service":                                 # 지도의 구내 도로가 건물 에이프런에 걸친다. 그 밖으로 옮긴다
+                m = (p[:, 1] > -17.0) & (p[:, 1] < -9.0) & (p[:, 0] > 0.0) & (p[:, 0] < 945.0)
+                p[m, 1] = -19.5
+            w = dict(r, p=p, i=i, length=float(np.hypot(*np.diff(p, axis=0).T).sum()))
+            self.ways.append(w)
+            for q in (r["p"][0], r["p"][-1]):
+                ends.setdefault((round(q[0], 1), round(q[1], 1)), []).append(bool(r.get("b")))
+            w["ends"] = [(round(q[0], 1), round(q[1], 1)) for q in (r["p"][0], r["p"][-1])]
+        for w in self.ways:                                         # 다리끼리 이어진 끝은 공중에 떠 있다
+            w["up"] = [bool(w.get("b")) and len(ends[e]) > 1 and all(ends[e]) for e in w["ends"]]
 
-    scatter(850, INLET[1] + 4.0, 70.0, lambda x: shore(x) + 4.0, YS - 9.0, lo=7.0, hi=12.0)   # 곶의 숲
-    scatter(120, INLET[1] + 6.0, X_PERI_W - 8.0, 52.0, 150.0)                      # 진입로 북쪽
-    scatter(70, INLET[1] + 6.0, SX0 - 4.0, Y_BELT + 3.0, 34.0)                     # 진입로 둘레
-    for n, x0, x1, y0, y1 in scatter_later:                                        # 동쪽 동 둘레
-        scatter(n, x0, x1, y0, y1)
-    k = 0
-    while k < 110:                                                                 # 둔덕
-        x, y = rng.uniform(-228.0, -116.0), rng.uniform(-20.0, 24.0)
-        z = mound_z(x, y)
-        if z is not None and z > Z_LAND + 0.6:
-            t.wild(x, y, z=z - 0.3)
-            k += 1
-    for x in np.arange(-2000.0, 480.0, 14.0):                                      # 강 건너 둑길
-        t.put(float(x), Y_FAR - 8.0, rng.uniform(6.0, 8.0), kind=rng.choice((1, 2)))
-    scatter(80, -1500.0, 480.0, Y_FAR - 85.0, Y_FAR - 16.0)
-    t.bag.close()
+    def profile(self, w, p, s, width, off):
+        """길을 따라가는 노면 높이. 다리는 양 끝 땅을 잇는 선 위로 띄운다. (높이, 땅에서 뜬 높이 또는 None)"""
+        nl, _ = K.normals(p)
+        zg = np.maximum(self.G.z(*p.T), np.maximum(self.G.z(*(p + nl * width / 2).T), self.G.z(*(p - nl * width / 2).T))) + off
+        if not w.get("b"):
+            return zg, None
+        total = max(s[-1], 1.0)
+        base = zg[0] + (zg[-1] - zg[0]) * s / total
+        wet = bool((self.L.shore(*p.T) < 0).any())
+        layer = max(float(w.get("ly") or 1), 1.0)
+        rise = 4.0 + 5.0 * (layer - 1) if wet else 6.5 * layer
+        ramp = min(80.0, total / 2)
+        fa = 1.0 if w["up"][0] else smooth(s / ramp)
+        fb = 1.0 if w["up"][1] else smooth((total - s) / ramp)
+        z = np.maximum(base + rise * np.minimum(fa, fb), zg)
+        return z, z - zg
+
+    def build(self, a):
+        buf = K.Buf()
+        samples, tangent, near = [], [], []                         # 가까운 길의 (x, y, 반폭, 길 번호): 보도와 나무 배치에 쓴다
+        for w in self.ways:
+            spec = road_spec(w)
+            if spec is None or (w["length"] > 2500.0 and w.get("b")):
+                continue
+            mat, width, pri, reach = spec
+            d = float(site_dist(*w["p"].T).min())
+            if d > reach:
+                continue
+            step, off = (6.0, 0.08) if d < 800.0 else (15.0, 0.25) if d < 2500.0 else (40.0, 0.9)
+            p, s = K.resample(w["p"], step)
+            z, lift = self.profile(w, p, s, width, off + pri * 0.012 + (w["i"] % 7) * 0.0015)
+            for run in runs(~in_rect(BLD, p[:, 0], p[:, 1], width / 2 + 0.3)):
+                K.ribbon(buf, p[run], z[run], s[run], width, mat, skirt=1.2 if lift is not None else 0.0)
+            if lift is not None:
+                self._piers(buf, p, z, lift, s, width, d)
+            if d < 1500.0:
+                q, _ = K.resample(w["p"], 3.0)
+                samples.append(np.c_[q, np.full(len(q), width / 2), np.full(len(q), w["i"])])
+                tangent.append(K.normals(q)[1])
+                if d < 1200.0 and lift is None and w["c"] in ("primary", "secondary", "tertiary", "unclassified", "residential"):
+                    near.append((w, spec))
+        self.samples, self.tangent = np.vstack(samples), np.vstack(tangent)
+        self.tree = cKDTree(self.samples[:, :2])
+        self.walks = []
+        for w, spec in near:
+            self._sidewalk(buf, w, spec)
+        for w in self.ways:
+            if w["c"] in PATHS and not w.get("b") and float(site_dist(*w["p"].T).min()) < 1200.0:
+                p, s = K.resample(w["p"], 5.0)
+                ok = ~self.on_road(p[:, 0], p[:, 1], 0.5) & ~in_halls(p[:, 0], p[:, 1], 1.5)
+                z = self.G.z(*p.T) + 0.06
+                mat, col = ("g_asphalt", T("7d4f45")) if w["c"] == "cycleway" else ("g_bare", T("8d7c60")) if w["c"] in ("track", "path") \
+                    else ("g_hard", T("b3ada0"))
+                for run in runs(ok):
+                    K.ribbon(buf, p[run], z[run], s[run], PATHS[w["c"]], mat, col)
+        return buf
+
+    def on_road(self, x, y, pad=0.0, skip=None):
+        """가까운 길의 노면 위인가."""
+        x, y = np.atleast_1d(x), np.atleast_1d(y)
+        out = np.zeros(len(x), bool)
+        for i, near in enumerate(self.tree.query_ball_point(np.c_[x, y], 16.0)):
+            if near:
+                s = self.samples[near]
+                m = np.hypot(s[:, 0] - x[i], s[:, 1] - y[i]) < s[:, 2] + pad
+                if skip is not None:
+                    m &= s[:, 3] != skip
+                out[i] = bool(m.any())
+        return out
+
+    def _sidewalk(self, buf, w, spec):
+        width = spec[1]
+        p, s = K.resample(w["p"], 4.0)
+        nl, _ = K.normals(p)
+        z = self.profile(w, p, s, width, 0.08)[0] + 0.13
+        for side in ((-1,) if w.get("o") else (1, -1)):             # 일방통행은 진행 방향 오른쪽에만
+            c = p + nl * side * (width / 2 + 1.3)
+            ok = ~self.on_road(c[:, 0], c[:, 1], 1.4, skip=w["i"]) & ~in_halls(c[:, 0], c[:, 1], 1.5)
+            ok &= self.L.shore(c[:, 0], c[:, 1]) > 3.0
+            for run in runs(ok):
+                K.ribbon(buf, c[run], z[run], s[run], 2.5, "g_hard", T("aaa69d"), skirt=0.35)
+                self.walks.append((c[run], nl[run] * side, w["c"]))
+
+    def _piers(self, buf, p, z, lift, s, width, d):
+        """교각과 상판 충돌체."""
+        every = 32.0
+        for k in range(1, int(s[-1] / every) + 1):
+            i = int(np.searchsorted(s, k * every - every / 2))
+            if i >= len(p) or lift[i] < 3.0:
+                continue
+            x, y = p[i]
+            g = float(self.G.z(x, y))
+            buf.box(x - 0.9, y - 0.9, min(g, Z_WATER) - 1.0, x + 0.9, y + 0.9, z[i] - 1.2, "g_hard", T("8b8a85"), hull=d < 3000.0)
+        if d >= 3000.0:
+            return
+        nl, _ = K.normals(p)
+        i = 0
+        while i < len(p) - 1:
+            j = max(min(int(np.searchsorted(s, s[i] + 30.0)), len(p) - 1), i + 1)
+            if max(lift[i], lift[j]) > 0.5:
+                c = [p[i] + nl[i] * width / 2, p[i] - nl[i] * width / 2, p[j] + nl[j] * width / 2, p[j] - nl[j] * width / 2]
+                zz = [z[i], z[i], z[j], z[j]]
+                buf.hulls.append(np.array([(x, y, q) for (x, y), q in zip(c, zz)] + [(x, y, q - 1.2) for (x, y), q in zip(c, zz)]))
+            i = j
+
+
+def build_rails(G, data, buf):
+    for r in data["rails"]:
+        p0 = np.asarray(r["p"], float)
+        if r.get("t") or len(p0) < 2:
+            continue
+        d = float(site_dist(*p0.T).min())
+        p, s = K.resample(p0, 8.0 if d < 1500.0 else 30.0)
+        z = G.z(*p.T) + (0.12 if d < 1500.0 else 0.6)
+        if r.get("b"):
+            z = np.maximum(z, z[0] + (z[-1] - z[0]) * s / max(s[-1], 1.0) + 0.5)
+        K.ribbon(buf, p, z, s, 3.6, "g_rock", T("6f6860"), skirt=1.0 if r.get("b") else 0.0)
+        if d < 1500.0:
+            for off in (-0.7175, 0.7175):
+                K.ribbon(buf, p, z + 0.17, s, 0.09, "t_metal", T("5a514a"), offset=off)
+
+
+def build_big_bridge(G, ways, buf):
+    """울산대교. 주탑 사이 1,150 m 의 현수교이고 주탑은 203 m 다. 지도에는 두 방향의 차로가 따로 그려져 있다."""
+    L = G.L
+
+    def even(p, n):
+        p = np.asarray(p, float)
+        s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+        t = np.linspace(0, s[-1], n)
+        return np.c_[np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])]
+    n = 241
+    c = (even(ways[0]["p"], n) + even(ways[1]["p"][::-1], n)) / 2
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(c, axis=0).T))])
+    wet = L.shore(*c.T) < 0
+    if not wet.any():
+        return
+    mid = (s[wet][0] + s[wet][-1]) / 2
+    ta, tb = mid - 575.0, mid + 575.0
+    g = G.z(*c.T)
+    deck = Z_WATER + 64.0
+    f = np.minimum(smooth(s / max(ta - 60.0, 1.0)), smooth((s[-1] - s) / max(s[-1] - tb - 60.0, 1.0)))
+    base = g[0] + (g[-1] - g[0]) * s / s[-1] + 0.3
+    z = np.maximum(base + (deck - base) * f, g + 0.3)
+    nl, tg = K.normals(c)
+    K.ribbon(buf, c, z - 0.05, s, 25.0, "g_hard", T("8b8a85"), skirt=3.0)
+    grey, cable = T("b9bcbd"), T("d8d9d6")
+    for side in (1, -1):
+        K.ribbon(buf, c, z + 0.02, s, 7.6, "road_o2", offset=side * 5.6)
+        rail = c + nl * side * 12.3
+        q = np.zeros((len(c) - 1, 4, 3))
+        q[:, 0, :2], q[:, 1, :2], q[:, 2, :2], q[:, 3, :2] = rail[:-1], rail[1:], rail[1:], rail[:-1]
+        q[:, 0, 2], q[:, 1, 2], q[:, 2, 2], q[:, 3, 2] = z[:-1], z[1:], z[1:] + 1.2, z[:-1] + 1.2
+        buf.quads(q, "t_matte", T("9aa0a4"))
+        buf.quads(q[:, ::-1], "t_matte", T("9aa0a4"))
+    top = Z_WATER + 203.0
+
+    def at(sv):
+        i = int(np.clip(np.searchsorted(s, sv), 1, len(s) - 1))
+        u = (sv - s[i - 1]) / max(s[i] - s[i - 1], 1e-6)
+        return c[i - 1] + (c[i] - c[i - 1]) * u, nl[i], tg[i], z[i - 1] + (z[i] - z[i - 1]) * u
+
+    for ts, back in ((ta, -1), (tb, 1)):
+        o, nrm, tan, zd = at(ts)
+        yaw = math.degrees(math.atan2(tan[1], tan[0]))
+        for side in (1, -1):                                        # 주탑 다리 둘
+            leg = o + nrm * side * 14.5
+            for z0, z1, sx, sy in ((Z_WATER - 6.0, zd + 8.0, 7.0, 6.0), (zd + 8.0, top - 60.0, 6.0, 5.0), (top - 60.0, top, 5.0, 4.5)):
+                obox(buf, leg[0], leg[1], yaw, sx, sy, z0, z1, "g_hard", grey, hull=True)
+        for zc, h in ((zd - 7.0, 6.0), (zd + (top - zd) * 0.55, 5.0), (top - 5.0, 5.0)):
+            obox(buf, o[0], o[1], yaw, 4.5, 29.0, zc, zc + h, "g_hard", grey, hull=True)
+        anchor, _, _, za = at(ts + back * 330.0)                    # 뒷줄은 앵커리지로 곧게 내려간다
+        obox(buf, anchor[0], anchor[1], yaw, 40.0, 30.0, float(G.z(*anchor)) - 2.0, za + 2.0, "g_hard", grey, hull=True)
+        for side in (1, -1):
+            strut(buf, (*(o + nrm * side * 13.0), top), (*(anchor + nrm * side * 13.0), za + 1.5), 0.45, "t_matte", cable)
+    low = at(mid)[3] + 5.0
+    for side in (1, -1):                                            # 주 케이블과 행어
+        pts = []
+        for sv in np.linspace(ta, tb, 59):
+            o, nrm, _, zd = at(sv)
+            sag = ((sv - mid) / 575.0) ** 2
+            pts.append((*(o + nrm * side * 13.0), low * (1 - sag) + top * sag, zd))
+        for q0, q1 in zip(pts[:-1], pts[1:]):
+            strut(buf, q0[:3], q1[:3], 0.45, "t_matte", cable)
+        for q in pts[1:-1]:
+            strut(buf, (q[0], q[1], q[3] + 0.5), q[:3], 0.12, "t_matte", cable)
+    i = 0
+    while i < len(c) - 1:                                           # 상판 충돌체와 접속교 교각
+        j = min(i + 4, len(c) - 1)
+        cr = [c[i] + nl[i] * 12.5, c[i] - nl[i] * 12.5, c[j] + nl[j] * 12.5, c[j] - nl[j] * 12.5]
+        zz = [z[i], z[i], z[j], z[j]]
+        if max(z[i] - g[i], z[j] - g[j]) > 1.0:
+            buf.hulls.append(np.array([(x, y, q) for (x, y), q in zip(cr, zz)] + [(x, y, q - 3.0) for (x, y), q in zip(cr, zz)]))
+        if z[i] - g[i] > 5.0 and not (ta - 20.0 < s[i] < tb + 20.0):
+            yaw = math.degrees(math.atan2(tg[i][1], tg[i][0]))
+            obox(buf, c[i][0], c[i][1], yaw, 3.0, 14.0, min(g[i], Z_WATER) - 2.0, z[i] - 3.0, "g_hard", grey, hull=True)
+        i = j
 
 
 # ---------------------------------------------------------------- 건물
-def _hall(bag, rect, rng):
-    """EV 공장의 이웃 동. 흰 패널 벽과 띠창, 옥상 설비."""
-    x0, y0, x1, y1, h = rect
-    bag.box((x0, y0, x1, y1), Z_LAND, h, "paint_white")
-    bag.box((x0 - 0.04, y0 - 0.04, x1 + 0.04, y1 + 0.04), Z_LAND, 1.2, "panel_grey", hull=False)
-    for y in (y0 - 0.05, y1):
-        bag.box((x0 + 4.0, y, x1 - 4.0, y + 0.05), h * 0.45, h * 0.45 + 3.0, "window_dark", hull=False)
-    bag.box((x0 + 0.8, y0 + 0.8, x1 - 0.8, y1 - 0.8), h, h + 0.2, "roof_metal", hull=False)
-    for _ in range(8):
-        x, y = rng.uniform(x0 + 10.0, x1 - 10.0), rng.uniform(y0 + 10.0, y1 - 10.0)
-        bag.box((x - 3.0, y - 1.5, x + 3.0, y + 1.5), h + 0.2, h + 2.2, "paint_grey")
+WALL_FACTORY = [("e9e9e6", 3), ("dfe3e6", 3), ("d6dbe0", 2), ("c9d3dc", 2), ("ece6d6", 2), ("bfc7cc", 1), ("d8d2c2", 1)]
+ROOF_FACTORY = [("d9d8e6", 45), ("c9cad6", 22), ("e8e8ea", 10), ("8fa9c9", 9), ("5fa898", 7), ("9aa0a6", 6), ("b65a48", 1)]
+WALL_FLATS = [("efece4", 3), ("e6e2d8", 3), ("dcdad4", 2), ("e9e4d2", 2), ("d9dde0", 2), ("d7cfc0", 1)]
+WALL_TOWN = [("d9d2c4", 3), ("c9c3b6", 3), ("e4e0d6", 3), ("b9b2a6", 2), ("cfc7bb", 2), ("a9a39a", 1), ("d8cdbf", 2), ("c2b8a8", 2),
+             ("a8705c", 2), ("8f5f4e", 1)]
+ROOF_TOWN = [("5d8a5b", 40), ("8f8f8a", 30), ("b9b8b2", 15), ("6c8fb5", 8), ("a35f4a", 7)]
+TALL = dict(school=14.0, university=16.0, college=16.0, kindergarten=8.0, hospital=28.0, hotel=36.0, church=14.0, cathedral=18.0,
+            public=13.0, train_station=12.0, transportation=10.0, retail=9.0)
 
 
-def _shed(bag, x0, y0, x1, y1, h, roof="roof_teal", bay=18.0, rise=1.6):
-    """박공지붕이 여러 줄 이어진 기존 공장."""
-    bag.box((x0, y0, x1, y1), Z_LAND, h, "wall_old", hull=False)
-    bag.part.hull_box(x1 - x0, y1 - y0, h + rise - Z_LAND, at=((x0 + x1) / 2, (y0 + y1) / 2, (h + rise + Z_LAND) / 2))
-    n = max(1, int(round((y1 - y0) / bay)))
-    v, polys = [], []
-    for j in range(n):
-        ya, yb = y0 + (y1 - y0) * j / n, y0 + (y1 - y0) * (j + 1) / n
-        b = len(v)
-        v += [(x0, ya, h), (x1, ya, h), (x0, (ya + yb) / 2, h + rise), (x1, (ya + yb) / 2, h + rise), (x0, yb, h), (x1, yb, h)]
-        polys += [(b, b + 1, b + 3, b + 2), (b + 2, b + 3, b + 5, b + 4), (b, b + 2, b + 4), (b + 1, b + 5, b + 3)]
-    bag.add(M.from_polys(v, polys, roof, crease=10.0), hull=False)
+def building_style(b, area, yard, rng):
+    """(높이, 벽 재질, 벽 색, 지붕 재질, 지붕 색). 지도에 높이나 층수가 있으면 그대로 쓴다."""
+    k = b["k"]
+    factory = k in ("industrial", "warehouse", "hangar", "service") or (k == "yes" and (yard and area > 250.0 or area > 2500.0))
+    if k == "greenhouse":
+        return 3.5, "t_gloss", T("dfe6e3"), "t_gloss", T("e6ecea")
+    if k == "roof":
+        return 5.0, "t_metal", T("9aa0a6"), "b_roof", T("c2c6cf")
+    if b.get("h"):
+        h = float(b["h"])
+    elif b.get("lv"):
+        h = float(b["lv"]) * (2.9 if k == "apartments" else 3.3) + 1.0
+    elif k == "apartments":
+        h = (rng.integers(12, 26) if area > 250.0 else rng.integers(4, 7)) * 2.9 + 1.0
+    elif factory:
+        h = (6.0 if area < 300.0 else 9.0 if area < 2000.0 else 12.0 if area < 10000.0 else 15.0) * rng.uniform(0.9, 1.2)
+    elif k in TALL:
+        h = TALL[k] * rng.uniform(0.9, 1.15)
+    elif k in ("house", "detached", "terrace"):
+        h = rng.uniform(5.5, 7.5)
+    elif k == "commercial":
+        h = rng.uniform(9.0, 20.0)
+    else:
+        h = rng.uniform(4.0, 7.0) if area < 80.0 else rng.uniform(6.0, 13.0) if area < 300.0 else rng.uniform(8.0, 16.0)
+    if factory:
+        big = area > 600.0
+        return h, "b_panel", T(pick(rng, WALL_FACTORY)), "b_roof" if big else "b_flat", T(pick(rng, ROOF_FACTORY) if big else "9a9a96")
+    if k == "apartments":
+        return h, "b_wall", T(pick(rng, WALL_FLATS)), "b_flat", T("9a9a96")
+    if k == "commercial" and area > 400.0 and rng.random() < 0.35:
+        return h, "b_glass", T("9fb2bd"), "b_flat", T("8f8f8a")
+    return h, "b_wall", T(pick(rng, WALL_TOWN)), "b_flat", T(pick(rng, ROOF_TOWN))
 
 
-def build_plant(a, rng, cars):
-    bag = Bag(a.part("plant"))
-    _hall(bag, HALL_B, rng)
-    _hall(bag, HALL_C, rng)
-    _hall(bag, HALL_D, rng)
-    bag.close()
+def build_town(a, G, data):
+    L = G.L
+    tiles = defaultdict(K.Buf)                                      # 3 km 칸마다 메시 하나
 
-    bag = Bag(a.part("works"))
-    lot = (490.0, 310.0)                                    # 이 칸은 완성차 야적장이다
-    for y0 in (310.0, 450.0, 590.0):                        # 북쪽
-        for x0 in np.arange(-310.0, 701.0, 200.0):
-            if (x0, y0) == lot or rng.random() < 0.08:
+    def at(x, y):
+        return tiles[(int(x // 3000.0), int(y // 3000.0))]
+    rng = np.random.default_rng(5)
+    for b in data["buildings"]:
+        if b["id"] in HALL_IDS:
+            continue
+        p = ring_of(b["p"])
+        area = K.area(p) if len(p) >= 3 else 0.0
+        if area < 12.0:
+            continue
+        c = p.mean(axis=0)
+        if float(L.shore(c[0], c[1])) < 0 and b["k"] != "roof":
+            continue
+        d = float(site_dist(c[0], c[1]))
+        buf = at(c[0], c[1])
+        zs = G.z(p[:, 0], p[:, 1])
+        z0, zb = float(zs.max()), float(zs.min()) - 0.6
+        h, wall, wc, roof, rc = building_style(b, area, int(L.kind(c[0], c[1])) == SL.YARD, rng)
+        cen, u, hu, hw = K.obb(p)
+        across = np.array([-u[1], u[0]])
+
+        def roof_uv(q, u=u, across=across):
+            return np.c_[q @ u, q @ across]                         # 지붕 골은 긴 변을 따라 되풀이된다
+        if b["k"] == "roof":                                        # 기둥 위의 지붕만 있는 구조물
+            buf.prism(p, z0 + h - 0.4, z0 + h, wall, roof, wc, rc, floor=True, roof_uv=roof_uv)
+            buf.hulls.append(K.obb_hull(p, z0 + h - 0.4, z0 + h))
+            continue
+        buf.prism(p, zb, z0 + h, wall, roof, wc, rc, base=z0, roof_uv=roof_uv)
+        buf.hulls.append(K.obb_hull(p, zb, z0 + h))
+        if b["k"] == "apartments" and h > 25.0 and d < 4000.0:      # 옥탑 (승강기 기계실)
+            obox(buf, cen[0], cen[1], math.degrees(math.atan2(u[1], u[0])), min(hu, 6.0), min(hw * 1.2, 5.0), z0 + h, z0 + h + 3.2,
+                 "t_matte", wc)
+    build_infill(G, data, at)
+    for t in data["tanks"]:                                         # 저장 탱크
+        x, y, r = t[0], t[1], max(t[2], 1.5)
+        h = t[3] if len(t) > 3 and t[3] else (8.0 if r < 4.0 else 12.0 if r < 10.0 else 16.0 if r < 25.0 else 20.0)
+        d = float(site_dist(x, y))
+        buf = at(x, y)
+        seg = 24 if r > 15.0 else 16 if d < 4000.0 else 10
+        ang = np.arange(seg) * 2 * math.pi / seg
+        ring = np.c_[x + r * np.cos(ang), y + r * np.sin(ang)]
+        z0 = float(G.z(x, y))
+        col = np.asarray(T(pick(rng, [("e8e8e4", 6), ("c5c9cb", 2), ("b9cdbf", 1), ("cfd6de", 1)])))
+        buf.prism(ring, z0 - 0.5, z0 + h, "t_gloss", None, col, base=z0)
+        top = np.vstack([np.c_[ring, np.full(seg, z0 + h)], [(x, y, z0 + h + r * 0.12)]])
+        tri = np.c_[np.arange(seg), (np.arange(seg) + 1) % seg, np.full(seg, seg)]
+        nrm = np.vstack([np.c_[np.cos(ang) * 0.12, np.sin(ang) * 0.12, np.ones(seg)], [(0, 0, 1)]])
+        buf.add(top, nrm / np.linalg.norm(nrm, axis=1, keepdims=True), None, tri, "t_gloss", col * 0.92)
+        sub = ang[::max(seg // 8, 1)]
+        buf.hulls.append(np.array([(x + r * math.cos(q), y + r * math.sin(q), zz) for q in sub for zz in (z0 - 0.5, z0 + h)]))
+    for pr in data["piers"]:                                        # 부두
+        p = ring_of(pr["p"])
+        if pr.get("closed") and len(p) > 3:
+            at(*p[0]).prism(p, Z_WATER - 4.0, Z_WATER + 2.6, "g_hard", "g_hard", T("8b8a85"), T("9a9994"))
+    for (i, j), buf in sorted(tiles.items()):
+        buf.into(a.part(f"town_{i + 4}{j + 4}"))
+
+
+def build_infill(G, data, at):
+    """지도에 건물이 그려지지 않은 주택가를 채운다. 골목을 따라 저층 주택을 놓는다. 집 하나하나의 자리와 크기는 추정이다."""
+    L = G.L
+    g = L.far
+    rng = np.random.default_rng(31)
+    img, lanes, roads = g.image(), g.image(), g.image()
+    dr, dl, dw = ImageDraw.Draw(img), ImageDraw.Draw(lanes), ImageDraw.Draw(roads)
+    for b in data["buildings"]:
+        dr.polygon(g.px(b["p"]), fill=1, outline=1)
+    pts, tan = [], []
+    for r in data["roads"]:
+        if r.get("t") or road_spec(r) is None:
+            continue
+        dw.line(g.px(r["p"]), fill=1, width=2)
+        if r["c"] in ("residential", "living_street"):
+            dl.line(g.px(r["p"]), fill=1, width=1)
+            q, _ = K.resample(r["p"], 10.0)
+            if len(q) > 1:
+                pts.append(q)
+                tan.append(K.normals(q)[1])
+    built = ndimage.binary_dilation(np.asarray(img) > 0, iterations=2)
+    alley = ndimage.distance_transform_edt(np.asarray(lanes) == 0) * g.step < 28.0
+    zone = ((L.cls_far == SL.TOWN) | ((L.cls_far == SL.URBAN) & alley)) & ~built & (np.asarray(roads) == 0) & (L.sd_far > 15.0)
+    tree, tan = cKDTree(np.vstack(pts)), np.vstack(tan)
+    gx, gy = np.meshgrid(np.arange(g.x0, g.x1, 19.0), np.arange(g.y0, g.y1, 17.0))
+    gx = gx + rng.uniform(-2.0, 2.0, gx.shape)
+    gy = gy + rng.uniform(-2.0, 2.0, gy.shape)
+    ok = g.pick(zone, gx, gy)
+    x, y = gx[ok], gy[ok]
+    d = site_dist(x, y)
+    keep = (d > 80.0) & (rng.random(len(x)) < 0.9)
+    x, y, d = x[keep], y[keep], d[keep]
+    _, idx = tree.query(np.c_[x, y])
+    yaw = np.degrees(np.arctan2(tan[idx, 1], tan[idx, 0]))
+    z = G.z(x, y)
+    for i in range(len(x)):
+        floors = pick(rng, [(2, 4), (3, 4), (4, 3), (5, 1)])
+        obox(at(x[i], y[i]), x[i], y[i], yaw[i], rng.uniform(8.0, 12.0), rng.uniform(7.0, 10.0), z[i] - 0.8,
+             z[i] + floors * 3.1 + 0.8, "b_wall", T(pick(rng, WALL_TOWN)), hull=True, roof="b_flat", roof_col=T(pick(rng, ROOF_TOWN)), base=z[i])
+    return len(x)
+
+
+# ---------------------------------------------------------------- EV 공장
+PANEL, PANEL_LOW, ROOF = "e4e6e3", "c6cacc", "e2e4e6"           # 지붕 색은 a_building 의 지붕과 같다
+
+
+def _facade(buf, p0, p1, h, rng):
+    """바깥벽 한 면의 창 띠, 문, 홈통. p0 -> p1 로 갈 때 오른쪽이 바깥이다."""
+    p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+    length = float(np.hypot(*(p1 - p0)))
+    if length < 18.0:
+        return
+    u = (p1 - p0) / length
+    out = np.array([u[1], -u[0]])
+    yaw = math.degrees(math.atan2(u[1], u[0]))
+
+    def panel(a0, a1, z0, z1, mat, col, proud=0.05):
+        q0, q1 = p0 + u * a0 + out * proud, p0 + u * a1 + out * proud
+        buf.quads([[(*q0, z0), (*q1, z0), (*q1, z1), (*q0, z1)]], mat, col, [(a0, z0), (a1, z0), (a1, z1), (a0, z1)])
+
+    for z0, z1 in ((7.2, 10.2),) + (((h - 7.0, h - 4.0),) if h > 20.0 else ()):       # 고측창
+        a = 9.0
+        while a + 24.0 < length - 9.0:
+            panel(a, a + 24.0, z0, z1, "b_glass", T("9fb2bd"))
+            a += 30.0
+    a = 6.0
+    while a < length - 3.0:                                         # 홈통
+        q = p0 + u * a + out * 0.09
+        obox(buf, q[0], q[1], yaw, 0.16, 0.16, Z_LAND, h, "t_metal", T("b4b8ba"))
+        a += 12.0
+    a = 30.0 + rng.uniform(0.0, 12.0)
+    while a < length - 20.0:                                        # 셔터문과 출입문, 그 위 차양
+        panel(a - 2.6, a + 2.6, Z_LAND, 5.2, "b_panel", T("8f969b"), 0.06)
+        panel(a + 5.0, a + 6.1, Z_LAND, 2.2, "t_matte", T("3c4348"), 0.06)
+        c = p0 + u * (a + 1.2) + out * 1.3
+        obox(buf, c[0], c[1], yaw, 9.0, 2.6, 5.5, 5.75, "t_metal", T("9aa0a6"), hull=True)
+        a += 54.0 + rng.uniform(0.0, 14.0)
+
+
+def _hall(buf, poly, rects, h, rng, plain=()):
+    """동 하나. plain 은 창과 문을 내지 않는 변의 번호 (통로에 면한 변)."""
+    p = np.asarray(poly, float)
+    k = len(p)
+    top = h + PARAPET
+    for z0, z1, col in ((Z_LAND - 0.3, 4.5, PANEL_LOW), (4.5, top, PANEL)):
+        buf.prism(p, z0, z1, "b_panel", None, T(col), base=Z_LAND)
+    tri = np.asarray(M._ear_clip([tuple(q) for q in p]), int).reshape(-1, 3)
+    buf.add(np.c_[p, np.full(k, h)], (0, 0, 1), p, tri, "b_roof", T(ROOF))
+    q = np.roll(p, -1, axis=0)
+    inner = np.zeros((k, 4, 3))                                     # 난간벽 안쪽 면
+    inner[:, 0, :2], inner[:, 1, :2], inner[:, 2, :2], inner[:, 3, :2] = q, p, p, q
+    inner[:, 0, 2] = inner[:, 1, 2] = h
+    inner[:, 2, 2] = inner[:, 3, 2] = top
+    buf.quads(inner, "b_panel", T(PANEL))
+    for i in range(k):
+        if i not in plain:
+            _facade(buf, p[i], q[i], h, rng)
+    for x0, y0, x1, y1 in rects:
+        buf.hulls.append(corners(x0, y0, x1, y1, Z_LAND - 0.3, top))
+        if x1 - x0 < 40.0 or y1 - y0 < 30.0:
+            continue
+        for i in range(int((x1 - x0 - 30.0) // 48.0) + 1):          # 지붕 위 공조기
+            for j in range(int((y1 - y0 - 24.0) // 36.0) + 1):
+                cx, cy = x0 + 15.0 + i * 48.0 + rng.uniform(-3, 3), y0 + 12.0 + j * 36.0 + rng.uniform(-2, 2)
+                buf.box(cx - 2.8, cy - 1.4, h, cx + 2.8, cy + 1.4, h + 2.1, "t_metal", T("b8bcc0"), hull=True)
+                buf.box(cx - 3.6, cy - 0.35, h, cx - 2.8, cy + 0.35, h + 0.9, "t_metal", T("9aa0a6"))
+
+
+def build_plant(a, rng):
+    buf = K.Buf()
+    _hall(buf, HALL_A, RECTS_A, ROOF_Z, rng, plain=(8, 9))
+    _hall(buf, HALL_B, RECTS_B, 27.0, rng)
+    _hall(buf, HALL_C, RECTS_C, 19.0, rng)
+    # 의장 건물과 1동 나머지 사이의 통로를 덮는 지붕. 밖에서는 1동 전체가 한 지붕으로 보인다.
+    for x0, y0, x1, y1 in ((180.5, 0.0, 195.0, 123.0), (0.0, 108.5, 180.5, 123.0)):
+        buf.prism([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], ROOF_Z - 0.15, ROOF_Z, "t_matte", "b_roof", T("d9dbdc"), T(ROOF), floor=True)
+        buf.hulls.append(corners(x0, y0, x1, y1, ROOF_Z - 0.15, ROOF_Z))
+    top = ROOF_Z + PARAPET
+    for x0, y0, x1, y1, z0 in ((180.5, 0.0, 195.0, 0.4, 9.0), (0.0, 108.5, 0.4, 123.0, 9.0),     # 통로 입구의 윗벽
+                               (-0.3, -0.3, 180.5, 0.1, ROOF_Z + 0.02), (-0.3, 0.1, 0.1, 108.5, ROOF_Z + 0.02)):  # 의장 건물 위 난간벽
+        buf.box(x0, y0, z0, x1, y1, top, "b_panel", T(PANEL), hull=True)
+    for y in np.arange(6.0, 120.0, 12.0):                           # 통로 조명
+        buf.box(187.2, y - 0.6, ROOF_Z - 0.22, 188.0, y + 0.6, ROOF_Z - 0.15, "lamp_white")
+    for x in np.arange(6.0, 178.0, 12.0):
+        buf.box(x - 0.6, 115.4, ROOF_Z - 0.22, x + 0.6, 116.2, ROOF_Z - 0.15, "lamp_white")
+    for rects in LINKS:                                             # 동과 동을 잇는 공중 통로
+        for x0, y0, x1, y1 in rects:
+            buf.prism([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], 7.5, 12.5, "b_panel", "b_roof", T(PANEL), T(ROOF), base=0.0, floor=True)
+            buf.hulls.append(corners(x0, y0, x1, y1, 7.5, 12.5))
+            for cx, cy in ((x0 + 1.2, y0 + 1.2), (x1 - 1.2, y0 + 1.2), (x1 - 1.2, y1 - 1.2), (x0 + 1.2, y1 - 1.2)):
+                buf.box(cx - 0.4, cy - 0.4, Z_LAND - 0.3, cx + 0.4, cy + 0.4, 7.5, "t_metal", T("9aa0a6"), hull=True)
+    buf.into(a.part("plant"))
+
+
+# ---------------------------------------------------------------- 나무
+def _clump(rng, c, r, seg, rings, z0, z1):
+    """잎 뭉치 하나. 구를 들쭉날쭉하게 부풀리고, 아래쪽과 수관 안쪽은 어둡게 칠한다."""
+    m = M.sphere(1.0, "t_leaf", seg=seg, rings=rings)
+    d = m.v / np.maximum(np.linalg.norm(m.v, axis=1, keepdims=True), 1e-9)
+    k = np.ones(len(d))
+    for f, amp in ((2.6, 0.20), (4.7, 0.14), (7.9, 0.08)):         # 위치로만 정해야 이음매가 벌어지지 않는다
+        k += amp * np.sin(d @ (rng.normal(size=3) * f) + rng.uniform(0, 6.28))
+    m.v = d * k[:, None] * r * np.array([1.0, 1.0, 0.78]) + np.asarray(c, float)
+    m.n = d
+    h = np.clip((m.v[:, 2] - z0) / (z1 - z0), 0.0, 1.0)
+    m.col = np.repeat(-(0.50 + 0.38 * h + 0.14 * np.clip(d[:, 2], -1.0, 1.0))[:, None], 3, axis=1)
+    return m
+
+
+def _tufts(rng, cen, count, z0, z1):
+    """수관 겉에 꽂은 작은 잎 다발. 윤곽을 잘게 깨뜨린다. 법선은 수관 바깥을 향하게 해서 뭉치와 같이 밝아진다."""
+    buf = K.Buf()
+    cen = np.asarray(cen, float)
+    for _ in range(count):
+        x, y, z, r = cen[rng.integers(len(cen))]
+        d = rng.normal(size=3)
+        d[2] = abs(d[2]) * 0.8 - 0.25
+        d /= np.linalg.norm(d)
+        o = np.array([x, y, z]) + d * r * np.array([1.0, 1.0, 0.78]) * rng.uniform(0.92, 1.12)
+        u = np.cross(d, rng.normal(size=3))
+        u /= np.linalg.norm(u)
+        w = np.cross(d, u) * rng.uniform(0.5, 1.0) + d * rng.uniform(-0.4, 0.7)
+        size = rng.uniform(0.32, 0.6)
+        p = np.array([o - u * size, o + u * size, o + w * size * 1.7])
+        shade = -(0.52 + 0.40 * np.clip((o[2] - z0) / (z1 - z0), 0, 1) + rng.uniform(-0.06, 0.10))
+        for tri in ((0, 1, 2), (0, 2, 1)):                          # 양면
+            buf.add(p, np.tile(d, (3, 1)), None, [tri], "t_leaf", np.full((3, 3), shade))
+    return buf.mesh()
+
+
+def _tree_broad(rng, clumps, seg, rings, limbs=True, tufts=0):
+    """활엽수. 줄기 위에 굵은 가지 몇 개와 잎 뭉치 clumps 개."""
+    buf = K.Buf()
+    bark = T("4a3d30")
+    fork = np.array([rng.uniform(-0.12, 0.12), rng.uniform(-0.12, 0.12), 2.7])
+    strut(buf, (0, 0, -0.2), fork, 0.17, "t_matte", bark)
+    m = buf.mesh() if clumps > 1 else M.cone(0.22, 0.12, 3.6, "t_matte", seg=5, at=(0, 0, 1.6))
+    if clumps == 1:
+        m.col = np.tile(bark, (len(m.v), 1))
+        m.add(_clump(rng, (0, 0, 5.3), 2.9, seg, rings, 2.6, 8.0))
+        return m
+    cen = []
+    for i in range(clumps):
+        a = 2.399 * i + rng.uniform(-0.3, 0.3)                      # 황금각으로 돌려 가며 고르게
+        t = (i + 0.5) / clumps
+        rad = 2.15 * math.sqrt(1.0 - (2.0 * t - 1.0) ** 2 * 0.72) * rng.uniform(0.75, 1.0)
+        cen.append((rad * math.cos(a), rad * math.sin(a), 3.7 + 3.6 * t + rng.uniform(-0.25, 0.25), rng.uniform(1.15, 1.65)))
+    cen.append((0.0, 0.0, 5.4, 1.9))                                # 가운데를 메운다
+    if limbs:
+        buf = K.Buf()
+        for x, y, z, _ in sorted(cen, key=lambda q: q[2])[:5]:
+            strut(buf, fork, (x * 0.8, y * 0.8, z - 0.3), 0.07, "t_matte", bark)
+        m.add(buf.mesh())
+    for x, y, z, r in cen:
+        m.add(_clump(rng, (x, y, z), r, seg, rings, 2.6, 8.4))
+    if tufts:
+        m.add(_tufts(rng, cen, tufts, 2.6, 8.4))
+    return m
+
+
+def _tree_pine():
+    m = M.cone(0.20, 0.10, 4.0, "t_matte", seg=5, at=(0, 0, 2.0))
+    m.col = np.tile(T("3f3227"), (len(m.v), 1))
+    for z, r0, h in ((3.2, 2.0, 2.6), (4.9, 1.5, 2.4), (6.4, 1.0, 2.2)):
+        c = M.cone(r0, 0.05, h, "t_leaf", seg=7, at=(0, 0, z + h / 2))
+        c.col = np.full((len(c.v), 3), -1.0)
+        m.add(c)
+    return m
+
+
+LEAF = [("4f6b34", 3), ("5b7a3a", 3), ("466232", 2), ("6a8040", 2), ("3f5a30", 2), ("7a8a45", 1)]
+
+
+def build_green(a, G, R, data, built):
+    L = G.L
+    rng = np.random.default_rng(9)
+    spots = [(t[0], t[1], 0) for t in data["trees"]]                # (x, y, 종류) 종류: 0 가로수, 1 숲, 2 공원
+
+    def row(p, step):
+        spots.extend((x, y, 0) for x, y in K.resample(p, step)[0])
+
+    for line in data["tree_rows"]:
+        row(line, 8.0)
+    for c, nrm, cls in R.walks:                                     # 큰길 보도의 가로수
+        if cls in ("primary", "secondary", "tertiary") and len(c) > 6:
+            spots.extend((x, y, 0) for x, y in (c[::3] + nrm[::3] * 0.6)[1:-1])
+    row([(LAWN[0] + 6.0, -35.5), (LAWN[2] - 6.0, -35.5)], 9.0)      # 부지 남쪽 녹지 띠 (추정)
+    g = L.near
+    cx, cy = g.centers()
+    gx, gy = np.meshgrid(cx[::8], cy[::8])
+    gx = gx + (rng.random(gx.shape) - 0.5) * 6.0
+    gy = gy + (rng.random(gy.shape) - 0.5) * 6.0
+    kind, d = L.kind(gx, gy), site_dist(gx, gy)
+    wood = (kind == SL.WOOD) & (d < 1500.0) & (rng.random(gx.shape) < np.where(d < 700.0, 0.8, 0.3))
+    park = (kind == SL.GRASS) & (d < 1300.0) & (rng.random(gx.shape) < 0.06)
+    spots.extend((x, y, 1) for x, y in zip(gx[wood], gy[wood]))
+    spots.extend((x, y, 2) for x, y in zip(gx[park], gy[park]))
+    s = np.asarray(spots, float)
+    ok = (L.shore(s[:, 0], s[:, 1]) > 4.0) & ~in_halls(s[:, 0], s[:, 1], 2.0) & (site_dist(s[:, 0], s[:, 1]) < 3000.0)
+    ok &= ~g.pick(built, s[:, 0], s[:, 1]) | ~g.inside(s[:, 0], s[:, 1])
+    s = s[ok]
+    s = s[~R.on_road(s[:, 0], s[:, 1], 0.8)]
+    _, idx = np.unique(np.floor(s[:, :2] / 3.5).astype(int), axis=0, return_index=True)       # 너무 붙은 나무는 하나만
+    s = s[np.sort(idx)]
+    n = len(s)
+    z = G.z(s[:, 0], s[:, 1]) - 0.1
+    d = site_dist(s[:, 0], s[:, 1])
+    pine = (rng.random(n) < 0.3) & (s[:, 2] == 1)
+    scale = np.where(s[:, 2] == 0, rng.uniform(0.75, 1.05, n), rng.uniform(0.9, 1.6, n))
+    cols = np.array([T(pick(rng, LEAF)) for _ in range(n)])
+    cols[pine] *= np.array([0.75, 0.85, 0.8])
+    yaw = rng.uniform(0, 360, n)
+    # 가까운 나무는 잎 뭉치를 여러 개 쓰고 모양도 몇 가지를 섞는다. 멀수록 단순하다.
+    shape = rng.integers(0, 3, n)
+    lod = np.where(d < 260.0, 0, np.where(d < 900.0, 1, 2))
+    lod[pine] = 3
+    tmpl = {0: [_tree_broad(rng, 11, 10, 6, tufts=170) for _ in range(3)],
+            1: [_tree_broad(rng, 5, 7, 5, limbs=False, tufts=36) for _ in range(3)],
+            2: [_tree_broad(rng, 1, 6, 4)] * 3, 3: [_tree_pine()] * 3}
+    girth = scale * rng.uniform(0.85, 1.15, n)
+    wide = np.c_[girth, girth, scale * rng.uniform(0.9, 1.2, n)]
+    buf = K.Buf()
+    for level in range(4):
+        for k in range(3):
+            m = (lod == level) & (shape == k)
+            buf.inst(tmpl[level][k], np.c_[s[m, 0], s[m, 1], z[m]], yaw[m], wide[m], cols[m])
+    print("    나무", [int((lod == i).sum()) for i in range(4)])
+    for i in np.nonzero(d < 800.0)[0]:                               # 줄기 충돌체
+        buf.hulls.append(corners(s[i, 0] - 0.22, s[i, 1] - 0.22, s[i, 0] + 0.22, s[i, 1] + 0.22, z[i], z[i] + 3.4 * scale[i]))
+    buf.into(a.part("green"))
+    return n
+
+
+# ---------------------------------------------------------------- 차량
+CAR_COLORS = [("f2f2f0", 30), ("c8cacc", 18), ("8e9296", 14), ("1b1c1e", 16), ("3a3f48", 8), ("27406b", 6), ("7a1f22", 4), ("5a6a58", 2),
+              ("b9b2a0", 2)]
+
+
+def _car_low():
+    """먼 주차장의 차. 차체와 유리 두 덩어리."""
+    b = K.Buf()
+    for lo, hi, z0, z1, col in ((((-2.3, -0.9), (2.3, 0.9)), ((-2.3, -0.9), (2.2, 0.9)), 0.12, 1.0, (-1.0, -1.0, -1.0)),
+                                (((-1.9, -0.86), (0.95, 0.86)), ((-1.35, -0.72), (0.3, 0.72)), 1.0, 1.46, (0.035, 0.05, 0.065))):
+        (ax, ay), (bx, by) = lo
+        (cx, cy), (dx, dy) = hi
+        base = [(ax, ay), (bx, ay), (bx, by), (ax, by)]
+        top = [(cx, cy), (dx, cy), (dx, dy), (cx, dy)]
+        for i in range(4):
+            j = (i + 1) % 4
+            b.quads([[(*base[i], z0), (*base[j], z0), (*top[j], z1), (*top[i], z1)]], "t_gloss", col)
+        b.quads([[(*top[0], z1), (*top[1], z1), (*top[2], z1), (*top[3], z1)]], "t_gloss", (-1.0, -1.0, -1.0))
+    return b.mesh()
+
+
+def _car(wheels):
+    b = K.Buf()
+    side = [(-2.35, 0.34), (2.35, 0.34), (2.35, 0.74), (2.15, 0.90), (1.0, 1.0), (-1.95, 1.05), (-2.35, 0.98)]   # 차체 옆모습 (x, z)
+    w, paint, glass, dark = 0.92, (-1.0, -1.0, -1.0), (0.035, 0.05, 0.065), (0.02, 0.02, 0.022)
+    k = len(side)
+    for i in range(k):
+        (xa, za), (xb, zb) = side[i], side[(i + 1) % k]
+        b.quads([[(xa, w, za), (xa, -w, za), (xb, -w, zb), (xb, w, zb)]], "t_gloss", paint)
+    for sgn in (1, -1):
+        v = [(x, sgn * w, z) for x, z in side]
+        tri = [(0, i, i + 1) if sgn < 0 else (0, i + 1, i) for i in range(1, k - 1)]
+        b.add(v, (0, sgn, 0), np.zeros((k, 2)), tri, "t_gloss", paint)
+    lo = [(-1.9, -0.88), (0.95, -0.88), (0.95, 0.88), (-1.9, 0.88)]                                              # 유리와 지붕
+    hi = [(-1.35, -0.74), (0.3, -0.74), (0.3, 0.74), (-1.35, 0.74)]
+    for i in range(4):
+        j = (i + 1) % 4
+        b.quads([[(*lo[i], 1.0), (*lo[j], 1.0), (*hi[j], 1.46), (*hi[i], 1.46)]], "t_gloss", glass)
+    b.quads([[(*hi[0], 1.46), (*hi[1], 1.46), (*hi[2], 1.46), (*hi[3], 1.46)]], "t_gloss", paint)
+    if not wheels:                                                  # 멀리서는 바퀴 대신 어두운 아랫단
+        for s in (1, -1):
+            q = [(-2.3, s * 0.9, 0.0), (2.3, s * 0.9, 0.0), (2.3, s * 0.9, 0.34), (-2.3, s * 0.9, 0.34)]
+            b.quads([q[::-s]], "t_matte", dark)
+        return b.mesh()
+    m = b.mesh()
+    for x in (-1.45, 1.45):
+        for y in (-0.84, 0.84):
+            c = M.cyl(0.36, 0.24, "t_matte", seg=7, axis="y", at=(x, y, 0.36))
+            c.col = np.tile(dark, (len(c.v), 1))
+            m.add(c)
+    return m
+
+
+def build_cars(a, G, R, data, built):
+    L = G.L
+    rng = np.random.default_rng(21)
+    pos = []                                                        # (x, y, yaw)
+    for line in data["aisles"]:                                     # 주차장 통로 양옆에 줄지어 선 차
+        p0 = np.asarray(line, float)
+        if len(p0) < 2 or float(site_dist(*p0.T).min()) > 2000.0:
+            continue
+        p, _ = K.resample(p0, 2.6)
+        if len(p) < 3:
+            continue
+        nl, _ = K.normals(p)
+        yaw = np.degrees(np.arctan2(nl[:, 1], nl[:, 0]))
+        for side in (1, -1):
+            c = p + nl * side * 5.6
+            keep = rng.random(len(c)) < 0.86
+            pos.extend((x, y, w + (0 if side > 0 else 180)) for (x, y), w in zip(c[keep], yaw[keep]))
+    for w in R.ways:                                                # 달리는 차
+        spec = road_spec(w)
+        if spec is None or w["c"] not in ("primary", "secondary", "tertiary", "trunk") or float(site_dist(*w["p"].T).min()) > 1500.0:
+            continue
+        p, _ = K.resample(w["p"], 5.0)
+        nl, tg = K.normals(p)
+        lanes = int(round((spec[1] - 1.0) / 3.3))
+        for i in range(2, len(p) - 2):
+            if rng.random() < 0.035 * lanes:
+                if w.get("o"):
+                    off, flip = (rng.integers(0, lanes) + 0.5 - lanes / 2) * 3.3, 0.0
+                else:
+                    sgn = int(rng.choice((-1, 1)))
+                    off, flip = sgn * (rng.integers(0, max(lanes // 2, 1)) + 0.5) * 3.3, 0.0 if sgn < 0 else 180.0
+                c = p[i] + nl[i] * off
+                pos.append((c[0], c[1], math.degrees(math.atan2(tg[i][1], tg[i][0])) + flip))
+    q = np.asarray(pos, float)
+    g = L.near
+    ok = (L.shore(q[:, 0], q[:, 1]) > 3.0) & ~in_halls(q[:, 0], q[:, 1], 3.0)
+    ok &= ~g.pick(built, q[:, 0], q[:, 1]) | ~g.inside(q[:, 0], q[:, 1])
+    q = q[ok]
+    _, idx = np.unique(np.floor(q[:, :2] / 2.45).astype(int), axis=0, return_index=True)
+    q = q[np.sort(idx)]
+    n = len(q)
+    z = G.z(q[:, 0], q[:, 1]) + 0.1
+    d = site_dist(q[:, 0], q[:, 1])
+    cols = np.array([T(pick(rng, CAR_COLORS)) for _ in range(n)])
+    scale = np.c_[rng.uniform(0.92, 1.06, n), np.ones(n), rng.uniform(0.95, 1.18, n)]
+    buf = K.Buf()
+    for tmpl, m in ((_car(True), d < 200.0), (_car(False), (d >= 200.0) & (d < 600.0)), (_car_low(), d >= 600.0)):
+        buf.inst(tmpl, np.c_[q[m, 0], q[m, 1], z[m]], q[m, 2], scale[m], cols[m])
+    for i in np.nonzero(d < 800.0)[0]:
+        ang = math.radians(q[i, 2])
+        u, w = np.array([math.cos(ang), math.sin(ang)]), np.array([-math.sin(ang), math.cos(ang)])
+        c = [q[i, :2] + u * sx * 2.3 + w * sy * 0.9 for sx in (-1, 1) for sy in (-1, 1)]
+        buf.hulls.append(np.array([(x, y, zz) for x, y in c for zz in (z[i] + 0.3, z[i] + 1.45)]))
+    buf.into(a.part("cars"))
+    return n
+
+
+# ---------------------------------------------------------------- 송전탑
+def _pylon():
+    b = K.Buf()
+    col = T("9da2a5")
+    levels = [(0.0, 4.0), (12.0, 2.6), (24.0, 1.5), (34.0, 0.9), (46.0, 0.6)]
+    quad = ((1, 1), (-1, 1), (-1, -1), (1, -1))
+    for (z0, h0), (z1, h1) in zip(levels[:-1], levels[1:]):
+        for sx, sy in quad:
+            strut(b, (sx * h0, sy * h0, z0), (sx * h1, sy * h1, z1), 0.16, "t_metal", col)
+            strut(b, (sx * h0, sy * h0, z0), (-sy * h1, sx * h1, z1), 0.09, "t_metal", col)      # 가새
+            strut(b, (sx * h1, sy * h1, z1), (-sy * h1, sx * h1, z1), 0.09, "t_metal", col)
+    for z, half in ((30.0, 8.0), (36.0, 7.0), (42.0, 6.0)):         # 완금
+        strut(b, (0, -half, z), (0, half, z), 0.14, "t_metal", col)
+        strut(b, (0, -half, z), (0, 0, z + 2.0), 0.08, "t_metal", col)
+        strut(b, (0, half, z), (0, 0, z + 2.0), 0.08, "t_metal", col)
+    return b.mesh()
+
+
+def build_power(G, data, buf):
+    tw = np.asarray([t[:2] for t in data["towers"]], float)
+    tw = tw[site_dist(tw[:, 0], tw[:, 1]) < 6000.0]
+    tree = cKDTree(tw)
+    yaw = np.zeros(len(tw))
+    t = np.linspace(0, 1, 6)
+    for line in data["lines"]:
+        p = np.asarray(line, float)
+        if len(p) < 2 or float(site_dist(*p.T).min()) > 6000.0:
+            continue
+        dist, idx = tree.query(p)
+        nl, tg = K.normals(p)
+        on = dist < 12.0
+        yaw[idx[on]] = np.degrees(np.arctan2(tg[on, 1], tg[on, 0]))
+        if float(site_dist(*p.T).min()) > 4000.0:
+            continue
+        z = G.z(*p.T)
+        for off, h in ((-8.0, 30.0), (8.0, 30.0), (-7.0, 36.0), (7.0, 36.0), (-6.0, 42.0), (6.0, 42.0)):      # 전선
+            for i in range(len(p) - 1):
+                span = float(np.hypot(*(p[i + 1] - p[i])))
+                q = p[i] + (p[i + 1] - p[i]) * t[:, None]
+                zz = z[i] + (z[i + 1] - z[i]) * t + h - 1.0 - 4.0 * t * (1 - t) * span * 0.03
+                nrm = nl[i] * (1 - t[:, None]) + nl[i + 1] * t[:, None]
+                K.ribbon(buf, q + nrm * off, zz, t * span, 0.22, "t_matte", T("3a3d40"))
+    z = G.z(tw[:, 0], tw[:, 1])
+    buf.inst(_pylon(), np.c_[tw, z - 0.3], yaw)
+    for (x, y), zz in zip(tw, z):
+        buf.hulls.append(np.array([(x + dx * s, y + dy * s, zz + h) for h, s in ((0.0, 4.0), (46.0, 0.8)) for dx in (-1, 1) for dy in (-1, 1)]))
+
+
+# ---------------------------------------------------------------- 조립
+def build_street(G, R, buf):
+    """큰길 보도의 가로등과 부지 남쪽 울타리. 자리와 모양은 추정이다."""
+    grey = T("9a9ea2")
+    for c, nrm, cls in R.walks:
+        if cls not in ("trunk", "primary", "secondary") or len(c) < 12:
+            continue
+        for i in range(5, len(c) - 2, 9):
+            x, y = c[i] + nrm[i] * 0.5
+            d = float(site_dist(x, y))
+            if d > 1400.0:
                 continue
-            _shed(bag, x0, y0, x0 + rng.uniform(150.0, 172.0), y0 + rng.uniform(95.0, 112.0), rng.uniform(11.0, 16.0),
-                  roof="roof_metal" if rng.random() < 0.2 else "roof_teal")
-    for y0 in (40.0, 180.0, 320.0, 460.0, 600.0):           # 지류 서쪽
-        for x0 in np.arange(-1560.0, -559.0, 200.0):
-            if rng.random() < 0.1:
-                continue
-            _shed(bag, x0, y0, x0 + rng.uniform(150.0, 170.0), y0 + rng.uniform(95.0, 112.0), rng.uniform(11.0, 16.0),
-                  roof="roof_metal" if rng.random() < 0.2 else "roof_teal")
-    _shed(bag, -300.0, 165.0, X_PERI_W - 30.0, 262.0, 13.0)
-    for y0 in (-1060.0, -1230.0, -1400.0):                  # 강 건너
-        for x0 in np.arange(-900.0, 301.0, 240.0):
-            if rng.random() < 0.3:
-                continue
-            _shed(bag, x0, y0, x0 + rng.uniform(140.0, 200.0), y0 + rng.uniform(90.0, 120.0), rng.uniform(12.0, 18.0),
-                  roof="roof_metal" if rng.random() < 0.5 else "roof_teal")
-    bag.flat((lot[0] - 4.0, lot[1] - 4.0, lot[0] + 172.0, lot[1] + 112.0), Z_ROAD, "asphalt")
-    for row in range(10):
-        for k in range(32):
-            if cars.rng.random() < 0.92:
-                cars.put(lot[0] + 4.0 + k * 5.1, lot[1] + 3.0 + row * 10.5 + (row % 2) * 2.4 - (1 - row % 2) * 1.0, True)
-    bag.close()
+            z = float(G.z(x, y))
+            buf.box(x - 0.09, y - 0.09, z - 0.2, x + 0.09, y + 0.09, z + 9.0, "t_metal", grey, hull=d < 700.0)
+            tip = np.array([x, y]) - nrm[i] * 2.2
+            strut(buf, (x, y, z + 8.9), (*tip, z + 9.3), 0.05, "t_metal", grey)
+            yaw = math.degrees(math.atan2(nrm[i][1], nrm[i][0]))
+            obox(buf, tip[0], tip[1], yaw, 0.75, 0.28, z + 9.22, z + 9.36, "t_metal", T("c9ccce"))
+    y = LAWN[1] - 1.2                                               # 울타리: 기둥과 위아래 가로대, 세로 살
+    z = Z_LAND
+    x = LAWN[0]
+    dark = T("3c4144")
+    while x < LAWN[2]:
+        x1 = min(x + 3.0, LAWN[2])
+        if not R.on_road(np.array([x, x1]), np.array([y, y]), 1.5).any():
+            buf.box(x - 0.04, y - 0.04, z - 0.2, x + 0.04, y + 0.04, z + 2.1, "t_matte", dark)
+            for zz in (0.25, 1.9):
+                buf.box(x, y - 0.02, z + zz, x1, y + 0.02, z + zz + 0.05, "t_matte", dark)
+            for k in range(1, 20):
+                xx = x + (x1 - x) * k / 20.0
+                buf.quads([[(xx - 0.012, y, z + 0.3), (xx + 0.012, y, z + 0.3), (xx + 0.012, y, z + 1.9), (xx - 0.012, y, z + 1.9)],
+                           [(xx + 0.012, y, z + 0.3), (xx - 0.012, y, z + 0.3), (xx - 0.012, y, z + 1.9), (xx + 0.012, y, z + 1.9)]],
+                          "t_matte", dark)
+            buf.hulls.append(corners(x, y - 0.05, x1, y + 0.05, z - 0.2, z + 2.1))
+        x = x1
 
 
-def build_town(a, rng):
-    bag = Bag(a.part("town"))
-    blocks = []
-    for cx, cy, nx, ny in ((-700, 900, 4, 2), (-250, 960, 3, 3), (250, 915, 4, 2), (640, 985, 3, 3), (-1200, 1000, 3, 3),
-                           (0, 1160, 4, 2), (-900, 1250, 3, 2), (500, 1250, 4, 2), (-1750, 1100, 3, 3)):
-        blocks.append((cx - nx * 38.0, cy - ny * 32.0, cx + nx * 38.0, cy + ny * 32.0))
-        for i in range(nx):
-            for j in range(ny):
-                x, y = cx + (i - (nx - 1) / 2) * 72.0, cy + (j - (ny - 1) / 2) * 58.0
-                h = rng.randint(17, 28) * 2.9
-                bag.box((x - 23.0, y - 6.0, x + 23.0, y + 6.0), Z_LAND, h, "apartment")
-                for k in range(5):                          # 층마다 이어진 창을 세로 띠로 줄였다
-                    xa = x - 20.5 + k * 9.1
-                    bag.box((xa, y - 6.06, xa + 4.6, y + 6.06), 3.0, h - 2.0, "window_dark", hull=False)
-                bag.box((x - 4.0, y - 3.0, x + 4.0, y + 3.0), h, h + 3.0, "apartment")
-    for x0 in np.arange(-2150.0, X_COAST - 80.0, 50.0):     # 낮은 건물
-        for y0 in np.arange(770.0, 1360.0, 50.0):
-            if rng.random() < 0.5 or any(_in(b, x0 + 20.0, y0 + 18.0, 25.0) for b in blocks):
-                continue
-            w, d = rng.uniform(14.0, 34.0), rng.uniform(12.0, 26.0)
-            x, y = x0 + rng.uniform(0.0, 10.0), y0 + rng.uniform(0.0, 10.0)
-            bag.box((x, y, x + w, y + d), Z_LAND, rng.uniform(6.0, 18.0), rng.choice(("apartment", "wall_old", "concrete", "paint_grey")))
-    bag.close()
-
-    bag = Bag(a.part("hills"))
-    for y, h, r in ((1750.0, (160.0, 300.0), 430.0), (2500.0, (280.0, 460.0), 540.0)):
-        for x in np.arange(X_W + 300.0, 801.0, 330.0):
-            _hill(bag, x + rng.uniform(-60, 60), y + rng.uniform(-120, 120), r * rng.uniform(0.85, 1.15),
-                  r * rng.uniform(0.8, 1.1), rng.uniform(*h), rng)
-    for x in np.arange(X_W + 300.0, 301.0, 380.0):          # 강 건너 먼 산
-        _hill(bag, x + rng.uniform(-60, 60), -2150.0 + rng.uniform(-100, 100), 430.0, 380.0, rng.uniform(110.0, 220.0), rng)
-    bag.close()
-
-
-# ---------------------------------------------------------------- 부두와 하구
-def _ship(bag, x, y):
-    """자동차 운반선. 뱃머리가 +X 다."""
-    def ring(s, b, z0, z1):
-        return [(x + s, y - b, z0), (x + s, y + b, z0), (x + s, y + b, z1), (x + s, y - b, z1)]
-
-    beam = ((-100.0, 14.5), (-92.0, 16.0), (62.0, 16.0), (82.0, 12.5), (95.0, 6.0), (100.0, 1.2))
-    bag.add(M.loft([ring(s, b, Z_BED, 9.0) for s, b in beam], "ship_blue"), hull=False)
-    bag.add(M.loft([ring(s + (2.0 if s > 90 else 0.0), b, 9.0, 31.0) for s, b in beam], "paint_white"), hull=False)
-    bag.part.hull_box(162.0, 32.0, 31.0 - Z_BED, at=(x - 19.0, y, (31.0 + Z_BED) / 2))
-    bag.part.hull([q for s, b in beam[2:] for q in ring(s, b, Z_BED, 31.0)])
-    bag.box((x + 58.0, y - 17.5, x + 72.0, y + 17.5), 31.0, 34.5, "paint_white")             # 조타실
-    bag.box((x + 71.95, y - 17.0, x + 72.05, y + 17.0), 32.6, 33.8, "window_dark", hull=False)
-    bag.box((x - 82.0, y - 5.0, x - 72.0, y + 5.0), 31.0, 38.0, "ship_blue")                 # 굴뚝
-    bag.box((x - 96.0, y + 16.0, x - 78.0, y + 16.4), 4.0, 22.0, "paint_grey", hull=False)   # 선미 램프 문
-
-
-def _lighthouse(bag, x, y, z, mat, h):
-    bag.add(M.cone(h * 0.19, h * 0.13, h, mat, seg=12, at=(x, y, z + h / 2)))
-    bag.add(M.cyl(h * 0.18, 0.25, "paint_grey", seg=12, at=(x, y, z + h + 0.12)), hull=False)
-    bag.add(M.cyl(h * 0.09, h * 0.16, "lamp_white", seg=10, at=(x, y, z + h * 1.08 + 0.25)), hull=False)
-    bag.add(M.cone(h * 0.12, 0.02, h * 0.10, "safety_red", seg=10, at=(x, y, z + h * 1.21 + 0.25)), hull=False)
-
-
-def build_harbor(a, rng, cars):
-    bag = Bag(a.part("harbor"))
-    bag.box(QUAY, Z_BED, Z_ROAD, "concrete")
-    bag.flat((QUAY[0] + 1.0, QUAY[1] + 1.0, QUAY[2] - 1.0, QUAY[1] + 1.3), Z_ROAD + 0.004, "line_yellow")
-    for x in np.arange(QUAY[0] + 10.0, QUAY[2] - 5.0, 20.0):
-        bag.add(M.cyl(0.28, 0.6, "steel_dark", seg=8, at=(float(x), QUAY[1] + 0.6, Z_ROAD + 0.3)))
-    for y in (-100.0, -106.0, -118.0, -124.0, -136.0, -142.0, -154.0, -160.0):          # 선적을 기다리는 차
-        for x0 in (QUAY[0] + 12.0, QUAY[0] + 140.0):
-            for k in range(40):
-                cars.put(x0 + k * 2.6, y, False)
-    _ship(bag, (QUAY[0] + QUAY[2]) / 2, QUAY[1] - 19.0)
-    _lighthouse(bag, QUAY[2] - 6.0, QUAY[1] + 6.0, Z_ROAD, "safety_red", 7.0)
-
-    # 강 건너: 저장 탱크, 굴뚝, 방파제와 등대
-    for x in np.arange(-900.0, 421.0, 75.0):
-        for y in (-640.0, -715.0, -790.0, -865.0):
-            if rng.random() < 0.35:
-                continue
-            r, h = rng.uniform(18.0, 26.0), rng.uniform(12.0, 18.0)
-            bag.add(M.cyl(r, h, "paint_white", seg=18, at=(float(x), y, Z_LAND + h / 2)))
-            bag.add(M.cone(r, 0.5, 2.2, "paint_grey", seg=18, at=(float(x), y, Z_LAND + h + 1.1)), hull=False)
-    for x, y, h in ((-200.0, -980.0, 120.0), (150.0, -1010.0, 100.0), (-650.0, -990.0, 110.0)):
-        for k in range(5):
-            r0, r1 = 4.2 - 0.36 * k, 4.2 - 0.36 * (k + 1)
-            bag.add(M.cone(r0, r1, h / 5, "paint_white" if k % 2 else "safety_red", seg=12, at=(x, y, Z_LAND + h / 5 * (k + 0.5))))
-    mole = _seg((648.0, -606.0), (770.0, -520.0), 40.0)
-    _ribbon(bag, mole, 9.0, Z_BED, 1.2, "riprap")
-    _lighthouse(bag, mole[-1][0] - 3.0, mole[-1][1] - 2.0, 1.2, "paint_white", 12.0)
-    bag.close()
+def built_mask(L, data):
+    """가까운 격자에 그린 건물과 탱크 자리."""
+    g = L.near
+    img = g.image()
+    dr = ImageDraw.Draw(img)
+    for b in data["buildings"]:
+        dr.polygon(g.px(b["p"]), fill=1, outline=1)
+    for t in data["tanks"]:
+        (x0, y0), (x1, y1) = g.px([(t[0] - t[2], t[1] - t[2]), (t[0] + t[2], t[1] + t[2])])
+        dr.ellipse([x0, y0, x1, y1], fill=1)
+    return np.asarray(img) > 0
 
 
 def assets():
+    data = SL.load()
+    L = SL.Land(data)
+    cx, cy = L.near.centers()                                       # 구내 녹지 띠
+    L.cls_near[np.ix_((cy > LAWN[1]) & (cy < LAWN[3]), (cx > LAWN[0]) & (cx < LAWN[2]))] = SL.GRASS
     a = Asset("surroundings")
-    rng = random.Random(3)
-    roads = _roads()
-    build_land(a, rng)
-    cars = build_roads(a, roads)
-    build_trees(a, roads)
-    build_plant(a, rng, cars)
-    build_town(a, rng)
-    build_harbor(a, rng, cars)
-    cars.bag.close()
+    G = Ground(L)
+    G.build(a)
+    build_water(a, G)
+    R = Roads(G, data)
+    roads = R.build(a)
+    build_rails(G, data, roads)
+    roads.into(a.part("roads"))
+    build_town(a, G, data)
+    build_plant(a, np.random.default_rng(3))
+    works = K.Buf()
+    big = [w for w in R.ways if w.get("b") and w["length"] > 2500.0]
+    if len(big) == 2:
+        build_big_bridge(G, big, works)
+    build_power(G, data, works)
+    build_street(G, R, works)
+    works.into(a.part("works"))
+    built = built_mask(L, data)
+    build_green(a, G, R, data, built)
+    build_cars(a, G, R, data, built)
     return [a]

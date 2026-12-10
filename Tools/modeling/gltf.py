@@ -39,15 +39,22 @@ def write_glb(path, mesh, name="mesh"):
         uv = mesh.uv[used].astype(np.float32)
         idx = inv.astype(np.uint32)
         a0 = len(accessors)
+        attrs = dict(POSITION=a0, NORMAL=a0 + 1, TEXCOORD_0=a0 + 2)
         accessors.append(dict(bufferView=push(pos, 34962), componentType=5126, count=len(pos), type="VEC3",
                               min=pos.min(axis=0).tolist(), max=pos.max(axis=0).tolist()))
         accessors.append(dict(bufferView=push(nrm, 34962), componentType=5126, count=len(nrm), type="VEC3"))
         accessors.append(dict(bufferView=push(uv, 34962), componentType=5126, count=len(uv), type="VEC2"))
         accessors.append(dict(bufferView=push(idx, 34963), componentType=5125, count=len(idx), type="SCALAR"))
+        if mesh.col is not None:                           # 정점별 색 배율
+            attrs["COLOR_0"] = len(accessors)
+            accessors.append(dict(bufferView=push(mesh.col[used].astype(np.float32), 34962), componentType=5126,
+                                  count=len(pos), type="VEC3"))
         if mname not in mat_index:
             rgba, metal, rough, emis = materials.get(mname)
             m = dict(name=mname, pbrMetallicRoughness=dict(baseColorFactor=rgba, metallicFactor=metal,
                                                            roughnessFactor=rough))
+            if materials.DETAIL.get(mname):                # 셰이더가 그리는 표면 무늬 번호
+                m["extras"] = dict(detail=materials.DETAIL[mname])
             if rgba[3] < 1.0:
                 m["alphaMode"] = "BLEND"
             if any(emis):                                  # 색은 그대로 두고 세기는 확장 항목에 적는다
@@ -55,8 +62,7 @@ def write_glb(path, mesh, name="mesh"):
                 m["extensions"] = {EMISSIVE: dict(emissiveStrength=max(emis) / max(max(rgba[:3]), 1e-6))}
             mat_index[mname] = len(mats)
             mats.append(m)
-        prims.append(dict(attributes=dict(POSITION=a0, NORMAL=a0 + 1, TEXCOORD_0=a0 + 2), indices=a0 + 3,
-                          material=mat_index[mname]))
+        prims.append(dict(attributes=attrs, indices=a0 + 3, material=mat_index[mname]))
 
     doc = dict(
         asset=dict(version="2.0", generator="Titanic modeling"),
