@@ -27,4 +27,4 @@
 
 - Unreal Engine 5.8, Visual Studio 2022 (C++ 게임 개발 워크로드)
 - Git LFS (`git lfs install` 후 클론)
-- 모델과 배치를 다시 만들 때만: Python 3.10 이상(numpy, scipy, pillow), gcc
+- 모델과 배치를 다시 만들 때만: Python 3.10 이상(numpy, scipy, pillow), C 컴파일러(gcc 또는 Visual Studio의 MSVC)

@@ -1,5 +1,6 @@
 #include "TwinFactory.h"
 
+#include "Camera/PlayerCameraManager.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
@@ -7,6 +8,7 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Titanic.h"
 #include "TwinData.h"
@@ -28,6 +30,27 @@ bool SameMatrix(const Twin::FMat4& A, const Twin::FMat4& B)
 	}
 	return true;
 }
+
+// 두 자세가 어긋난 정도 (m). 회전 차이는 묶음 크기만큼 떨어진 점이 움직이는 거리로 친다.
+double PoseError(const Twin::FMat4& A, const Twin::FMat4& B)
+{
+	const double Arm = 2.5;
+	double Turn = 0.0, Shift = 0.0;
+	for (int32 I = 0; I < 3; ++I)
+	{
+		for (int32 J = 0; J < 3; ++J)
+		{
+			Turn = FMath::Max(Turn, FMath::Abs(A.M[I][J] - B.M[I][J]));
+		}
+		Shift += FMath::Square(A.M[I][3] - B.M[I][3]);
+	}
+	return FMath::Sqrt(Shift) + Turn * Arm;
+}
+
+// 카메라에서 1 m 떨어질 때마다 허용하는 위치 오차 (m). 화면에서 1/3 픽셀쯤이다.
+// 이보다 덜 움직인 묶음은 그 프레임에 옮기지 않는다. 컴포넌트를 옮기는 비용이 프레임의 대부분이라서다.
+const double SkipPerMeter = 0.0004;
+const double SkipMax = 0.01;
 
 // 충돌체 꼭짓점을 월드로 옮긴 상자 (cm)
 FBox CollisionBox(const UStaticMeshComponent* Component)
@@ -256,7 +279,7 @@ void ATwinFactory::Tick(float DeltaSeconds)
 		Scene.Evaluate(SimTime, Frame, false);
 	}
 	const double T1 = FPlatformTime::Seconds();
-	Apply();
+	Apply(false);
 	EvaluateMs = (T1 - T0) * 1000.0;
 	ApplyMs = (FPlatformTime::Seconds() - T1) * 1000.0;
 
@@ -273,9 +296,22 @@ void ATwinFactory::Tick(float DeltaSeconds)
 	}
 }
 
-void ATwinFactory::Apply()
+void ATwinFactory::Apply(bool bExact)
 {
 	const std::vector<Twin::FGroup>& Groups = Scene.Groups();
+	FVector Eye = FVector::ZeroVector;
+	if (!bExact)
+	{
+		const APlayerController* Player = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+		if (Player && Player->PlayerCameraManager)
+		{
+			Eye = Player->PlayerCameraManager->GetCameraLocation();
+		}
+		else
+		{
+			bExact = true;
+		}
+	}
 	for (int32 G = 0; G < Units.Num(); ++G)
 	{
 		ATwinUnit* Unit = Units[G];
@@ -285,8 +321,12 @@ void ATwinFactory::Apply()
 		}
 		const Twin::FGroup& Group = Groups[static_cast<size_t>(G)];
 		const Twin::FMat4& Root = Frame.Roots[static_cast<size_t>(G)];
+		// 루트와 파트를 한 번에 옮긴다. 묶지 않으면 루트가 움직일 때 한 번, 파트를 놓을 때 또 한 번 갱신된다.
+		FScopedMovementUpdate Batch(Unit->GetRootComponent());
 		ETeleportType Teleport = ETeleportType::None;
-		if (!SameMatrix(Root, Roots[G]))
+		const double Slack = bExact ? 0.0
+			: FMath::Min(SkipMax, FVector::Dist(Eye, Unit->GetActorLocation()) * 0.01 * SkipPerMeter);
+		if (Slack > 0.0 ? PoseError(Root, Roots[G]) > Slack : !SameMatrix(Root, Roots[G]))
 		{
 			const double DX = Root.M[0][3] - Roots[G].M[0][3];
 			const double DY = Root.M[1][3] - Roots[G].M[1][3];
@@ -298,7 +338,7 @@ void ATwinFactory::Apply()
 			Unit->SetActorTransform(TwinData::ToTransform(Root), false, nullptr, Teleport);
 			Roots[G] = Root;
 		}
-		const Twin::FMat4 Inverse = Twin::RigidInverse(Root);
+		const Twin::FMat4 Inverse = Twin::RigidInverse(Roots[G]);   // 액터가 실제로 놓인 자세 기준
 		for (int32 S = Group.FirstSlot; S < Group.FirstSlot + Group.NumSlots; ++S)
 		{
 			FSlotView& View = Views[S];
@@ -319,7 +359,8 @@ void ATwinFactory::Apply()
 				continue;
 			}
 			const Twin::FMat4 Local = Inverse * State.World;
-			if (!View.bPlaced || State.ScaleZ != View.ScaleZ || !SameMatrix(Local, View.Local))
+			if (!View.bPlaced || State.ScaleZ != View.ScaleZ
+				|| (Slack > 0.0 ? PoseError(Local, View.Local) > Slack : !SameMatrix(Local, View.Local)))
 			{
 				Component->SetRelativeTransform(TwinData::ToTransform(Local, State.ScaleZ), false, nullptr, Teleport);
 				View.Local = Local;

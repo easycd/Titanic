@@ -24,8 +24,11 @@
 #include "HAL/FileManager.h"
 #include "MaterialEditingLibrary.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionAppendVector.h"
+#include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "MeshDescription.h"
@@ -145,6 +148,61 @@ UMaterial* FTwinBuilder::MasterMaterial(bool bTranslucent)
 	return Mat;
 }
 
+// 불투명 면은 메시마다 한 구역으로 합치고 색을 UV 에 싣는다. 구역 수가 그리기 호출 수라서 프레임에 바로 영향을 준다.
+//   UV1 = (R, G), UV2 = (B, 금속성), UV3 = (거칠기, 발광 세기)
+UMaterial* FTwinBuilder::PaintMaterial()
+{
+	const FString Name = TEXT("M_TwinPaint");
+	const FString PackageName = TEXT("/Game/Materials/") + Name;
+	if (UMaterial* Existing = LoadExisting<UMaterial>(PackageName, Name))
+	{
+		return Existing;
+	}
+
+	UPackage* Package = CreatePackage(*PackageName);
+	UMaterialFactoryNew* Factory = NewObject<UMaterialFactoryNew>();
+	UMaterial* Mat = CastChecked<UMaterial>(Factory->FactoryCreateNew(
+		UMaterial::StaticClass(), Package, *Name, RF_Public | RF_Standalone, nullptr, GWarn));
+
+	const auto Channel = [Mat](int32 Coordinate, bool bFirst, int32 Y)
+	{
+		UMaterialExpressionTextureCoordinate* UV = CastChecked<UMaterialExpressionTextureCoordinate>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionTextureCoordinate::StaticClass(), -900, Y));
+		UV->CoordinateIndex = Coordinate;
+		UMaterialExpressionComponentMask* Mask = CastChecked<UMaterialExpressionComponentMask>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionComponentMask::StaticClass(), -700, Y));
+		Mask->R = bFirst;
+		Mask->G = !bFirst;
+		Mask->B = false;
+		Mask->A = false;
+		UMaterialEditingLibrary::ConnectMaterialExpressions(UV, FString(), Mask, FString());
+		return Mask;
+	};
+
+	UMaterialExpressionTextureCoordinate* RG = CastChecked<UMaterialExpressionTextureCoordinate>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionTextureCoordinate::StaticClass(), -900, 0));
+	RG->CoordinateIndex = 1;
+	UMaterialExpressionAppendVector* Color = CastChecked<UMaterialExpressionAppendVector>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionAppendVector::StaticClass(), -500, 0));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(RG, FString(), Color, TEXT("A"));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(Channel(2, true, 150), FString(), Color, TEXT("B"));
+	UMaterialEditingLibrary::ConnectMaterialProperty(Color, FString(), MP_BaseColor);
+	UMaterialEditingLibrary::ConnectMaterialProperty(Channel(2, false, 300), FString(), MP_Metallic);
+	UMaterialEditingLibrary::ConnectMaterialProperty(Channel(3, true, 450), FString(), MP_Roughness);
+
+	UMaterialExpressionMultiply* Glow = CastChecked<UMaterialExpressionMultiply>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionMultiply::StaticClass(), -250, 600));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(Color, FString(), Glow, TEXT("A"));
+	UMaterialEditingLibrary::ConnectMaterialExpressions(Channel(3, false, 600), FString(), Glow, TEXT("B"));
+	UMaterialEditingLibrary::ConnectMaterialProperty(Glow, FString(), MP_EmissiveColor);
+	UMaterialEditingLibrary::RecompileMaterial(Mat);
+
+	FAssetRegistryModule::AssetCreated(Mat);
+	Package->MarkPackageDirty();
+	Touched.AddUnique(Package);
+	return Mat;
+}
+
 UMaterialInterface* FTwinBuilder::Material(const FTwinGlbMaterial& Source)
 {
 	if (UMaterialInterface** Found = Materials.Find(Source.Name))
@@ -212,16 +270,34 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
 	TPolygonGroupAttributesRef<FName> SlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
 
+	UVs.SetNumChannels(4);
+
 	TArray<FStaticMaterial> StaticMaterials;
 	TArray<FVertexInstanceID> Corners;
 	int32 NumTriangles = 0;
+	FPolygonGroupID PaintGroup = INDEX_NONE;
 	for (const FTwinGlbPrimitive& Prim : Glb.Primitives)
 	{
 		const FTwinGlbMaterial& Source = Glb.Materials[Prim.Material];
-		const FName SlotName(*Source.Name);
-		StaticMaterials.Add(FStaticMaterial(Material(Source), SlotName, SlotName));
-		const FPolygonGroupID Group = Desc.CreatePolygonGroup();
-		SlotNames[Group] = SlotName;
+		FPolygonGroupID Group;
+		if (!Source.bTranslucent)
+		{
+			if (PaintGroup == INDEX_NONE)
+			{
+				const FName SlotName(TEXT("paint"));
+				StaticMaterials.Add(FStaticMaterial(PaintMaterial(), SlotName, SlotName));
+				PaintGroup = Desc.CreatePolygonGroup();
+				SlotNames[PaintGroup] = SlotName;
+			}
+			Group = PaintGroup;
+		}
+		else
+		{
+			const FName SlotName(*Source.Name);
+			StaticMaterials.Add(FStaticMaterial(Material(Source), SlotName, SlotName));
+			Group = Desc.CreatePolygonGroup();
+			SlotNames[Group] = SlotName;
+		}
 
 		Corners.Reset(Prim.Positions.Num());
 		for (int32 I = 0; I < Prim.Positions.Num(); ++I)
@@ -231,6 +307,9 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 			const FVertexInstanceID Corner = Desc.CreateVertexInstance(Vertex);
 			Normals[Corner] = Prim.Normals[I];
 			UVs.Set(Corner, 0, Prim.UVs[I]);
+			UVs.Set(Corner, 1, FVector2f(Source.Color.R, Source.Color.G));
+			UVs.Set(Corner, 2, FVector2f(Source.Color.B, Source.Metallic));
+			UVs.Set(Corner, 3, FVector2f(Source.Roughness, Source.Emissive));
 			Colors[Corner] = FVector4f(1.0f, 1.0f, 1.0f, 1.0f);
 			Corners.Add(Corner);
 		}

@@ -83,7 +83,7 @@ private:
 	};
 
 	void SpawnUnits();
-	void Apply();
+	void Apply(bool bExact = true);                        // bExact 가 아니면 화면에서 안 보일 만큼의 이동은 건너뛴다
 	int32 VerifyFrame(double Time, bool bStatics, int32& Checked, int32& Traced);
 	UStaticMesh* FindMesh(const FString& MeshName);
 

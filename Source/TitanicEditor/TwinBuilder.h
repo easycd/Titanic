@@ -24,6 +24,7 @@ private:
 	bool BuildLevel();
 
 	UMaterial* MasterMaterial(bool bTranslucent);
+	UMaterial* PaintMaterial();
 	UMaterialInterface* Material(const FTwinGlbMaterial& Source);
 	UStaticMesh* ImportMesh(const FString& MeshName, const FTwinGlb& Glb, const Twin::FPartDef* Part);
 	void PlaceStatics(UWorld* World);
