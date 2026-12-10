@@ -10,6 +10,7 @@
 #include "RenderTimer.h"
 #include "Titanic.h"
 #include "TwinData.h"
+#include "TwinDigitalView.h"
 #include "TwinFactory.h"
 #include "UnrealClient.h"
 
@@ -23,6 +24,7 @@ struct FTourView
 	float TimeScale;
 	bool bEvacuate;
 	bool bUI = false;                                      // 화면의 버튼까지 찍는다
+	int32 Digital = 0;                                     // 1 이면 디지털 보기, 2 면 바뀌는 도중
 };
 
 const FTourView TourViews[] = {
@@ -57,9 +59,12 @@ const FTourView TourViews[] = {
 	{TEXT("29_shuttle_stop"), {3344.0, -122.0, 5.0}, {3353.0, -131.0, 1.0}, 30.0, 1.0f, false},     // 셔틀 정류장
 	{TEXT("30_parked_labels"), {3376.0, -150.0, 5.0}, {3392.0, -160.0, 1.0}, 30.0, 1.0f, false, true},    // 세워 둔 차와 VIN 표시
 	{TEXT("31_screen_buttons"), {41.0, 36.5, 3.2}, {52.0, 43.5, 1.2}, 70.0, 1.0f, false, true},     // 화면 버튼과 차량 표시
-	{TEXT("32_evacuation_start"), {8.0, 30.0, 9.0}, {95.0, 62.0, 0.0}, 95.0, 4.0f, true},
-	{TEXT("33_evacuation_exit"), {12.0, 70.0, 5.0}, {0.0, 79.0, 1.0}, -1.0, 4.0f, false},
-	{TEXT("34_evacuation_end"), {-30.0, 60.0, 25.0}, {20.0, 79.0, 0.0}, -1.0, 30.0f, false},
+	{TEXT("32_digital_factory"), {41.0, 36.5, 3.2}, {52.0, 43.5, 1.2}, 70.0, 1.0f, false, true, 1},  // 디지털 보기: 파란 선, 작업자 숨김
+	{TEXT("33_digital_switching"), {8.0, 30.0, 9.0}, {95.0, 62.0, 0.0}, 30.0, 1.0f, false, false, 2},  // 왼쪽에서 오른쪽으로 바뀌는 도중
+	{TEXT("34_digital_yard"), {3376.0, -150.0, 5.0}, {3392.0, -160.0, 1.0}, 30.0, 1.0f, false, true, 1},
+	{TEXT("35_evacuation_start"), {8.0, 30.0, 9.0}, {95.0, 62.0, 0.0}, 95.0, 4.0f, true},
+	{TEXT("36_evacuation_exit"), {12.0, 70.0, 5.0}, {0.0, 79.0, 1.0}, -1.0, 4.0f, false},
+	{TEXT("37_evacuation_end"), {-30.0, 60.0, 25.0}, {20.0, 79.0, 0.0}, -1.0, 30.0f, false},
 };
 
 struct FTour
@@ -82,6 +87,16 @@ struct FTour
 			Factory.SetSimTime(View.Time / Factory.GetRate());     // 시점의 시각은 배치 자료 기준이다
 		}
 		Factory.TimeScale = View.TimeScale;
+		if (FTwinDigitalView* Digital = Factory.GetDigitalView())
+		{
+			Digital->Duration = 1.6f;
+			Digital->Set(View.Digital == 1, true);
+			if (View.Digital == 2)
+			{
+				Digital->Duration = Hold * 2.0f;                // 찍는 순간에 절반쯤 바뀌어 있다
+				Digital->Set(true);
+			}
+		}
 		if (View.bEvacuate)
 		{
 			Factory.StartEvacuation();

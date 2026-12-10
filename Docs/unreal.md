@@ -24,6 +24,7 @@ UnrealEditor-Cmd.exe Titanic.uproject -run=TitanicBuild
 | 마우스 휠, [ / ] | 카메라 속도 내림 / 올림 (2~400 m/s) |
 | 1 / 2 / 3 / 4 | 공장 내부 / 완성차 출구 / 야적장 / 선적부두로 이동 |
 | E | 대피 시작 / 복귀 |
+| G | 디지털 보기 켜기 / 끄기 |
 | P | 일시정지 |
 | = / - | 배속 올림 / 내림 |
 
@@ -34,16 +35,19 @@ UnrealEditor-Cmd.exe Titanic.uproject -run=TitanicBuild
 | 이동 | 공장 내부, 완성차 출구, 야적장, 선적부두 |
 | 카메라 속도 | 느리게, 빠르게 (지금 속도 표시) |
 | 재생 배속 | ÷2, ×2, 멈춤/재생, 차량 표시 켜고 끄기 |
+| 디지털 보기 | 켜기/끄기 |
 | 생산 속도 | 느리게, 빠르게. 차 한 대가 나오는 간격을 240, 180, 120, 90, 75, 60초로 바꾼다 |
 | 시뮬레이션 | 켜기/끄기 ([야적장 물류와 시뮬레이션 모드](simulation.md)) |
 
+디지털 보기는 모든 물체를 어두운 바탕 위의 파란 선(메시의 삼각형 모서리)으로 보여 주고 작업자는 숨긴다. 켤 때는 화면 왼쪽에서 오른쪽으로, 끌 때는 반대로 밝은 띠가 지나가며 1.6초에 걸쳐 바뀐다. 원래 재질은 그대로 두고 메시마다 선 재질(`M_TwinHoloWire`)을 덧그리며, 원래 화면은 후처리 재질(`M_TwinHoloScreen`)이 가라앉힌다. 선을 한 번 더 그리는 만큼 프레임은 실내 기준으로 절반 가까이 떨어진다.
+
 생산 속도를 바꾸면 라인 위의 모습은 그대로 두고 빠르기만 달라진다. 도로와 야적장의 일정은 간격에 맞춰 짠 것이라 새로 시작한다.
 
-콘솔 명령: `Titanic.Evacuate`, `Titanic.Resume`, `Titanic.TimeScale 10`, `Titanic.Time 600`, `Titanic.Pause`, `Titanic.Takt 90`(생산 간격, 초), `Titanic.Camera factory|door|yard|pier`, `Titanic.Camera speed 50`, `Titanic.Sim on|off|status`, `Titanic.Yard [초]`. 차량 기록을 다루는 `Titanic.Vehicles`는 [야적장과 차량 기록](yard.md)에 적었다.
+콘솔 명령: `Titanic.Evacuate`, `Titanic.Resume`, `Titanic.TimeScale 10`, `Titanic.Time 600`, `Titanic.Pause`, `Titanic.Takt 90`(생산 간격, 초), `Titanic.Camera factory|door|yard|pier`, `Titanic.Camera speed 50`, `Titanic.Digital on|off`, `Titanic.Sim on|off|status`, `Titanic.Yard [초]`. 차량 기록을 다루는 `Titanic.Vehicles`는 [야적장과 차량 기록](yard.md)에 적었다.
 
 `Titanic.Verify`는 플레이 중에 여러 시각으로 옮겨 가며 모든 물체의 충돌체 위치를 배치 데이터와 대조한다. 배치 데이터는 간섭 검사를 통과한 것이라, 여기서 어긋남이 0건이면 엔진 안에서도 겹치는 물체가 없다. 첫 시각에서는 충돌체 껍질마다 트레이스를 쏴서 물리 충돌체가 실제로 만들어졌는지도 확인한다.
 
-`Titanic.Tour`는 정해 둔 시점 34곳(실내 10, 실외 6, 선적부두와 운반선 7, 이송 도로 2, 야적장 물류 5, 화면 버튼 1, 대피 3)을 돌며 스크린샷(`Saved/Screenshots/Tour/`)과 프레임 시간을 남기고, 대피를 한 번 돌린 뒤 `Titanic.Verify`와 `Titanic.Yard`까지 실행한다. 에디터 없이 한 번에 돌리려면:
+`Titanic.Tour`는 정해 둔 시점 37곳(실내 10, 실외 6, 선적부두와 운반선 7, 이송 도로 2, 야적장 물류 5, 화면 버튼 1, 디지털 보기 3, 대피 3)을 돌며 스크린샷(`Saved/Screenshots/Tour/`)과 프레임 시간을 남기고, 대피를 한 번 돌린 뒤 `Titanic.Verify`와 `Titanic.Yard`까지 실행한다. 에디터 없이 한 번에 돌리려면:
 
 ```
 UnrealEditor-Cmd.exe Titanic.uproject -game -windowed -ResX=1600 -ResY=900 -ExecCmds="Titanic.Tour 5 quit"
@@ -65,6 +69,7 @@ UnrealEditor-Cmd.exe Titanic.uproject -game -windowed -ResX=1600 -ResY=900 -Exec
 - `Source/Titanic/Core/` 엔진과 무관한 계산 코드. 배치 데이터를 읽어 시각 t의 모든 물체 위치를 낸다. `Tools/check/scene.py`와 같은 규칙이며 `Tools/check/core_test/compare.py`가 둘의 결과를 대조한다.
 - `ATwinFactory` 레벨에 하나 있는 액터. 시작할 때 차량, 캐리어, 로봇, 작업자를 `ATwinUnit` 액터로 만들고 매 프레임 위치를 옮긴다. 블루프린트에서 `StartEvacuation`, `SetSimTime` 등을 부를 수 있다.
 - `FTwinYardView` 도로와 야적장의 차, 주차 로봇, 셔틀, 운전 작업자를 그린다. 움직이는 것은 `ATwinUnit`이고 칸에 선 차는 색마다 인스턴스로 묶는다.
+- `FTwinDigitalView` 디지털 보기와 그 전환.
 - `ATwinHUD`, `ATwinPlayerController` 차량 위의 VIN·수출 지역 표시와 화면 버튼.
 - `ATwinUnit` 같이 움직이는 묶음 하나. 차량 한 대, 로봇 한 대, 작업자 한 명이 각각 액터다.
 - `FTwinBuilder` (에디터) GLB를 읽어 스태틱 메시를 만들고, 간섭 검사에 쓴 볼록 껍질을 충돌체로 넣는다. 건물과 고정 설비는 레벨에 스태틱 메시 액터로 놓는다.

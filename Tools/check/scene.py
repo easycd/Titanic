@@ -224,6 +224,25 @@ def robot_instances(layout, assets, t):
 WALK_BACK = 1.2      # 작업자가 공정 시작점으로 돌아가는 속도 (m/s)
 
 
+SIDE_STEP = 0.5      # 차를 따라갈 때 한 번에 옮기는 거리 (m)
+STEP_TIME = 1.0      # 그 한 걸음에 걸리는 시간 (s)
+
+
+def follow_steps(s, dist, speed):
+    """차가 s 만큼 갔을 때 따라가는 작업자가 간 거리와 걸음 진행도(0~1, 서 있으면 0).
+
+    차는 계속 흐르지만 사람은 서서 일하다가 차가 반걸음 앞서면 한 걸음 옮긴다. 시작과 끝은 차와 같다.
+    """
+    n = max(1, int(round(dist / SIDE_STEP)))
+    length = dist / n
+    u = min(max(s / length, 0.0), float(n))
+    k = math.floor(u)
+    f = u - k
+    width = min(1.0, STEP_TIME * speed / length)
+    g = min(max((f - 0.5) / width + 0.5, 0.0), 1.0)
+    return length * (k + g * g * (3.0 - 2.0 * g)), (g if 0.0 < g < 1.0 else 0.0)
+
+
 def worker_pose(w, t):
     """작업자의 (x, y, yaw, 상태). 이동 라인에서는 차량을 따라 걷고 남는 시간에 돌아온다."""
     wk = w["walk"]
@@ -235,7 +254,8 @@ def worker_pose(w, t):
     if tau < a:
         return w["x"], w["y"], w["yaw"], "idle"
     if tau < b:
-        return w["x"] + wk["dir"] * dist * (tau - a) / wk["t_work"], w["y"], w["yaw"], "work"
+        gone, _ = follow_steps(dist * (tau - a) / wk["t_work"], dist, wk["speed"])
+        return w["x"] + wk["dir"] * gone, w["y"], w["yaw"], "work"
     f = 1.0 - (tau - b) * WALK_BACK / max(dist, 1e-6)
     if f <= 0.0:
         return w["x"], w["y"], w["yaw"], "idle"

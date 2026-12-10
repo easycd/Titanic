@@ -263,6 +263,32 @@ TSharedRef<SWidget> ATwinHUD::BuildPanel()
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
 				[
 					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)[Text(LOCTEXT("Digital", "디지털 보기"))]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SButton)
+						.IsFocusable(false)
+						.ContentPadding(FMargin(10.0f, 4.0f))
+						.OnClicked_Lambda([Factory]()
+						{
+							if (ATwinFactory* F = Factory())
+							{
+								F->SetDigitalView(!F->IsDigitalView());
+							}
+							return FReply::Handled();
+						})
+						[
+							SNew(STextBlock).Font(Font).ColorAndOpacity(FLinearColor::White).Text_Lambda([Factory]()
+							{
+								const ATwinFactory* F = Factory();
+								return F && F->IsDigitalView() ? LOCTEXT("DigitalOff", "끄기 (실제 모습으로)") : LOCTEXT("DigitalOn", "켜기 (파란 선으로)");
+							})
+						]
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+				[
+					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)[Text(LOCTEXT("Takt", "생산 속도"))]
 					+ SHorizontalBox::Slot().AutoWidth().Padding(Gap)[Button(LOCTEXT("TaktSlower", "느리게"), [Factory]()
 					{

@@ -9,6 +9,7 @@
 #include "TwinFactory.generated.h"
 
 class ATwinUnit;
+class FTwinDigitalView;
 class FTwinYardView;
 class UStaticMesh;
 class UStaticMeshComponent;
@@ -100,6 +101,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Twin|Simulation")
 	bool IsSimulation() const { return bSimMode; }
 
+	// 디지털 보기: 모든 물체를 어두운 바탕 위의 파란 선으로 보여 주고 작업자는 숨긴다.
+	// 켜고 끌 때 화면이 왼쪽에서 오른쪽으로 쓸리듯 바뀐다. bInstant 면 바로 바뀐다.
+	UFUNCTION(BlueprintCallable, Category = "Twin|View")
+	void SetDigitalView(bool bOn, bool bInstant = false);
+
+	UFUNCTION(BlueprintPure, Category = "Twin|View")
+	bool IsDigitalView() const;
+
+	FTwinDigitalView* GetDigitalView() const { return Digital.Get(); }
+
 	// 생산 속도: 차 한 대가 라인을 나오는 간격 (초). 60 에서 240 사이로 맞춘다. 라인 위의 모습은 그대로 두고 빠르기만 바뀐다.
 	// 도로와 야적장의 일정은 간격에 맞춰 짠 것이라 바꾸면 새로 시작한다. 60 초보다 짧으면 운전 작업자와 로봇이 모자란다.
 	UFUNCTION(BlueprintCallable, Category = "Twin|Simulation")
@@ -186,6 +197,7 @@ private:
 	Twin::FProductionPlan Plan;
 	Twin::FSlotAssignment Assignment;
 	TSharedPtr<FTwinYardView> YardView;
+	TSharedPtr<FTwinDigitalView> Digital;
 	TArray<Twin::FYardEvent> YardEvents;                   // 시각 순서. YardHead 앞은 이미 기록했다
 	int32 YardHead = 0;
 	TArray<int64> CarSeq;                                  // 차량 묶음마다 지금 몇 번째 차인지

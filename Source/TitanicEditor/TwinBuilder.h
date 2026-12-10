@@ -25,6 +25,7 @@ private:
 
 	UMaterial* MasterMaterial(bool bTranslucent);
 	UMaterial* PaintMaterial();
+	void DigitalMaterials();
 	UMaterialInterface* Material(const FTwinGlbMaterial& Source);
 	UStaticMesh* ImportMesh(const FString& MeshName, const FTwinGlb& Glb, const Twin::FPartDef* Part);
 	void PlaceStatics(UWorld* World);

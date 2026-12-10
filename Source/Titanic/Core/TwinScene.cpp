@@ -947,6 +947,21 @@ void FScene::EvalRobots(double T, FFrame& Out) const
 	}
 }
 
+// 차는 계속 흐르지만 사람은 서서 일하다가 차가 반걸음 앞서면 한 걸음 옮긴다. 시작과 끝은 차와 같다.
+// Tools/check/scene.py 의 follow_steps 와 같은 규칙이다.
+static double FollowSteps(double S, double Dist, double Speed, double& Step)
+{
+	const double SideStep = 0.5, StepTime = 1.0;
+	const int N = std::max(1, static_cast<int>(std::floor(Dist / SideStep + 0.5)));
+	const double Length = Dist / N;
+	const double U = std::min(std::max(S / Length, 0.0), static_cast<double>(N));
+	const double K = std::floor(U);
+	const double Width = std::min(1.0, StepTime * Speed / Length);
+	const double G = std::min(std::max((U - K - 0.5) / Width + 0.5, 0.0), 1.0);
+	Step = G > 0.0 && G < 1.0 ? G : 0.0;
+	return Length * (K + G * G * (3.0 - 2.0 * G));
+}
+
 FWorkerPose FScene::LineWorkerPose(int Worker, double T) const
 {
 	const FWorker& W = Workers[static_cast<size_t>(Worker)];
@@ -969,7 +984,7 @@ FWorkerPose FScene::LineWorkerPose(int Worker, double T) const
 	}
 	if (Tau < TB)
 	{
-		P.X = W.X + W.Dir * Dist * (Tau - TA) / W.TWork;
+		P.X = W.X + W.Dir * FollowSteps(Dist * (Tau - TA) / W.TWork, Dist, W.Speed, P.Step);
 		P.Pose = WorkPose;
 		return P;
 	}
@@ -1038,6 +1053,17 @@ void FScene::WorkerParts(const FWorkerPose& P, double Z, double Clock, int Seed,
 				{
 					J = std::min(J, -2.0);                  // 팔꿈치는 뒤로 꺾이지 않는다
 				}
+			}
+		}
+		if (P.Step > 0.0)
+		{
+			// 옆으로 한 걸음: 앞 절반에 한 발을 들어 옮기고 뒤 절반에 다른 발을 붙인다
+			const int Leg = P.Step < 0.5 ? 0 : 1;
+			const double Lift = std::sin(3.14159265358979323846 * (P.Step < 0.5 ? P.Step * 2.0 : P.Step * 2.0 - 1.0));
+			if (Gait[Leg] >= 0 && Gait[2 + Leg] >= 0)
+			{
+				Joints[static_cast<size_t>(Gait[Leg])] -= 24.0 * Lift;
+				Joints[static_cast<size_t>(Gait[2 + Leg])] += 44.0 * Lift;
 			}
 		}
 	}

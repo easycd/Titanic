@@ -185,6 +185,17 @@ FAutoConsoleCommandWithWorldAndArgs GCmdVehicles(
 		});
 	}));
 
+FAutoConsoleCommandWithWorldAndArgs GCmdDigital(
+	TEXT("Titanic.Digital"), TEXT("디지털 보기 (파란 선). on | off, 인자가 없으면 바꾼다."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
+		WithFactory(World, [&Verb](ATwinFactory& F)
+		{
+			F.SetDigitalView(Verb == TEXT("on") || Verb == TEXT("1") ? true : Verb == TEXT("off") || Verb == TEXT("0") ? false : !F.IsDigitalView());
+		});
+	}));
+
 FAutoConsoleCommandWithWorldAndArgs GCmdTakt(
 	TEXT("Titanic.Takt"), TEXT("생산 속도. 인자: 차 한 대가 나오는 간격 (초, 60~240). 인자가 없으면 지금 값을 보여 준다."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)

@@ -17,6 +17,7 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "Titanic.h"
 #include "TwinData.h"
+#include "TwinDigitalView.h"
 #include "TwinUnit.h"
 #include "TwinYardView.h"
 
@@ -289,6 +290,11 @@ void ATwinFactory::BeginPlay()
 	bReady = true;
 	Apply();
 	StartVehicleLog();
+	Digital = MakeShared<FTwinDigitalView>();
+	if (!Digital->Init(GetWorld()))
+	{
+		Digital.Reset();
+	}
 	UE_LOG(LogTitanic, Log, TEXT("공장 준비 완료: 묶음 %d개, 슬롯 %d개"), Units.Num(), Views.Num());
 }
 
@@ -375,6 +381,10 @@ void ATwinFactory::Tick(float DeltaSeconds)
 	if (!bReady)
 	{
 		return;
+	}
+	if (Digital.IsValid())
+	{
+		Digital->Tick(DeltaSeconds);                        // 일시정지 중에도 바뀐다
 	}
 	const double Step = bPaused ? 0.0 : static_cast<double>(DeltaSeconds) * TimeScale;
 	const double T0 = FPlatformTime::Seconds();
@@ -530,6 +540,11 @@ void ATwinFactory::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (bReady && !VehicleLog.Vehicles().empty())
 	{
 		ExportVehicleLog(FString());
+	}
+	if (Digital.IsValid())
+	{
+		Digital->Destroy();
+		Digital.Reset();
 	}
 	if (YardView.IsValid())
 	{
@@ -1059,6 +1074,19 @@ bool ATwinFactory::SetSimulation(bool bOn)
 	BeginRecording(bSimMode ? 0 : WarmStartCars);
 	UE_LOG(LogTitanic, Display, TEXT("%s"), *GetSimulationStatus());
 	return bChanged || bOn;
+}
+
+void ATwinFactory::SetDigitalView(bool bOn, bool bInstant)
+{
+	if (Digital.IsValid())
+	{
+		Digital->Set(bOn, bInstant);
+	}
+}
+
+bool ATwinFactory::IsDigitalView() const
+{
+	return Digital.IsValid() && Digital->IsOn();
 }
 
 void ATwinFactory::SetProductionTakt(double Seconds)

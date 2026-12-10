@@ -133,6 +133,7 @@ struct FWorkerPose
 	int Pose = -1;                                         // FAssetDef::Poses 인덱스, 없으면 -1
 	bool bWalking = false;
 	double Stride = 0.0;                                   // 걸은 거리 (m)
+	double Step = 0.0;                                     // 차를 따라 옆으로 한 걸음 옮기는 중이면 그 진행도 (0~1), 서 있으면 0
 };
 
 // 대피 중인 작업자의 위치를 바깥에서 정해 줄 때 쓴다

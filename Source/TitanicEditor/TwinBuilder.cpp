@@ -28,10 +28,13 @@
 #include "Materials/MaterialExpressionAppendVector.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionEyeAdaptation.h"
 #include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionOneMinus.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionSceneTexture.h"
+#include "Materials/MaterialExpressionScreenPosition.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionTime.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
@@ -94,6 +97,8 @@ bool FTwinBuilder::Run(bool bMeshes, bool bLevel)
 	if (bMeshes)
 	{
 		bOk = ImportMeshes() && bOk;
+		DigitalMaterials();
+		UEditorLoadingAndSavingUtils::SavePackages(Touched, false);
 	}
 	if (bLevel)
 	{
@@ -316,6 +321,101 @@ UMaterial* FTwinBuilder::PaintMaterial()
 	Package->MarkPackageDirty();
 	Touched.AddUnique(Package);
 	return Mat;
+}
+
+// 디지털 보기에 쓰는 재질 두 개.
+//   M_TwinHoloWire: 모든 메시 위에 덧그리는 파란 선 (삼각형 모서리)
+//   M_TwinHoloScreen: 원래 화면을 어두운 남색으로 가라앉히는 후처리. 선은 그 뒤에 그려져서 남는다.
+// 둘 다 Wipe (0~1) 보다 왼쪽 화면에만 나타나서, 값을 올리면 왼쪽에서 오른쪽으로 바뀌어 간다.
+static const TCHAR* TwinHoloVersion = TEXT("// TwinHolo 2");
+
+void FTwinBuilder::DigitalMaterials()
+{
+	const auto Begin = [this](const TCHAR* Name) -> UMaterial*
+	{
+		const FString PackageName = FString(TEXT("/Game/Materials/")) + Name;
+		UMaterial* Mat = LoadExisting<UMaterial>(PackageName, Name);
+		if (Mat)
+		{
+			for (const UMaterialExpression* Expression : Mat->GetExpressions())
+			{
+				const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expression);
+				if (Custom && Custom->Code.StartsWith(TwinHoloVersion))
+				{
+					return nullptr;                             // 이미 지금 판이다
+				}
+			}
+			UMaterialEditingLibrary::DeleteAllMaterialExpressions(Mat);
+		}
+		else
+		{
+			UMaterialFactoryNew* Factory = NewObject<UMaterialFactoryNew>();
+			Mat = CastChecked<UMaterial>(Factory->FactoryCreateNew(
+				UMaterial::StaticClass(), CreatePackage(*PackageName), Name, RF_Public | RF_Standalone, nullptr, GWarn));
+			FAssetRegistryModule::AssetCreated(Mat);
+		}
+		return Mat;
+	};
+	const auto Finish = [this](UMaterial* Mat, const TCHAR* Body, UMaterialExpression* Scene)
+	{
+		UMaterialExpression* Screen = UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionScreenPosition::StaticClass(), -600, 0);
+		UMaterialExpressionScalarParameter* Wipe = CastChecked<UMaterialExpressionScalarParameter>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionScalarParameter::StaticClass(), -600, 150));
+		Wipe->ParameterName = TEXT("Wipe");
+		Wipe->DefaultValue = 1.1f;
+		UMaterialExpression* Exposure = UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionEyeAdaptation::StaticClass(), -600, 300);
+		UMaterialExpressionCustom* Custom = CastChecked<UMaterialExpressionCustom>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionCustom::StaticClass(), -250, 100));
+		Custom->Description = TEXT("TwinHolo");
+		Custom->Code = FString(TwinHoloVersion) + TEXT("\n") + Body;
+		Custom->OutputType = CMOT_Float3;
+		Custom->Inputs.Reset();
+		UMaterialExpression* Sources[] = {Screen, Wipe, Exposure, Scene};
+		const TCHAR* Names[] = {TEXT("UV"), TEXT("Wipe"), TEXT("Exposure"), TEXT("Scene")};
+		for (int32 I = 0; I < UE_ARRAY_COUNT(Names); ++I)
+		{
+			if (Sources[I])
+			{
+				FCustomInput& Input = Custom->Inputs.AddDefaulted_GetRef();
+				Input.InputName = Names[I];
+				Input.Input.Connect(0, Sources[I]);
+			}
+		}
+		UMaterialEditingLibrary::ConnectMaterialProperty(Custom, FString(), MP_EmissiveColor);
+		UMaterialEditingLibrary::RecompileMaterial(Mat);
+		Mat->MarkPackageDirty();
+		Touched.AddUnique(Mat->GetOutermost());
+	};
+
+	if (UMaterial* Wire = Begin(TEXT("M_TwinHoloWire")))
+	{
+		Wire->BlendMode = BLEND_Additive;
+		Wire->SetShadingModel(MSM_Unlit);
+		Wire->TwoSided = true;
+		Wire->Wireframe = true;
+		Wire->TranslucencyPass = MTP_AfterDOF;                // 후처리로 가라앉힌 화면 위에 그려진다
+		Wire->CheckMaterialUsage(MATUSAGE_InstancedStaticMeshes);
+		Finish(Wire,
+			TEXT("float On = saturate((Wipe - UV.x) * 400.0);\n")
+			TEXT("return float3(0.10, 0.52, 1.0) * (0.6 * On / max(Exposure, 1e-5));"), nullptr);
+	}
+	if (UMaterial* Screen = Begin(TEXT("M_TwinHoloScreen")))
+	{
+		Screen->MaterialDomain = MD_PostProcess;
+		Screen->BlendableLocation = BL_SceneColorBeforeDOF;
+		UMaterialExpressionSceneTexture* Input = CastChecked<UMaterialExpressionSceneTexture>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Screen, UMaterialExpressionSceneTexture::StaticClass(), -600, 450));
+		Input->SceneTextureId = PPI_PostProcessInput0;
+		Finish(Screen,
+			TEXT("float On = saturate((Wipe - UV.x) * 400.0);\n")
+			TEXT("float Inv = 1.0 / max(Exposure, 1e-5);\n")
+			TEXT("float Lum = dot(Scene.rgb, float3(0.30, 0.59, 0.11));\n")
+			// 어두운 남색 바탕에 원래 화면의 밝기를 옅게 남겨서 면의 굴곡이 읽힌다
+			TEXT("float3 Holo = float3(0.004, 0.011, 0.028) * Inv + Lum * float3(0.020, 0.085, 0.20);\n")
+			// 바뀌는 경계에 밝은 띠
+			TEXT("float Edge = exp(-abs(Wipe - UV.x) * 140.0) * step(0.0, Wipe) * step(Wipe, 1.0);\n")
+			TEXT("return lerp(Scene.rgb, Holo, On) + float3(0.25, 0.75, 1.0) * (2.2 * Edge * Inv);"), Input);
+	}
 }
 
 UMaterialInterface* FTwinBuilder::Material(const FTwinGlbMaterial& Source)
