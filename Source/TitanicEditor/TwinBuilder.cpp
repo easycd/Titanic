@@ -324,10 +324,10 @@ UMaterial* FTwinBuilder::PaintMaterial()
 }
 
 // 디지털 보기에 쓰는 재질 두 개.
-//   M_TwinHoloWire: 모든 메시 위에 덧그리는 파란 선 (삼각형 모서리)
-//   M_TwinHoloScreen: 원래 화면을 어두운 남색으로 가라앉히는 후처리. 선은 그 뒤에 그려져서 남는다.
+//   M_TwinHoloScreen: 원래 화면을 어두운 남색으로 가라앉히고 물체의 윤곽과 모서리에 파란 선을 긋는 후처리
+//   M_TwinHoloLine: 완성차 도로의 가장자리와 중앙선. 후처리 뒤에 그려져서 남는다.
 // 둘 다 Wipe (0~1) 보다 왼쪽 화면에만 나타나서, 값을 올리면 왼쪽에서 오른쪽으로 바뀌어 간다.
-static const TCHAR* TwinHoloVersion = TEXT("// TwinHolo 2");
+static const TCHAR* TwinHoloVersion = TEXT("// TwinHolo 4");
 
 void FTwinBuilder::DigitalMaterials()
 {
@@ -356,30 +356,43 @@ void FTwinBuilder::DigitalMaterials()
 		}
 		return Mat;
 	};
-	const auto Finish = [this](UMaterial* Mat, const TCHAR* Body, UMaterialExpression* Scene)
+	// 입력 이름과 연결할 노드. 화면 재질은 깊이, 면 방향, 커스텀 깊이도 읽는다.
+	const auto Finish = [this](UMaterial* Mat, const TCHAR* Body, std::initializer_list<TPair<const TCHAR*, ESceneTextureId>> Textures)
 	{
-		UMaterialExpression* Screen = UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionScreenPosition::StaticClass(), -600, 0);
+		TArray<TPair<const TCHAR*, UMaterialExpression*>> Sources;
+		Sources.Emplace(TEXT("UV"), UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionScreenPosition::StaticClass(), -600, 0));
 		UMaterialExpressionScalarParameter* Wipe = CastChecked<UMaterialExpressionScalarParameter>(
 			UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionScalarParameter::StaticClass(), -600, 150));
 		Wipe->ParameterName = TEXT("Wipe");
 		Wipe->DefaultValue = 1.1f;
-		UMaterialExpression* Exposure = UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionEyeAdaptation::StaticClass(), -600, 300);
+		Sources.Emplace(TEXT("Wipe"), Wipe);
+		// 아직 바뀌지 않은 쪽 화면에 곱하는 값. 디지털 보기가 노출을 낮춘 만큼 되돌린다.
+		UMaterialExpressionScalarParameter* Gain = CastChecked<UMaterialExpressionScalarParameter>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionScalarParameter::StaticClass(), -600, 225));
+		Gain->ParameterName = TEXT("Gain");
+		Gain->DefaultValue = 1.0f;
+		Sources.Emplace(TEXT("Gain"), Gain);
+		Sources.Emplace(TEXT("Exposure"), UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionEyeAdaptation::StaticClass(), -600, 300));
+		int32 Y = 450;
+		for (const TPair<const TCHAR*, ESceneTextureId>& Texture : Textures)
+		{
+			UMaterialExpressionSceneTexture* Input = CastChecked<UMaterialExpressionSceneTexture>(
+				UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionSceneTexture::StaticClass(), -600, Y));
+			Input->SceneTextureId = Texture.Value;
+			Sources.Emplace(Texture.Key, Input);
+			Y += 150;
+		}
 		UMaterialExpressionCustom* Custom = CastChecked<UMaterialExpressionCustom>(
 			UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionCustom::StaticClass(), -250, 100));
 		Custom->Description = TEXT("TwinHolo");
 		Custom->Code = FString(TwinHoloVersion) + TEXT("\n") + Body;
 		Custom->OutputType = CMOT_Float3;
 		Custom->Inputs.Reset();
-		UMaterialExpression* Sources[] = {Screen, Wipe, Exposure, Scene};
-		const TCHAR* Names[] = {TEXT("UV"), TEXT("Wipe"), TEXT("Exposure"), TEXT("Scene")};
-		for (int32 I = 0; I < UE_ARRAY_COUNT(Names); ++I)
+		for (const TPair<const TCHAR*, UMaterialExpression*>& Source : Sources)
 		{
-			if (Sources[I])
-			{
-				FCustomInput& Input = Custom->Inputs.AddDefaulted_GetRef();
-				Input.InputName = Names[I];
-				Input.Input.Connect(0, Sources[I]);
-			}
+			FCustomInput& Input = Custom->Inputs.AddDefaulted_GetRef();
+			Input.InputName = Source.Key;
+			Input.Input.Connect(0, Source.Value);
 		}
 		UMaterialEditingLibrary::ConnectMaterialProperty(Custom, FString(), MP_EmissiveColor);
 		UMaterialEditingLibrary::RecompileMaterial(Mat);
@@ -387,34 +400,56 @@ void FTwinBuilder::DigitalMaterials()
 		Touched.AddUnique(Mat->GetOutermost());
 	};
 
-	if (UMaterial* Wire = Begin(TEXT("M_TwinHoloWire")))
+	// 완성차 도로의 가장자리와 중앙선을 그리는 재질
+	if (UMaterial* Line = Begin(TEXT("M_TwinHoloLine")))
 	{
-		Wire->BlendMode = BLEND_Additive;
-		Wire->SetShadingModel(MSM_Unlit);
-		Wire->TwoSided = true;
-		Wire->Wireframe = true;
-		Wire->TranslucencyPass = MTP_AfterDOF;                // 후처리로 가라앉힌 화면 위에 그려진다
-		Wire->CheckMaterialUsage(MATUSAGE_InstancedStaticMeshes);
-		Finish(Wire,
+		Line->BlendMode = BLEND_Additive;
+		Line->SetShadingModel(MSM_Unlit);
+		Line->TwoSided = true;
+		Line->TranslucencyPass = MTP_AfterDOF;                // 후처리로 가라앉힌 화면 위에 그려진다
+		Finish(Line,
 			TEXT("float On = saturate((Wipe - UV.x) * 400.0);\n")
-			TEXT("return float3(0.10, 0.52, 1.0) * (0.6 * On / max(Exposure, 1e-5));"), nullptr);
+			TEXT("return float3(0.10, 0.52, 1.0) * (0.55 * On / max(Exposure, 1e-5));"), {});
 	}
 	if (UMaterial* Screen = Begin(TEXT("M_TwinHoloScreen")))
 	{
 		Screen->MaterialDomain = MD_PostProcess;
 		Screen->BlendableLocation = BL_SceneColorBeforeDOF;
-		UMaterialExpressionSceneTexture* Input = CastChecked<UMaterialExpressionSceneTexture>(
-			UMaterialEditingLibrary::CreateMaterialExpression(Screen, UMaterialExpressionSceneTexture::StaticClass(), -600, 450));
-		Input->SceneTextureId = PPI_PostProcessInput0;
 		Finish(Screen,
 			TEXT("float On = saturate((Wipe - UV.x) * 400.0);\n")
 			TEXT("float Inv = 1.0 / max(Exposure, 1e-5);\n")
 			TEXT("float Lum = dot(Scene.rgb, float3(0.30, 0.59, 0.11));\n")
-			// 어두운 남색 바탕에 원래 화면의 밝기를 옅게 남겨서 면의 굴곡이 읽힌다
-			TEXT("float3 Holo = float3(0.004, 0.011, 0.028) * Inv + Lum * float3(0.020, 0.085, 0.20);\n")
+			// 어두운 남색 바탕에 원래 화면의 밝기를 옅게 남겨서 면의 굴곡이 읽힌다.
+			// 밝기는 원래 화면에 비례하게 두고, 어둡게 만드는 일은 후처리 볼륨의 노출 보정이 맡는다 (자동 노출이 다시 밝히지 않도록)
+			TEXT("float3 Holo = float3(0.004, 0.011, 0.028) * Inv + Lum * float3(0.08, 0.30, 0.72);\n")
+			// 선: 삼각형마다 긋지 않고 윤곽(깊이가 끊기는 곳)과 모서리(면 방향이 꺾이는 곳)에만 긋는다
+			TEXT("float2 C = GetDefaultSceneTextureUV(Parameters, PPI_SceneDepth);\n")
+			TEXT("float2 Px = GetSceneTextureBufferSize(PPI_SceneDepth).zw;\n")
+			TEXT("float D0 = max(Depth.r, 1.0);\n")
+			TEXT("float W0 = 1.0 / D0;\n")
+			TEXT("float3 N0 = Facing.rgb;\n")
+			TEXT("float Line = 0.0;\n")
+			TEXT("for (int I = 0; I < 2; ++I)\n")
+			TEXT("{\n")
+			TEXT("	float2 Step = I == 0 ? float2(Px.x, 0.0) : float2(0.0, Px.y);\n")
+			TEXT("	float2 A = ClampSceneTextureUV(C + Step, PPI_SceneDepth);\n")
+			TEXT("	float2 B = ClampSceneTextureUV(C - Step, PPI_SceneDepth);\n")
+			TEXT("	float Da = max(SceneTextureLookup(A, PPI_SceneDepth, false).r, 1.0);\n")
+			TEXT("	float Db = max(SceneTextureLookup(B, PPI_SceneDepth, false).r, 1.0);\n")
+			// 평면은 화면에서 1/깊이가 고르게 변하므로, 그 굽은 정도가 큰 곳이 앞쪽 물체의 윤곽이다
+			TEXT("	Line = max(Line, smoothstep(0.010, 0.030, (2.0 * W0 - 1.0 / Da - 1.0 / Db) * D0));\n")
+			TEXT("	float3 Na = SceneTextureLookup(A, PPI_WorldNormal, false).rgb;\n")
+			TEXT("	float Same = step(abs(Da - D0), 0.03 * D0);\n")
+			TEXT("	Line = max(Line, smoothstep(0.30, 0.65, 1.0 - dot(N0, Na)) * Same);\n")
+			TEXT("}\n")
+			// 하늘, 그리고 커스텀 깊이에 그린 물체(공장 밖 풍경과 작업자)에는 긋지 않는다
+			TEXT("float Keep = step(D0, 3.0e6) * step(D0 + max(4.0, 0.004 * D0), Mask.r);\n")
+			TEXT("float Far = lerp(0.35, 1.0, exp(-D0 / 9000.0));\n")
+			TEXT("Holo += float3(0.10, 0.52, 1.0) * (0.50 * Line * Keep * Far * Inv);\n")
 			// 바뀌는 경계에 밝은 띠
 			TEXT("float Edge = exp(-abs(Wipe - UV.x) * 140.0) * step(0.0, Wipe) * step(Wipe, 1.0);\n")
-			TEXT("return lerp(Scene.rgb, Holo, On) + float3(0.25, 0.75, 1.0) * (2.2 * Edge * Inv);"), Input);
+			TEXT("return lerp(Scene.rgb * Gain, Holo, On) + float3(0.25, 0.75, 1.0) * (1.6 * Edge * Inv);"),
+			{{TEXT("Scene"), PPI_PostProcessInput0}, {TEXT("Depth"), PPI_SceneDepth}, {TEXT("Facing"), PPI_WorldNormal}, {TEXT("Mask"), PPI_CustomDepth}});
 	}
 }
 

@@ -8,7 +8,7 @@ public class Titanic : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "Slate", "SlateCore" });
-		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "RHI" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ProceduralMeshComponent", "RenderCore", "RHI" });
 
 		// Core 폴더는 엔진 없이도 컴파일되는 계산 코드다 (Tools/check/core_test 가 따로 빌드해 검증한다)
 		PublicIncludePaths.Add(ModuleDirectory);

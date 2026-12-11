@@ -352,6 +352,7 @@ class Roads:
             self.ways.append(dict(p=p, c="transfer", l=e["l"], i=len(data["roads"]) + k, ends=[],
                                   length=float(np.hypot(*np.diff(p, axis=0).T).sum())))
         self.surf = []                                              # 그 길들의 노면 (점, 높이, 폭)
+        self.marks = []                                             # 디지털 보기에서 선으로 그릴 길 (점, 높이, 폭, 차로 수)
         for w in self.ways:                                         # 다리끼리 이어진 끝은 공중에 떠 있다
             w["up"] = [bool(w.get("b")) and len(ends[e]) > 1 and all(ends[e]) for e in w["ends"]] or [False, False]
 
@@ -388,6 +389,7 @@ class Roads:
             z, lift = self.profile(w, p, s, width, off + pri * 0.012 + (w["i"] % 7) * 0.0015)
             if w["c"] == "transfer":
                 self.surf.append((p, z, width))
+                self.marks.append((p, z, width, w["l"]))
             for run in runs(~in_rect(BLD, p[:, 0], p[:, 1], 0.0 if w["c"] == "transfer" else width / 2 + 0.3)):
                 K.ribbon(buf, p[run], z[run], s[run], width, mat, skirt=1.2 if lift is not None else 0.0)
             if lift is not None:
@@ -413,6 +415,17 @@ class Roads:
                 for run in runs(ok):
                     K.ribbon(buf, p[run], z[run], s[run], PATHS[w["c"]], mat, col)
         return buf
+
+    def outline(self):
+        """완성차 도로의 가장자리와 중앙선. 디지털 보기는 이 길을 면 없이 선으로만 그린다."""
+        out = []
+        for p, z, width, lanes in self.marks:
+            d = np.gradient(p, axis=0)
+            n = np.c_[-d[:, 1], d[:, 0]] / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+            for off, dash in [(-width / 2, 0), (width / 2, 0)] + ([(0.0, 1)] if lanes >= 2 else []):
+                q = p + n * off
+                out.append(dict(dash=dash, p=[[round(float(x), 2), round(float(y), 2), round(float(h), 3)] for (x, y), h in zip(q, z)]))
+        return out
 
     def surface(self, x, y):
         """완성차 도로의 노면 높이. 그 도로 위가 아니면 nan."""
@@ -1299,7 +1312,8 @@ def _handover(buf, G, R, yard, rows):
 
     ground = dict(
         paths=dict(shuttle=lift3(flow["shuttle"]["path"]), **{f"drive{i}": lift3(p) for i, p in enumerate(flow["drive"])}),
-        grids=[grid(3336.0, -246.0, 3726.0, -64.0, YARD_LIFT), grid(-64.0, -60.0, 0.0, 112.0, 0.0)])     # 걷고 달리는 바닥의 높이
+        grids=[grid(3336.0, -246.0, 3726.0, -64.0, YARD_LIFT), grid(-64.0, -60.0, 0.0, 112.0, 0.0)],     # 걷고 달리는 바닥의 높이
+        lines=R.outline())
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     with open(os.path.join(root, "Content", "Data", "yard_ground.json"), "w", encoding="utf-8") as f:
         json.dump(ground, f, separators=(",", ":"))
