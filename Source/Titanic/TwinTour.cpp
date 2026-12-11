@@ -12,6 +12,7 @@
 #include "TwinData.h"
 #include "TwinDigitalView.h"
 #include "TwinFactory.h"
+#include "TwinPawn.h"
 #include "UnrealClient.h"
 
 namespace
@@ -26,6 +27,7 @@ struct FTourView
 	int32 Digital = 0;                                     // 1 이면 디지털 보기, 2 면 바뀌는 도중
 	double Loading = 0.0;                                  // 양수면 선적을 시작하고 그만큼 지난 시각으로 간다 (초)
 	int32 Keep = -1;                                       // 0 이상이면 선적 전에 운반선의 층마다 그만큼만 남기고 채운다
+	int32 Follow = 0;                                      // 차를 눌러 따라가는 모습: 1 라인의 차, 2 움직이는 차, 3 세워 둔 차
 };
 
 const FTourView TourViews[] = {
@@ -65,12 +67,15 @@ const FTourView TourViews[] = {
 	{TEXT("33_digital_switching_outside"), {-60.0, -55.0, 28.0}, {110.0, 60.0, 5.0}, 30.0, 1.0f, false, 2},  // 공장 밖: 배경도 띠가 지나간 자리에서 사라진다
 	{TEXT("34_digital_yard"), {3340.0, -95.0, 28.0}, {3420.0, -200.0, 0.0}, 30.0, 1.0f, true, 1},
 	{TEXT("35_digital_road"), {-70.0, -40.0, 30.0}, {120.0, 40.0, 0.0}, 30.0, 1.0f, false, 1},  // 공장 밖: 완성차 도로만 선으로
+	{TEXT("35_follow_line"), {8.0, 30.0, 9.0}, {95.0, 62.0, 0.0}, 30.0, 1.0f, true, 0, 0.0, -1, 1},              // 라인 위의 차를 누른 모습
+	{TEXT("35_follow_parked"), {3340.0, -95.0, 28.0}, {3420.0, -200.0, 0.0}, 30.0, 1.0f, true, 0, 0.0, -1, 3},
 	{TEXT("36_loading_road"), {3386.0, -216.0, 9.0}, {3367.0, -200.0, 0.0}, 30.0, 1.0f, true, 0, 300.0, 2},            // 로봇이 차를 든 채 선적 도로로 나간다
 	{TEXT("37_loading_quay"), {3560.0, -292.0, 55.0}, {3495.0, -345.0, 0.0}, -1.0, 1.0f, true, 0, 420.0},          // 부두 야적장 통로를 지나 둘째 운반선 선미로
 	{TEXT("38_loading_ramp"), {3549.0, -352.0, 4.5}, {3515.0, -369.0, 2.5}, -1.0, 1.0f, false, 0, 30.0},           // 안벽에서 선미 램프로 오르는 로봇
 	{TEXT("39_loading_deck"), {3379.8, -363.4, 3.9}, {3353.6, -342.5, 2.3}, -1.0, 1.0f, false, 0, 600.0},          // 주갑판에 뱃머리 쪽부터 세운 차
 	{TEXT("41_loading_inner_ramp"), {3458.5, -382.6, 3.7}, {3432.7, -383.9, 5.0}, -1.0, 1.0f, false, 0, 1500.0},      // 주갑판에서 위층으로 오르는 뱃전 경사로
 	{TEXT("42_loading_upper_deck"), {3408.8, -376.1, 8.5}, {3391.6, -355.7, 7.5}, -1.0, 1.0f, false, 0, 3000.0},      // 위층의 가로 통로와 세운 차
+	{TEXT("44_follow_carried"), {3386.0, -216.0, 12.0}, {3367.0, -200.0, 0.0}, -1.0, 1.0f, true, 0, 0.0, -1, 2},     // 선적 중에 로봇이 든 차를 따라간다
 	{TEXT("43_loading_all_decks"), {3560.0, -292.0, 55.0}, {3495.0, -345.0, 0.0}, -1.0, 1.0f, true, 0, 9000.0},        // 모든 층에 다 실은 뒤
 	{TEXT("40_digital_loading"), {3386.0, -216.0, 12.0}, {3367.0, -200.0, 0.0}, -1.0, 1.0f, false, 1, 20.0},       // 디지털 보기의 선적 도로와 대기 자리 테두리
 };
@@ -86,6 +91,7 @@ struct FTour
 	double Evaluate = 0.0, Apply = 0.0;
 	int32 Frames = 0;
 	bool bShot = false;
+	int32 PendingFollow = 0;
 	double LoadStart = -1.0;
 
 	void Enter(ATwinFactory& Factory)
@@ -128,6 +134,11 @@ struct FTour
 				Pawn->SetActorLocation(Eye, false, nullptr, ETeleportType::TeleportPhysics);
 			}
 			Player->SetControlRotation((Target - Eye).Rotation());
+			if (ATwinPawn* Pawn = Cast<ATwinPawn>(Player->GetPawnOrSpectator()))
+			{
+				Pawn->StopFollowing();
+				PendingFollow = View.Follow;                        // 시각을 옮긴 뒤의 차들이 놓이고 나서 고른다
+			}
 		}
 		Elapsed = Measured = Worst = 0.0f;
 		Game = Render = Gpu = Evaluate = Apply = 0.0;
@@ -149,6 +160,17 @@ struct FTour
 			return true;
 		}
 		Elapsed += DeltaTime;
+		if (PendingFollow > 0 && Elapsed > 0.5f)
+		{
+			APlayerController* Player = World->GetFirstPlayerController();
+			ATwinPawn* Pawn = Player ? Cast<ATwinPawn>(Player->GetPawnOrSpectator()) : nullptr;
+			int64 Sequence = 0;
+			if (Pawn && Factory->FindVehicle(FString(), PendingFollow, Sequence))
+			{
+				Pawn->Follow(Sequence);
+			}
+			PendingFollow = 0;
+		}
 		if (Elapsed > Hold * 0.5f && !bShot)
 		{
 			Measured += DeltaTime;
@@ -168,6 +190,25 @@ struct FTour
 			UE_LOG(LogTitanic, Display, TEXT("둘러보기 %s: 평균 %.1f ms (%.0f fps), 최대 %.1f ms, 게임 %.1f / 렌더 %.1f / GPU %.1f ms, 계산 %.1f / 이동 %.1f ms, 시각 %.1f s"),
 				View.Name, Average * 1000.0f, Average > 0.0f ? 1.0f / Average : 0.0f, Worst * 1000.0f, Game / Count, Render / Count, Gpu / Count, Evaluate / Count, Apply / Count,
 				Factory->GetSimTime());
+			if (View.Follow > 0)
+			{
+				// 화면 가운데와 구석을 눌렀을 때 고르는 차도 적어 둔다 (가운데는 따라가는 차나 그 앞의 차, 구석은 없어야 한다)
+				APlayerController* Player = World->GetFirstPlayerController();
+				const ATwinPawn* Pawn = Player ? Cast<ATwinPawn>(Player->GetPawnOrSpectator()) : nullptr;
+				int32 SizeX = 0, SizeY = 0;
+				if (Pawn)
+				{
+					Player->GetViewportSize(SizeX, SizeY);
+					const FVector2D Spots[] = {FVector2D(SizeX * 0.5, SizeY * 0.62), FVector2D(SizeX * 0.5, SizeY * 0.05), FVector2D(SizeX * 0.97, SizeY * 0.97)};
+					for (const FVector2D& Spot : Spots)
+					{
+						int64 Picked = 0;
+						const bool bHit = Pawn->PickAt(Spot, Picked);
+						UE_LOG(LogTitanic, Display, TEXT("누르기 (%.0f, %.0f): %s%s"), Spot.X, Spot.Y,
+							bHit ? *Factory->DescribeVehicle(Picked).Left(22) : TEXT("차 없음"), bHit && Picked == Pawn->GetFollowSequence() ? TEXT("  (따라가는 차)") : TEXT(""));
+					}
+				}
+			}
 			FScreenshotRequest::RequestScreenshot(
 				FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), TEXT("Tour"), FString(View.Name) + TEXT(".png")), View.bUI, false);
 			bShot = true;

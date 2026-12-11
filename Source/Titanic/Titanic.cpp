@@ -249,6 +249,32 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDeck(
 		WithFactory(World, [Keep](ATwinFactory& F) { F.FillShipDecks(Keep); });
 	}));
 
+FAutoConsoleCommandWithWorldAndArgs GCmdFollow(
+	TEXT("Titanic.Follow"), TEXT("그 VIN 의 차를 따라간다 (화면에서 차를 누른 것과 같다). VIN 을 비우면 그만둔다."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		ATwinPawn* Pawn = Player ? Cast<ATwinPawn>(Player->GetPawnOrSpectator()) : nullptr;
+		const ATwinFactory* Factory = ATwinFactory::Find(World);
+		int64 Sequence = 0;
+		if (!Pawn || !Factory)
+		{
+			return;
+		}
+		if (Args.IsEmpty())
+		{
+			Pawn->StopFollowing();
+		}
+		else if (Factory->FindVehicle(Args[0], 0, Sequence))
+		{
+			Pawn->Follow(Sequence);
+		}
+		else
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("VIN %s 인 차가 없습니다."), *Args[0]);
+		}
+	}));
+
 FAutoConsoleCommandWithWorldAndArgs GCmdCamera(
 	TEXT("Titanic.Camera"), TEXT("카메라. factory | door | yard | pier 로 이동, speed <m/s> 로 속도."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)

@@ -16,6 +16,7 @@ enum class ETwinPlace : uint8
 
 // 공장 안팎을 날아다니며 둘러보는 카메라.
 // WASD 이동, 마우스 버튼을 누른 채 끌면 시점, 휠과 [ ] 로 카메라 속도, 1~4 로 장소 이동, G 디지털 보기, P 일시정지, - = 배속.
+// VIN 이 있는 차를 누르면 그 차 뒤에 붙어 따라간다. 끌어서 둘러보고 휠로 거리를 바꾼다. 다른 곳을 누르면 풀린다.
 UCLASS()
 class TITANIC_API ATwinPawn : public ASpectatorPawn
 {
@@ -25,6 +26,16 @@ public:
 	ATwinPawn();
 
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	// 따라가는 차. 없으면 IsFollowing 이 false
+	bool IsFollowing() const { return bFollowing; }
+	int64 GetFollowSequence() const { return FollowSequence; }
+	void Follow(int64 Sequence);
+	void StopFollowing() { bFollowing = false; }
+
+	// 화면의 그 자리 (픽셀) 에 보이는 VIN 차량. 벽이나 다른 물체에 가린 차는 고르지 않는다.
+	bool PickAt(const FVector2D& Screen, int64& OutSequence) const;
 
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	void GoToPlace(ETwinPlace Place);
@@ -37,6 +48,8 @@ public:
 	float GetCameraSpeed() const;
 
 private:
+	void PressMouse();
+	void ReleaseMouse();
 	void ToggleDigital();
 	void TogglePause();
 	void Faster();
@@ -47,4 +60,13 @@ private:
 	void GoLineOff() { GoToPlace(ETwinPlace::LineOff); }
 	void GoYard() { GoToPlace(ETwinPlace::Yard); }
 	void GoPier() { GoToPlace(ETwinPlace::Pier); }
+
+	bool bFollowing = false;
+	int64 FollowSequence = 0;
+	double FollowYaw = 0.0;                                // 지난 프레임에 차가 향하던 쪽
+	float FollowDistance = 1100.0f;                        // 차에서 카메라까지 (cm)
+	double PressTime = 0.0;
+	FVector2D PressAt = FVector2D::ZeroVector;
+	FRotator PressView = FRotator::ZeroRotator;
+	bool bPressValid = false;
 };

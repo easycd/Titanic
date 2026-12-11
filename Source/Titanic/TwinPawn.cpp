@@ -1,6 +1,7 @@
 #include "TwinPawn.h"
 
 #include "Components/InputComponent.h"
+#include "Engine/World.h"
 #include "GameFramework/FloatingPawnMovement.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
@@ -25,14 +26,124 @@ const FPlaceView Places[] = {
 };
 }
 
+const float MinFollow = 400.0f, MaxFollow = 6000.0f;       // 따라갈 때 차와의 거리 (cm)
+
 ATwinPawn::ATwinPawn()
 {
+	PrimaryActorTick.bCanEverTick = true;
 	SetCameraSpeed(DefaultSpeed);
+}
+
+void ATwinPawn::Follow(int64 Sequence)
+{
+	const ATwinFactory* Factory = ATwinFactory::Find(GetWorld());
+	FVector Center;
+	double Yaw = 0.0;
+	if (!Factory || !Factory->VehiclePose(Sequence, Center, Yaw))
+	{
+		return;
+	}
+	if (!bFollowing)
+	{
+		AddTickPrerequisiteActor(const_cast<ATwinFactory*>(Factory));      // 차가 옮겨진 뒤에 따라간다
+		FollowDistance = 1100.0f;
+	}
+	bFollowing = true;
+	FollowSequence = Sequence;
+	FollowYaw = Yaw;
+	if (AController* Player = GetController())
+	{
+		Player->SetControlRotation(FRotator(-18.0, Yaw, 0.0));              // 차 뒤 위에서 내려다본다
+	}
+}
+
+void ATwinPawn::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const ATwinFactory* Factory = bFollowing ? ATwinFactory::Find(GetWorld()) : nullptr;
+	AController* Player = GetController();
+	FVector Center;
+	double Yaw = 0.0;
+	if (!Factory || !Player || !Factory->VehiclePose(FollowSequence, Center, Yaw))
+	{
+		return;                                             // 잠깐 안 보이는 동안 (라인을 나와 운전 작업자를 기다릴 때) 은 제자리에서 기다린다
+	}
+	// 차가 도는 만큼 시점도 돌려서 늘 같은 쪽에서 본다. 끌어서 바꾼 각도는 그대로 남는다.
+	FRotator View = Player->GetControlRotation();
+	View.Yaw += FMath::FindDeltaAngleDegrees(FollowYaw, Yaw);
+	FollowYaw = Yaw;
+	Player->SetControlRotation(View);
+	const FVector Focus = Center + FVector(0.0, 0.0, 110.0);                // 지붕 바로 위
+	FVector Eye = Focus - View.Vector() * FollowDistance;
+	// 벽이나 갑판 천장 뒤로 넘어가지 않게 당긴다
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TwinFollow), false, this);
+	if (GetWorld()->LineTraceSingleByObjectType(Hit, Focus, Eye, FCollisionObjectQueryParams(ECC_WorldStatic), Params) && !Hit.bStartPenetrating)
+	{
+		Eye = Focus + (Hit.Location - Focus) * 0.92;
+	}
+	SetActorLocation(Eye, false, nullptr, ETeleportType::TeleportPhysics);
+	if (UPawnMovementComponent* Movement = GetMovementComponent())
+	{
+		Movement->StopMovementImmediately();
+	}
+}
+
+void ATwinPawn::PressMouse()
+{
+	const APlayerController* Player = Cast<APlayerController>(GetController());
+	float X = 0.0f, Y = 0.0f;
+	bPressValid = Player && Player->GetMousePosition(X, Y);
+	PressAt = FVector2D(X, Y);
+	PressTime = GetWorld()->GetRealTimeSeconds();
+	PressView = GetControlRotation();
+}
+
+void ATwinPawn::ReleaseMouse()
+{
+	// 끌지 않고 짧게 눌렀다 뗀 것만 누른 것으로 친다
+	const APlayerController* Player = Cast<APlayerController>(GetController());
+	const FRotator Turned = (GetControlRotation() - PressView).GetNormalized();
+	if (!bPressValid || !Player || GetWorld()->GetRealTimeSeconds() - PressTime > 0.35 || FMath::Abs(Turned.Yaw) + FMath::Abs(Turned.Pitch) > 1.0)
+	{
+		return;
+	}
+	int64 Sequence = 0;
+	if (PickAt(PressAt, Sequence))
+	{
+		Follow(Sequence);
+	}
+	else
+	{
+		StopFollowing();
+	}
+}
+
+bool ATwinPawn::PickAt(const FVector2D& Screen, int64& OutSequence) const
+{
+	const APlayerController* Player = Cast<APlayerController>(GetController());
+	const ATwinFactory* Factory = ATwinFactory::Find(GetWorld());
+	FVector Origin, Direction;
+	if (!Player || !Factory || !Player->DeprojectScreenPositionToWorld(Screen.X, Screen.Y, Origin, Direction))
+	{
+		return false;
+	}
+	double Reach = 600000.0;
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TwinPick), false, this);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Direction * Reach, ECC_Visibility, Params))
+	{
+		Reach = Hit.Distance + 150.0;
+	}
+	return Factory->PickVehicle(Origin, Direction, Reach, OutSequence);
 }
 
 void ATwinPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	// 시점을 끄는 데도 쓰는 버튼이라 입력을 가로채지 않는다
+	PlayerInputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &ATwinPawn::PressMouse).bConsumeInput = false;
+	PlayerInputComponent->BindKey(EKeys::LeftMouseButton, IE_Released, this, &ATwinPawn::ReleaseMouse).bConsumeInput = false;
 	PlayerInputComponent->BindKey(EKeys::G, IE_Pressed, this, &ATwinPawn::ToggleDigital);
 	PlayerInputComponent->BindKey(EKeys::P, IE_Pressed, this, &ATwinPawn::TogglePause);
 	PlayerInputComponent->BindKey(EKeys::Equals, IE_Pressed, this, &ATwinPawn::Faster);
@@ -67,6 +178,7 @@ float ATwinPawn::GetCameraSpeed() const
 
 void ATwinPawn::GoToPlace(ETwinPlace Place)
 {
+	StopFollowing();
 	const FPlaceView& View = Places[FMath::Clamp(static_cast<int32>(Place), 0, static_cast<int32>(UE_ARRAY_COUNT(Places)) - 1)];
 	const FVector Eye = TwinData::ToPoint(View.Eye.X, View.Eye.Y, View.Eye.Z);
 	const FVector Target = TwinData::ToPoint(View.Target.X, View.Target.Y, View.Target.Z);
@@ -84,11 +196,21 @@ void ATwinPawn::GoToPlace(ETwinPlace Place)
 
 void ATwinPawn::SpeedUp()
 {
+	if (bFollowing)
+	{
+		FollowDistance = FMath::Max(FollowDistance / 1.2f, MinFollow);      // 따라가는 동안 휠은 거리를 바꾼다
+		return;
+	}
 	SetCameraSpeed(GetCameraSpeed() * 1.25f);
 }
 
 void ATwinPawn::SpeedDown()
 {
+	if (bFollowing)
+	{
+		FollowDistance = FMath::Min(FollowDistance * 1.2f, MaxFollow);
+		return;
+	}
 	SetCameraSpeed(GetCameraSpeed() / 1.25f);
 }
 

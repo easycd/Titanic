@@ -120,6 +120,8 @@ void ATwinHUD::BeginPlay()
 		GEngine->GameViewport->AddViewportWidgetContent(Panel.ToSharedRef(), 10);
 		LabelLayer = SNew(STwinLabels, this);
 		GEngine->GameViewport->AddViewportWidgetContent(LabelLayer.ToSharedRef(), 5);
+		VehicleInfo = BuildVehicleInfo();
+		GEngine->GameViewport->AddViewportWidgetContent(VehicleInfo.ToSharedRef(), 9);
 	}
 }
 
@@ -133,9 +135,59 @@ void ATwinHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		GEngine->GameViewport->RemoveViewportWidgetContent(LabelLayer.ToSharedRef());
 	}
+	if (VehicleInfo.IsValid() && GEngine && GEngine->GameViewport)
+	{
+		GEngine->GameViewport->RemoveViewportWidgetContent(VehicleInfo.ToSharedRef());
+	}
+	VehicleInfo.Reset();
 	LabelLayer.Reset();
 	Panel.Reset();
 	Super::EndPlay(EndPlayReason);
+}
+
+TSharedRef<SWidget> ATwinHUD::BuildVehicleInfo()
+{
+	const TWeakObjectPtr<ATwinHUD> Weak(this);
+	const auto Following = [Weak]() -> const ATwinPawn*
+	{
+		const ATwinPawn* Pawn = PawnOf(Weak.Get());
+		return Pawn && Pawn->IsFollowing() ? Pawn : nullptr;
+	};
+	// 시각과 상태를 적는 글 아래에 놓는다. 누를 것이 없어서 마우스는 그대로 지나간다.
+	return SNew(SBox)
+		.HAlign(HAlign_Left)
+		.VAlign(VAlign_Top)
+		.Padding(FMargin(36.0f, 205.0f, 0.0f, 0.0f))
+		.Visibility_Lambda([Following]() { return Following() ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+		[
+			SNew(SBorder)
+			.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+			.BorderBackgroundColor(FLinearColor(0.02f, 0.03f, 0.05f, 0.78f))
+			.Padding(FMargin(12.0f, 10.0f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+				[
+					SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).ColorAndOpacity(FLinearColor::White)
+					.Text(LOCTEXT("Following", "따라가는 차량"))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+				[
+					SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 10)).ColorAndOpacity(FLinearColor::White).LineHeightPercentage(1.25f)
+					.Text_Lambda([Weak, Following]()
+					{
+						const ATwinPawn* Pawn = Following();
+						const ATwinFactory* F = Pawn ? ATwinFactory::Find(Weak->GetWorld()) : nullptr;
+						return FText::FromString(F ? F->DescribeVehicle(Pawn->GetFollowSequence()) : FString());
+					})
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 9)).ColorAndOpacity(FLinearColor(0.65f, 0.7f, 0.76f))
+					.Text(LOCTEXT("FollowHint", "끌어서 둘러보기, 휠로 거리, 다른 곳을 누르면 풀림"))
+				]
+			]
+		];
 }
 
 TSharedRef<SWidget> ATwinHUD::BuildPanel()

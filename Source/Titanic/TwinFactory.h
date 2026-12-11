@@ -129,6 +129,18 @@ public:
 	// 카메라 가까이에 있는 차들의 VIN 과 수출 지역
 	void CollectLabels(const FVector& Eye, float Range, int32 MaxCount, TArray<FTwinLabel>& Out) const;
 
+	// 화면에서 누른 차를 찾는다. 시선(언리얼 좌표, cm)이 MaxDistance 안에서 가장 먼저 만나는 VIN 이 있는 차의 순번.
+	bool PickVehicle(const FVector& Origin, const FVector& Direction, double MaxDistance, int64& OutSequence) const;
+
+	// 그 차가 지금 있는 곳 (차체 가운데, cm) 과 향한 쪽 (언리얼 요, 도). 라인, 도로, 야적장, 배 어디에 있든 찾는다.
+	bool VehiclePose(int64 Sequence, FVector& OutCenter, double& OutYaw) const;
+
+	// VIN 으로 차를 찾는다. Vin 이 비어 있으면 Where 에 있는 아무 차: 1 라인, 2 도로와 야적장을 움직이는 차, 3 세워 둔 차, 0 어디든.
+	bool FindVehicle(const FString& Vin, int32 Where, int64& OutSequence) const;
+
+	// 화면에 적을 차량 정보 (VIN, 차종, 색, 수출 지역, 상태, 주차 칸, 배, 시각)
+	FString DescribeVehicle(int64 Sequence) const;
+
 	// 실시간 모드로 시작할 때 이미 야적장으로 나가 있던 것으로 치는 차의 수
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin|Vehicles", meta = (ClampMin = "0"))
 	int32 WarmStartCars = 150;
@@ -181,6 +193,8 @@ private:
 	double LineTime() const { return SimTime * Scene.Rate(); }
 	bool CarTimes(int64 Sequence, double& In, double& Off) const;      // 실제 시각 (초)
 	const Twin::FVehicleRecord* RecordOf(int64 Sequence) const;
+	// VIN 이 있는 차를 모두 돈다 (공장 좌표 m, 도). Visit 가 false 를 돌려주면 멈춘다.
+	void EachVehicle(TFunctionRef<bool(int64, double, double, double, double)> Visit) const;
 	FLinearColor ColorOf(int64 Sequence) const;
 
 	UPROPERTY(Transient)

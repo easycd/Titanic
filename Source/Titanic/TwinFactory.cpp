@@ -128,6 +128,7 @@ FVector4 ToPaint(const FLinearColor& Color)
 
 const TCHAR* SimFolder = TEXT("sim");
 const double LabelHeight = 2.25;                           // 차 원점에서 표시까지 (m)
+const FVector PickHalf(270.0, 105.0, 90.0);                // 누를 때 차로 치는 상자의 반 크기 (cm). 원점은 바닥 가운데
 
 // 충돌체 꼭짓점을 월드로 옮긴 상자 (cm)
 FBox CollisionBox(const UStaticMeshComponent* Component)
@@ -1254,6 +1255,191 @@ void ATwinFactory::CollectLabels(const FVector& Eye, float Range, int32 MaxCount
 	{
 		Out.SetNum(MaxCount);
 	}
+}
+
+void ATwinFactory::EachVehicle(TFunctionRef<bool(int64, double, double, double, double)> Visit) const
+{
+	if (!bReady)
+	{
+		return;
+	}
+	const double T = LineTime();
+	for (int32 Car = 0; Car < Cars.Num() && Car < CarSeq.Num(); ++Car)
+	{
+		if (Scene.VehicleOnLine(Car, T) && RecordOf(CarSeq[Car]))
+		{
+			const Twin::FMat4& Root = Frame.Roots[static_cast<size_t>(Cars[Car])];
+			if (!Visit(CarSeq[Car], Root.M[0][3], Root.M[1][3], Root.M[2][3], FMath::RadiansToDegrees(FMath::Atan2(Root.M[1][0], Root.M[0][0]))))
+			{
+				return;
+			}
+		}
+	}
+	for (const Twin::FYardCarState& Car : YardFrame.Cars)
+	{
+		if (Car.bVisible && RecordOf(Car.Sequence) && !Visit(Car.Sequence, Car.X, Car.Y, Car.Z, Car.Yaw))
+		{
+			return;
+		}
+	}
+	if (Flow.IsReady())
+	{
+		std::vector<Twin::FYardParked> Parked;
+		Flow.Parked(SimTime, Parked);
+		for (const Twin::FYardParked& P : Parked)
+		{
+			if (RecordOf(P.Sequence) && !Visit(P.Sequence, P.X, P.Y, P.Z, P.Yaw))
+			{
+				return;
+			}
+		}
+	}
+}
+
+bool ATwinFactory::PickVehicle(const FVector& Origin, const FVector& Direction, double MaxDistance, int64& OutSequence) const
+{
+	double Best = MaxDistance;
+	bool bFound = false;
+	EachVehicle([&](int64 Sequence, double X, double Y, double Z, double Yaw)
+	{
+		// 차체를 감싸는 상자와 시선이 만나는지 차의 좌표에서 본다
+		const FVector Center = TwinData::ToPoint(X, Y, Z + PickHalf.Z * 0.01);
+		if (FVector::DistSquared(Center, Origin) > FMath::Square(Best + 400.0))
+		{
+			return true;
+		}
+		const FRotator Facing(0.0, -Yaw, 0.0);
+		const FVector O = Facing.UnrotateVector(Origin - Center), D = Facing.UnrotateVector(Direction);
+		double Near = 0.0, Far = Best;
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			if (FMath::Abs(D[Axis]) < 1e-9)
+			{
+				if (FMath::Abs(O[Axis]) > PickHalf[Axis])
+				{
+					return true;
+				}
+				continue;
+			}
+			double A = (-PickHalf[Axis] - O[Axis]) / D[Axis], B = (PickHalf[Axis] - O[Axis]) / D[Axis];
+			if (A > B)
+			{
+				Swap(A, B);
+			}
+			Near = FMath::Max(Near, A);
+			Far = FMath::Min(Far, B);
+			if (Near > Far)
+			{
+				return true;
+			}
+		}
+		Best = Near;
+		OutSequence = Sequence;
+		bFound = true;
+		return true;
+	});
+	return bFound;
+}
+
+bool ATwinFactory::VehiclePose(int64 Sequence, FVector& OutCenter, double& OutYaw) const
+{
+	bool bFound = false;
+	EachVehicle([&](int64 Other, double X, double Y, double Z, double Yaw)
+	{
+		if (Other != Sequence)
+		{
+			return true;
+		}
+		OutCenter = TwinData::ToPoint(X, Y, Z + PickHalf.Z * 0.01);
+		OutYaw = -Yaw;
+		bFound = true;
+		return false;
+	});
+	return bFound;
+}
+
+bool ATwinFactory::FindVehicle(const FString& Vin, int32 Where, int64& OutSequence) const
+{
+	if (!Vin.IsEmpty())
+	{
+		const int32 Index = VehicleLog.FindVehicle(TCHAR_TO_UTF8(*Vin));
+		OutSequence = SeqBase + Index;
+		return Index >= 0;
+	}
+	bool bFound = false;
+	EachVehicle([&](int64 Sequence, double, double, double, double)
+	{
+		const Twin::EVehicleState State = RecordOf(Sequence)->State;
+		const int32 At = State == Twin::EVehicleState::OnLine ? 1 : (State == Twin::EVehicleState::Parked || State == Twin::EVehicleState::Loaded ? 3 : 2);
+		if (Where == 0 || Where == At)
+		{
+			OutSequence = Sequence;
+			bFound = true;
+		}
+		return !bFound;
+	});
+	return bFound;
+}
+
+FString ATwinFactory::DescribeVehicle(int64 Sequence) const
+{
+	const Twin::FVehicleRecord* Record = RecordOf(Sequence);
+	if (!Record)
+	{
+		return FString();
+	}
+	const auto Clock = [](double Seconds)
+	{
+		const int32 Total = FMath::Max(FMath::FloorToInt32(Seconds), 0);
+		return FString::Printf(TEXT("%d:%02d:%02d"), Total / 3600, Total / 60 % 60, Total % 60);
+	};
+	const auto SlotId = [this](int Slot)
+	{
+		return Slot >= 0 && Slot < static_cast<int>(VehicleLog.Slots().size()) ? FString(UTF8_TO_TCHAR(VehicleLog.Slots()[static_cast<size_t>(Slot)].Id.c_str())) : FString();
+	};
+	const TCHAR* State = TEXT("선적 완료");
+	switch (Record->State)
+	{
+	case Twin::EVehicleState::OnLine: State = TEXT("조립 라인"); break;
+	case Twin::EVehicleState::Finished: State = TEXT("완성 (출구 대기)"); break;
+	case Twin::EVehicleState::InTransit: State = TEXT("야적장으로 이송 중"); break;
+	case Twin::EVehicleState::Parked: State = TEXT("야적장 주차"); break;
+	case Twin::EVehicleState::Loading: State = TEXT("선적 중"); break;
+	default: break;
+	}
+	FString Text = FString::Printf(TEXT("VIN  %s\n차종  %s\n색  %s\n수출 지역  %s\n상태  %s"),
+		UTF8_TO_TCHAR(Record->Vin.c_str()), UTF8_TO_TCHAR(Record->Model.c_str()), UTF8_TO_TCHAR(Record->ColorName.c_str()),
+		Record->Region.empty() ? TEXT("-") : UTF8_TO_TCHAR(Record->Region.c_str()), State);
+	if (Record->Slot >= 0)
+	{
+		Text += FString::Printf(TEXT("\n주차 칸  %s"), *SlotId(Record->Slot));
+	}
+	else if (Record->LastSlot >= 0)
+	{
+		Text += FString::Printf(TEXT("\n섰던 칸  %s"), *SlotId(Record->LastSlot));
+	}
+	if (!Record->Ship.empty())
+	{
+		Text += FString::Printf(TEXT("\n운반선  %s"), UTF8_TO_TCHAR(Record->Ship.c_str()));
+	}
+	else if (!Record->PlanShip.empty())
+	{
+		Text += FString::Printf(TEXT("\n실을 배  %s"), UTF8_TO_TCHAR(Record->PlanShip.c_str()));
+	}
+	Text += FString::Printf(TEXT("\n라인 투입  %s"), *Clock(Record->TLineIn));
+	if (Record->bLineOff)
+	{
+		Text += FString::Printf(TEXT("\n완성  %s"), *Clock(Record->TLineOff));
+	}
+	if (Record->bParked)
+	{
+		Text += FString::Printf(TEXT("\n주차  %s"), *Clock(Record->TParked));
+	}
+	if (Record->bLoaded)
+	{
+		Text += FString::Printf(TEXT("\n선적  %s"), *Clock(Record->TLoaded));
+	}
+	return Text;
 }
 
 void ATwinFactory::FillShipDecks(int32 Keep)
