@@ -1,7 +1,7 @@
 // 야적장 물류의 움직임. 라인을 나온 차를 작업자가 야적장 입구의 인계 자리까지 몰고 가면 주차 로봇 한 조가 정해진 칸에 세우고,
 // 작업자는 셔틀을 타고 공장으로 돌아온다. 차가 라인을 나올 때 그 차의 일정을 한 번에 짜 두고, 그 뒤로는 시각만 넣어 위치를 얻는다.
-// 선적할 때는 로봇이 칸에서 차를 꺼내 출고 자리에 놓고, 차는 선적 도로를 달려 운반선 선미 램프로 올라간다. 수출 지역 순서대로 싣고,
-// 앞을 막은 차는 다른 칸으로 옮겨 세운다.
+// 선적할 때는 로봇이 칸에서 꺼낸 차를 든 채 선적 도로와 선미 램프로 운반선 주갑판에 올라, 줄 맨 안쪽부터 세우고 빈 채로 돌아온다.
+// 수출 지역 순서대로 싣고, 앞을 막은 차는 다른 칸으로 옮겨 세운다.
 // 어느 칸에 세울지는 밖에서 정해 줄 수 있다 (IParkingPlanner). 정해 주지 않으면 가까운 열부터 안쪽 칸부터 채운다.
 // 엔진 없이도 컴파일된다.
 #pragma once
@@ -26,6 +26,8 @@ public:
 	double Length() const { return P.empty() ? 0.0 : P[P.size() - 1]; }
 	void At(double S, double& X, double& Y, double& Z, double& Yaw) const;
 	double Nearest(double X, double Y) const;              // 가장 가까운 곳까지의 거리 (길을 따라 잰 것)
+	size_t Num() const { return P.size() / 4; }
+	void Get(size_t I, double& X, double& Y, double& Z) const { X = P[I * 4]; Y = P[I * 4 + 1]; Z = P[I * 4 + 2]; }
 
 private:
 	void Point(double S, double& X, double& Y, double& Z) const;
@@ -57,11 +59,11 @@ private:
 struct FYardBody
 {
 	double X = 0.0, Y = 0.0, Z = 0.0, Yaw = 0.0;
-	double Pitch = 0.0;                                    // 앞이 들린 각도 (도). 선미 램프를 오를 때
+	double Pitch = 0.0;                                    // 앞이 들린 각도 (도). 비탈과 선미 램프에서
 	bool bVisible = false;
 };
 
-enum class EYardCarPhase { AtDoor, Driving, InBay, Carried, OutBay, Loading };
+enum class EYardCarPhase { AtDoor, Driving, InBay, Carried };
 
 struct FYardCarState : FYardBody
 {
@@ -80,10 +82,12 @@ struct FYardDriverState : FYardBody
 	double Stride = 0.0;                                   // 걸은 거리 (m)
 };
 
+// 세워 둔 차. 야적장 칸에 섰으면 Slot, 운반선 갑판에 섰으면 Ship 이 0 이상이다.
 struct FYardParked
 {
 	long long Sequence = 0;
-	int Slot = -1;
+	int Slot = -1, Ship = -1;
+	double X = 0.0, Y = 0.0, Z = 0.0, Yaw = 0.0;
 };
 
 struct FYardFrame
@@ -127,6 +131,7 @@ struct FParkingRequest
 struct FYardRect
 {
 	double X = 0.0, Y = 0.0, Yaw = 0.0, HalfL = 0.0, HalfW = 0.0;
+	double Z = -1e9;                                       // 바닥 높이. 배 안에서 층이 다르면 겹친 것이 아니다. 기본값은 높이를 보지 않는다
 };
 
 class FYardFlow;
@@ -160,7 +165,7 @@ public:
 	int StartLoading(const std::vector<FLoadCar>& Cars, double T);
 	// T 까지 정할 수 있는 선적 작업을 정한다. 시각 순서대로 불러야 한다.
 	void PumpLoading(double T, std::vector<FYardEvent>& Events);
-	bool CanLoad() const { return bReady && !LoadShips.empty() && !OutBays.empty(); }
+	bool CanLoad() const { return bReady && !LoadShips.empty(); }
 	bool IsLoading(double T) const { return !Queue.empty() || T < LastAboard; }
 	int NumLoadShips() const { return static_cast<int>(LoadShips.size()); }
 	const std::string& LoadShipId(int Index) const { return LoadShips[static_cast<size_t>(Index)].Id; }
@@ -169,7 +174,11 @@ public:
 	int LoadRank(const std::string& Region) const;         // 먼저 싣는 지역일수록 작다
 	const std::vector<std::string>& LoadOrder() const { return RegionOrder; }
 	int NumQueued() const { return static_cast<int>(Queue.size()); }
-	int NumAboard(double T) const;                         // T 까지 배에 오른 대수
+	int NumAboard(double T) const;                         // T 까지 배에 세운 대수
+	int NumDeckSlots() const;                              // 운반선 갑판의 자리 수 (모든 배, 모든 층)
+	// 배마다 층마다 Keep 자리만 남기고 이미 실려 있는 것으로 채운다 (음수면 끈다). 위아래 층에 싣는 모습을 바로 볼 때 쓴다
+	void Prefill(int Keep, double T);
+	int NumVoyages() const { return Voyages; }             // 갑판이 다 차서 배를 비운 횟수
 	int NumLoads() const { return Loads; }                 // 선적 일정을 짠 대수
 	int NumRehandles() const { return Rehandles; }         // 앞을 막아 다른 칸으로 옮겨 세운 횟수
 	int NumOutOfOrder() const { return OutOfOrder; }       // 옮길 칸이 없어 차례를 어기고 실은 대수
@@ -202,6 +211,8 @@ private:
 	struct FKey
 	{
 		double T = 0.0, X = 0.0, Y = 0.0, Yaw = 0.0, Arm = 0.0, Lift = 0.0;
+		double Z = 0.0;                                    // bZ 일 때만 쓴다. 아니면 그 자리의 바닥 높이
+		bool bZ = false, bEase = true;                     // bEase: 이 점까지 부드럽게 출발하고 멈춘다
 	};
 
 	struct FWalk
@@ -222,9 +233,8 @@ private:
 		double TStart = 0.0, TLift = 0.0, TDrop = 0.0, TFree = 0.0;
 		std::vector<FKey> Keys;                            // 로봇 조의 중심. 시각은 TStart 부터
 		FWalk ToCar, ToWait;
-		// 칸에서 꺼내는 일 (Moves). Kind 1 은 출고 자리에 놓아 배에 싣고, 2 는 Slot 으로 옮겨 세운다. Bay 는 출고 자리다
+		// 칸에서 꺼내는 일 (Moves). Kind 1 은 배에 싣고, 2 는 Slot 으로 옮겨 세운다
 		int Kind = 0, From = -1, Ship = 0;
-		double TGo = 0.0, TAboard = 0.0;                   // 출고 자리를 떠나는 시각, 배 안에 들어간 시각
 	};
 
 	// 로봇 조의 동선을 시각 0 부터 이어 적는다. 곧게 가는 구간과 제자리 회전만 쓴다.
@@ -234,8 +244,11 @@ private:
 		FKey Now;
 		FTrack(std::vector<FKey>& Keys, double X, double Y);
 		void Move(double X, double Y, double Speed);
+		void MoveTo(double X, double Y, double Z, double Speed);            // 정한 높이로 가는 중에 높이를 바꾸며 간다 (경사로)
 		void Spin(double Yaw, double Quarter);             // Quarter: 90도 도는 시간
 		void Hold(double Seconds, double Arm, double Lift);
+		void Follow(const FRoadPath& Path, double Speed, double Quarter);     // 높이가 붙은 길을 따라간다
+		void Level(bool bOn, double Z = 0.0);              // 이 뒤로는 정한 높이에서 움직인다 (배 안). 끄면 바닥 높이
 	};
 
 	// 차가 칸에 서 있는 동안
@@ -246,10 +259,45 @@ private:
 		double TIn = 0.0, TOut = 0.0;
 	};
 
+	// 갑판의 줄. 가로 통로의 (U0, V) 에서 Dir 쪽으로 뻗고 맨 안쪽부터 채운다. U 는 뱃머리 쪽, V 는 안벽 쪽 (기준점에서 잰 m)
+	struct FDeckLane
+	{
+		int Level = 0, Dir = 1, Count = 0;
+		double U0 = 0.0, V = 0.0, First = 8.0;
+	};
+
+	// 한 층. Route 는 주갑판 가로 통로의 기준점에서 이 층의 가로 통로까지 (U, V, 높이)
+	struct FDeckLevel
+	{
+		int Deck = 0;
+		double Z = 0.0;
+		std::vector<FVec3> Route;
+	};
+
+	// 운반선. 주갑판부터 채우고 위층, 아래층 차례로 간다
 	struct FShip
 	{
 		std::string Id;
-		std::vector<FRoadPath> Paths;                      // 출고 자리마다, 배 안까지
+		FRoadPath In, Out;                                 // 야적장에서 가로 통로까지 가는 차로와 돌아오는 차로
+		double X = 0.0, Y = 0.0, Z = 0.0, Yaw = 0.0;       // 가로 통로의 기준점과 갑판 높이, 뱃머리 방향
+		double Fwd[2] = {1.0, 0.0}, Side[2] = {0.0, 1.0};
+		std::vector<FDeckLevel> Levels;                    // 채우는 순서대로
+		std::vector<FDeckLane> Lanes;
+		double Pitch = 5.6;
+		double RouteLead = 200.0;                          // 일을 시작해서 주갑판 가로 통로에 닿기까지 (가장 짧았던 것)
+		double RouteBusy = 0.0;                            // 다른 층에 간 로봇이 주갑판으로 돌아오는 시각. 경사로에는 한 조만 다닌다
+		std::vector<int> Filled;                           // 줄마다 세운 대수
+		std::vector<double> LaneBusy;                      // 줄마다 로봇이 통로로 나오는 시각
+		double LastExit = 0.0, LastDrop = 0.0, RankDrop = 0.0, OpenAt = 0.0;
+		int Rank = 0;
+	};
+
+	// 차가 갑판에 서 있는 동안
+	struct FDeckStay
+	{
+		long long Sequence = 0;
+		int Ship = 0, Lane = 0, Index = 0;
+		double TIn = 0.0, TOut = 0.0;
 	};
 
 	struct FTrip
@@ -284,6 +332,12 @@ private:
 	void PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom, int To, int Ship, int Rank, double P, std::vector<FYardEvent>& Events);
 	void CountWaiting();
 	void MoveCarAt(const FJob& Move, double T, FYardCarState& Out) const;
+	bool RouteOpen(int Ship, double P) const;              // 지금 출발하면 경사로가 비어 있을 때 닿는가
+	int PickLane(int Ship) const;                          // 자리가 남은 줄. 없으면 -1
+	void Sail(int Ship);                                   // 갑판이 다 찬 배를 떠나보낸 것으로 치고 비운다
+	void DeckSpot(const FShip& Ship, int Row, int Index, double& X, double& Y, double& Z) const;
+	double HeightAlong(const FJob& Job, double T, double Offset) const;   // 동선을 따라 Offset 만큼 앞(뒤)의 바닥 높이
+	bool Slope(const FJob& Job, double T, const FKey& Key, double& Z, double& Rise) const;   // 정한 높이로 가는 중이면 그 높이와 기울기
 	void PlanTrip(long long Trip);
 	FWalk WalkBack(const FJob& Job, const FTrip& Trip) const;
 	double BoardDelay(long long Sequence) const;
@@ -334,22 +388,20 @@ private:
 	int Late = 0, Releases = 0;
 
 	// 선적
-	std::vector<FVec3> OutBays;                            // 출고 자리
 	std::vector<FShip> LoadShips;
+	std::vector<FDeckStay> Aboard;
+	std::vector<double> MoveEnd;                           // Moves 의 그 자리까지 가장 늦게 끝나는 시각
+	int DeckKeep = -1;
 	std::vector<std::string> RegionOrder;
-	int DefaultShip = 0;
-	double LoadSpeed = 5.5, LoadAccel = 1.0, LoadBoard = 8.0, Headway = 6.0;
+	int DefaultShip = 0, Voyages = 0;
 	std::vector<FJob> Moves;                               // 칸에서 꺼내는 일. 짠 순서
 	std::vector<FStay> Stays;
 	std::map<long long, int> StayIndex;                    // 차마다 마지막 Stays 번호
 	std::vector<double> ColumnBusy;                        // 열마다 먼저 정한 일을 마치고 로봇이 통로로 나오는 시각
-	std::vector<double> LiftTimes, AboardTimes, OutFree;   // 오름차순 둘, 출고 자리가 비는 시각
-	std::vector<double> GoTimes;                           // 출고 자리를 떠난 시각들 (오름차순)
+	std::vector<double> LiftTimes, AboardTimes;            // 오름차순
 	std::vector<int> Waiting;                              // 열마다 실을 차가 몇 대 남았나
-	double EarlierGo = 0.0;                                // 앞 지역의 차가 마지막으로 떠난 시각
-	int GoRank = 0;
 	std::vector<FLoadCar> Queue;                           // 실을 차. Rank 순
-	double LoadClock = 0.0, LastGo = 0.0, LastAboard = 0.0, MoveSpan = 0.0, ParkTime = 0.0;
+	double LoadClock = 0.0, LastAboard = 0.0, MoveSpan = 0.0, ParkTime = 0.0;
 	int Loads = 0, Rehandles = 0, OutOfOrder = 0, ParkCount = 0;
 };
 }

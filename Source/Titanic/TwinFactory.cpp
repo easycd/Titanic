@@ -389,17 +389,8 @@ void ATwinFactory::Tick(float DeltaSeconds)
 	}
 	const double Step = bPaused ? 0.0 : static_cast<double>(DeltaSeconds) * TimeScale;
 	const double T0 = FPlatformTime::Seconds();
-	if (Evacuation.IsActive())
-	{
-		EvacuationTime += Step;
-		Evacuation.SetElapsed(EvacuationTime);
-		Scene.Evaluate(LineTime(), Frame, false, &Evacuation);
-	}
-	else
-	{
-		SimTime += Step;
-		Scene.Evaluate(LineTime(), Frame, false);
-	}
+	SimTime += Step;
+	Scene.Evaluate(LineTime(), Frame, false);
 	UpdateVehicleLog();
 	RefreshCarColors();
 	UpdateYard();
@@ -415,10 +406,6 @@ void ATwinFactory::Tick(float DeltaSeconds)
 		FString Text = FString::Printf(TEXT("시각 %.1f s  (택트 %d, %.1f / %.0f s)  배속 x%.1f%s"),
 			SimTime, Cycle, SimTime - Cycle * Takt, Takt, TimeScale, bPaused ? TEXT("  [일시정지]") : TEXT(""));
 		Text += FString::Printf(TEXT("\n차량 기록 %d대  |  %s"), static_cast<int32>(VehicleLog.Vehicles().size()), *GetSimulationStatus());
-		if (Evacuation.IsActive())
-		{
-			Text += FString::Printf(TEXT("\n대피 중 %.1f s  집결 %d / %d명"), EvacuationTime, Evacuation.NumArrived(), Scene.NumWorkers());
-		}
 		GEngine->AddOnScreenDebugMessage(static_cast<uint64>(GetUniqueID()), 0.0f, FColor::White, Text);
 	}
 }
@@ -951,29 +938,6 @@ void ATwinFactory::SetSimTime(double Seconds)
 	{
 		View.bPainted = false;                              // 시각을 건너뛰면 받을 차가 달라진다
 	}
-	if (Evacuation.IsActive())
-	{
-		EndEvacuation();
-	}
-}
-
-void ATwinFactory::StartEvacuation()
-{
-	if (!bReady || Evacuation.IsActive())
-	{
-		return;
-	}
-	Scene.Evaluate(LineTime(), Frame, true);
-	Evacuation.Plan(Scene, Frame, LineTime());
-	EvacuationTime = 0.0;
-	UE_LOG(LogTitanic, Log, TEXT("대피 시작: 시각 %.1f s, 길 없는 작업자 %d명, 전원 도착 예상 %.1f s"),
-		SimTime, Evacuation.NumStranded(), Evacuation.LastArrival());
-}
-
-void ATwinFactory::EndEvacuation()
-{
-	Evacuation.Clear();
-	EvacuationTime = 0.0;
 }
 
 int32 ATwinFactory::VerifyFrame(double Time, bool bStatics, int32& Checked, int32& Traced)
@@ -1087,9 +1051,6 @@ int32 ATwinFactory::Verify()
 		UE_LOG(LogTitanic, Error, TEXT("검증: 공장 데이터가 준비되지 않았습니다 (플레이 중에 실행하세요)"));
 		return -1;
 	}
-	const bool bWasEvacuating = Evacuation.IsActive();
-	Evacuation.Clear();
-
 	int32 Bad = 0, Checked = 0, Traced = 0;
 	const double Takt = Scene.Takt();
 	// 배치 자료의 시각으로 본다 (생산 속도를 곱하기 전)
@@ -1109,10 +1070,6 @@ int32 ATwinFactory::Verify()
 		View.bPainted = false;
 	}
 	Apply();
-	if (bWasEvacuating)
-	{
-		StartEvacuation();
-	}
 	UE_LOG(LogTitanic, Display, TEXT("검증 완료: 위치 %d건, 충돌체 트레이스 %d건 확인, 어긋남 %d건"), Checked, Traced, Bad);
 	if (GEngine)
 	{
@@ -1180,10 +1137,6 @@ void ATwinFactory::SetProductionTakt(double Seconds)
 	{
 		return;
 	}
-	if (Evacuation.IsActive())
-	{
-		EndEvacuation();
-	}
 	// 라인 위의 모습이 튀지 않게 배치 자료 기준 시각은 그대로 두고, 그 시각이 흐르는 빠르기만 바꾼다
 	const double Line = LineTime();
 	Scene.SetRate(Scene.Takt() / Takt);
@@ -1215,8 +1168,12 @@ FString ATwinFactory::GetSimulationStatus() const
 	FString Loading;
 	if (Flow.NumLoads() > 0 || Flow.NumQueued() > 0)
 	{
-		Loading = FString::Printf(TEXT("\n선적%s: 배에 오른 차 %d대, 남은 차 %d대, 옮겨 세움 %d회"), Flow.IsLoading(SimTime) ? TEXT(" 중") : TEXT(" 끝"),
-			Flow.NumAboard(SimTime), Flow.NumQueued() + Flow.NumLoads() - Flow.NumAboard(SimTime), Flow.NumRehandles());
+		Loading = FString::Printf(TEXT("\n선적%s: 배에 세운 차 %d대 (두 척 자리 %d), 남은 차 %d대, 옮겨 세움 %d회"), Flow.IsLoading(SimTime) ? TEXT(" 중") : TEXT(" 끝"),
+			Flow.NumAboard(SimTime), Flow.NumDeckSlots(), Flow.NumQueued() + Flow.NumLoads() - Flow.NumAboard(SimTime), Flow.NumRehandles());
+		if (Flow.NumVoyages() > 0)
+		{
+			Loading += FString::Printf(TEXT(", 출항 %d회"), Flow.NumVoyages());
+		}
 		if (Flow.NumOutOfOrder() > 0)
 		{
 			Loading += FString::Printf(TEXT(", 차례 어김 %d대"), Flow.NumOutOfOrder());
@@ -1286,10 +1243,9 @@ void ATwinFactory::CollectLabels(const FVector& Eye, float Range, int32 MaxCount
 		Flow.Parked(SimTime, Parked);
 		for (const Twin::FYardParked& P : Parked)
 		{
-			const Twin::FYardSlot& Slot = Flow.Slots()[static_cast<size_t>(P.Slot)];
-			if (FMath::Abs(Slot.X - Near.X) < Reach && FMath::Abs(Slot.Y - Near.Y) < Reach)
+			if (FMath::Abs(P.X - Near.X) < Reach && FMath::Abs(P.Y - Near.Y) < Reach && RecordOf(P.Sequence))
 			{
-				Add(P.Sequence, Slot.X, Slot.Y, Flow.Height(Slot.X, Slot.Y));
+				Add(P.Sequence, P.X, P.Y, P.Z);
 			}
 		}
 	}
@@ -1300,7 +1256,23 @@ void ATwinFactory::CollectLabels(const FVector& Eye, float Range, int32 MaxCount
 	}
 }
 
-int32 ATwinFactory::CheckYard(double Seconds)
+void ATwinFactory::FillShipDecks(int32 Keep)
+{
+	if (!bReady || !Flow.CanLoad())
+	{
+		return;
+	}
+	if (Flow.NumLoads() > 0 || Flow.NumAboard(SimTime) > 0)
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("이미 선적을 시작했습니다. 갑판은 선적 전에만 채울 수 있습니다."));
+		return;
+	}
+	Flow.Prefill(Keep, SimTime);
+	UpdateYard();
+	UE_LOG(LogTitanic, Display, TEXT("운반선 갑판: 층마다 %d자리를 남기고 채웠습니다 (자리 %d)"), Keep, Flow.NumDeckSlots());
+}
+
+int32 ATwinFactory::CheckYard(double Seconds, double Back)
 {
 	if (!bReady || !Flow.IsReady() || !YardView.IsValid())
 	{
@@ -1308,7 +1280,7 @@ int32 ATwinFactory::CheckYard(double Seconds)
 		return -1;
 	}
 	// 1. 움직이는 것끼리, 움직이는 것과 세워 둔 차 (계산 코드가 본다)
-	const double T0 = SimTime - Flow.MaxJobSpan(), T1 = SimTime + FMath::Max(Seconds, 1.0);
+	const double T0 = SimTime - FMath::Max(Flow.MaxJobSpan(), Back), T1 = SimTime + FMath::Max(Seconds, 1.0);
 	std::string Report;
 	const int32 Moving = Flow.Check(T0, T1, 0.5, Report);
 	if (Moving > 0)

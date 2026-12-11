@@ -3,8 +3,8 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "TwinPlan.h"
+#include "TwinScene.h"
 #include "TwinVehicleLog.h"
-#include "TwinWalk.h"
 #include "TwinYard.h"
 #include "TwinFactory.generated.h"
 
@@ -38,17 +38,6 @@ public:
 
 	static ATwinFactory* Find(UWorld* World);
 
-	// 라인을 그 자리에 세우고 작업자를 가까운 비상구로 보낸다
-	UFUNCTION(BlueprintCallable, Category = "Twin")
-	void StartEvacuation();
-
-	// 작업자를 제자리로 돌려보내고 라인을 다시 돌린다
-	UFUNCTION(BlueprintCallable, Category = "Twin")
-	void EndEvacuation();
-
-	UFUNCTION(BlueprintPure, Category = "Twin")
-	bool IsEvacuating() const { return Evacuation.IsActive(); }
-
 	UFUNCTION(BlueprintPure, Category = "Twin")
 	double GetSimTime() const { return SimTime; }
 
@@ -65,10 +54,6 @@ public:
 	// 직전 프레임에 위치 계산과 컴포넌트 이동에 쓴 시간 (ms)
 	double GetEvaluateMs() const { return EvaluateMs; }
 	double GetApplyMs() const { return ApplyMs; }
-
-	// 집결지에 도착한 작업자 수
-	UFUNCTION(BlueprintPure, Category = "Twin")
-	int32 GetNumEvacuated() const { return Evacuation.NumArrived(); }
 
 	// 엔진 안의 충돌체 위치가 배치 데이터와 같은지 여러 시각에서 대조한다. 어긋난 개수를 돌려준다.
 	// 첫 시각에서는 충돌체 껍질마다 트레이스를 쏴서 물리 충돌체가 실제로 만들어졌는지도 본다.
@@ -131,9 +116,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Twin|Simulation")
 	bool IsShipLoading() const { return Flow.IsLoading(SimTime); }
 
-	// 야적장 물류가 서로, 또 고정물과 겹치지 않는지 지금부터 Seconds 초 동안을 훑어 본다. 겹친 횟수를 돌려준다.
+	// 운반선의 층마다 Keep 자리만 남기고 이미 실려 있는 것으로 채운다. 선적을 시작하기 전에 부른다.
+	// 주갑판이 다 차야 다른 층에 싣기 때문에, 위아래 층에 싣는 모습을 바로 보려면 이것으로 채워 둔다.
 	UFUNCTION(BlueprintCallable, Category = "Twin|Simulation")
-	int32 CheckYard(double Seconds);
+	void FillShipDecks(int32 Keep);
+
+	// 야적장 물류가 서로, 또 고정물과 겹치지 않는지 지금부터 Seconds 초 동안을 훑어 본다. 겹친 횟수를 돌려준다.
+	// Back 이 양수면 그만큼 지난 때부터 본다.
+	UFUNCTION(BlueprintCallable, Category = "Twin|Simulation")
+	int32 CheckYard(double Seconds, double Back = 0.0);
 
 	// 카메라 가까이에 있는 차들의 VIN 과 수출 지역
 	void CollectLabels(const FVector& Eye, float Range, int32 MaxCount, TArray<FTwinLabel>& Out) const;
@@ -200,7 +191,6 @@ private:
 
 	Twin::FScene Scene;
 	Twin::FFrame Frame;
-	Twin::FEvacuation Evacuation;
 	Twin::FVehicleLog VehicleLog;
 	int64 SeqBase = 0, SeqIn = 0, SeqOff = 0;              // 기록의 첫 차 순번, 다음에 들어올 순번, 다음에 나갈 순번
 	Twin::FYardFlow Flow;
@@ -219,7 +209,6 @@ private:
 	TArray<Twin::FMat4> Roots;
 	TArray<int32> Cars;                                    // 차량 묶음 번호
 	double SimTime = 0.0;
-	double EvacuationTime = 0.0;
 	double EvaluateMs = 0.0, ApplyMs = 0.0;
 	bool bReady = false;
 };

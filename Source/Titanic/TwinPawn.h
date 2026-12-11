@@ -15,7 +15,7 @@ enum class ETwinPlace : uint8
 };
 
 // 공장 안팎을 날아다니며 둘러보는 카메라.
-// WASD 이동, 마우스 버튼을 누른 채 끌면 시점, 휠과 [ ] 로 카메라 속도, 1~4 로 장소 이동, E 대피/복귀, G 디지털 보기, P 일시정지, - = 배속.
+// WASD 이동, 마우스 버튼을 누른 채 끌면 시점, 휠과 [ ] 로 카메라 속도, 1~4 로 장소 이동, G 디지털 보기, P 일시정지, - = 배속.
 UCLASS()
 class TITANIC_API ATwinPawn : public ASpectatorPawn
 {
@@ -37,7 +37,6 @@ public:
 	float GetCameraSpeed() const;
 
 private:
-	void ToggleEvacuation();
 	void ToggleDigital();
 	void TogglePause();
 	void Faster();

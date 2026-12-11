@@ -25,13 +25,14 @@ int main(int Argc, char** Argv)
 {
 	if (Argc < 2)
 	{
-		std::fprintf(stderr, "usage: yard <repo root> [cars] [takt] [load after]\n");
+		std::fprintf(stderr, "usage: yard <repo root> [cars] [takt] [load after] [free spots kept per deck]\n");
 		return 2;
 	}
 	const std::string Root = Argv[1];
 	const int Cars = Argc > 2 ? std::atoi(Argv[2]) : 600;
 	const double Takt = Argc > 3 ? std::atof(Argv[3]) : 60.0;
 	const int LoadAfter = Argc > 4 ? std::atoi(Argv[4]) : 0;
+	const int Keep = Argc > 5 ? std::atoi(Argv[5]) : -1;
 	Twin::JValue Layout, Ground;
 	std::string Error;
 	if (!Twin::ParseJson(ReadFile(Root + "/Content/Data/layout.json"), Layout, Error)
@@ -48,6 +49,7 @@ int main(int Argc, char** Argv)
 		std::fprintf(stderr, "load: %s\n", Error.c_str());
 		return 1;
 	}
+	Flow.Prefill(Keep, 0.0);                               // 층마다 Keep 자리만 남기면 적은 차로 모든 층에 싣는다
 	std::vector<Twin::FYardEvent> Events;
 	double Wait = 0.0, WaitMax = 0.0, Last = 0.0;
 	for (int K = 0; K < Cars; ++K)

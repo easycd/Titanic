@@ -59,14 +59,22 @@ CORRIDOR = (3366.75, 3370.25)                        # 통로로 가는 남북 �
 HOME_X, HOME_Y0, HOME_PITCH, ROBOTS = 3358.0, -156.0, 2.6, 10      # 로봇은 앞뒤 축에 한 대씩, 두 대가 한 조다
 STUB = 44.0                                          # 입구를 지나 북쪽으로 더 그리는 도로 (셔틀 정류장과 회차)
 
-# 선적. 주차 로봇이 칸에서 꺼낸 차를 출고 자리에 놓으면, 차는 아산로를 건너 부두 안벽 야적장의 통로를 지나
-# 운반선 선미 램프로 올라간다. 자리와 길, 지역 순서는 정한 값이다 (추정)
-OUT_BAYS_Y = (-184.8, -188.8)                        # 출고 자리 (차는 서쪽을 보고 선다)
-LOAD_X = 3351.0                                      # 출고 자리에서 나와 남쪽으로 가는 길
+# 선적. 주차 로봇이 칸에서 꺼낸 차를 든 채 선적 도로로 아산로를 건너 부두 안벽 야적장의 통로를 지나고,
+# 선미 램프로 운반선 주갑판에 올라 줄 맨 안쪽부터 세운 뒤 빈 채로 돌아온다. 자리와 길, 지역 순서는 정한 값이다 (추정)
+LOAD_START = -186.0                                  # 통로로 가는 남북 길이 선적 도로로 이어지는 곳 (y)
 LOAD_CROSS = (3362.5, -231.0)                        # 아산로를 건너기 직전
-LOAD_CLEAR = 3.3                                     # 선적 도로 중심에서 이만큼 안에는 칸을 두지 않는다
+LOAD_WIDTH = 6.8                                     # 선적 도로의 폭 (왕복 2차로). 부두 야적장의 통로 폭에 맞췄다
+LOAD_LANE = 1.6                                      # 차로 중심이 도로 중심에서 떨어진 거리
+LOAD_CLEAR = 3.45                                    # 선적 도로 중심에서 이만큼 안에는 칸을 두지 않는다
 # order: 먼저 싣는 지역부터. 나중에 내릴 차를 먼저 실어 안쪽에 둔다. ship: 생산계획서에 배가 적혀 있지 않은 차를 싣는 배
-LOAD = dict(ship="S2", order=["미국", "유럽", "중동"], speed=20.0 / 3.6, accel=1.0, board=8.0, headway=6.0, inside=24.0, approach=14.0)
+LOAD = dict(ship="S2", order=["미국", "유럽", "중동"], approach=14.0)
+# 갑판에 차를 세우는 줄. 주갑판은 선미 문 바로 안쪽이 가로 통로이고, 줄은 거기서 뱃머리 쪽으로 뻗는다.
+# lanes: 배 중심선에서 안벽 쪽으로 잰 줄의 자리. 기둥(±6.78)과 기관실 통풍 구획, 안벽 반대쪽 뱃전의 경사로를 피했다
+# 다른 층은 배 가운데(mid)에 가로 통로를 두고 줄이 뱃머리 쪽(fore 대)과 선미 쪽(aft 대)으로 뻗는다.
+# 안벽 반대쪽 뱃전은 층 사이 경사로(strip)와 그 경사로를 돌아가는 길(bypass)이라 차를 세우지 않는다.
+# 실제 6,500대급 배는 소형차(4.1 x 1.6 m) 기준으로 그만큼 싣는다. GV90(5.2 x 2.0 m)은 로봇이 다닐 통로까지 두면 층마다 150대쯤이다 (추정)
+DECK = dict(aisle=6.0, first=8.0, count=26, lanes=[-1.0, 1.75, 4.5, 8.6, 11.35, 14.1],
+            mid=-5.0, mid_first=6.5, fore=9, aft=15, bypass=-8.85, turn=4.5)
 SHUTTLE_STOP = 14.0                                  # 입구에서 셔틀 정류장까지
 SHUTTLES, SEATS, DRIVERS = 3, 6, 24
 DRIVE = dict(speed=30.0 / 3.6, accel=1.2, board=6.0)                 # 구내 도로 제한 속도, 가감속, 타고 출발하기까지
@@ -126,7 +134,7 @@ def _zone(z, data):
     u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
     pu, pv = poly @ u, poly @ v
     blocked = _blocked(data, (poly[:, 0].min(), poly[:, 1].min(), poly[:, 0].max(), poly[:, 1].max()))
-    cuts = [load_road(s["id"])["line"][2:] for s in ships()]
+    cuts = [load_line(s["id"])[::2] for s in ships()] if z["id"] == "A" else []
     bands = []
     v0 = pv.min() + 2.0
     while v0 + PITCH * 2 < pv.max():
@@ -207,7 +215,7 @@ def _fillet(pts, radius):
         if turn < math.radians(2.0):
             out.append(b)
             continue
-        cut = min(radius * math.tan(turn / 2), lu * 0.45, lv * 0.45)
+        cut = min(radius * math.tan(turn / 2), lu * 0.5, lv * 0.5)
         r = cut / math.tan(turn / 2)
         t0, t1 = b + u * cut, b + v * cut
         bis = (u + v) / np.linalg.norm(u + v)
@@ -215,8 +223,9 @@ def _fillet(pts, radius):
         a0 = math.atan2(*(t0 - center)[::-1])
         a1 = math.atan2(*(t1 - center)[::-1])
         da = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
-        for k in range(max(2, int(abs(da) / math.radians(6.0)) + 1) + 1):
-            ang = a0 + da * k / max(2, int(abs(da) / math.radians(6.0)) + 1)
+        n = max(2, int(abs(da) / math.radians(3.0)) + 1)                  # 원호는 3도 이하로 쪼갠다
+        for k in range(n + 1):
+            ang = a0 + da * k / n
             out.append(center + r * np.array([math.cos(ang), math.sin(ang)]))
     out.append(p[-1])
     return out
@@ -235,11 +244,7 @@ def _route(data):
     for q in pts[1:]:
         if np.linalg.norm(np.asarray(q, float) - clean[-1]) > 1.5:
             clean.append(np.asarray(q, float))
-    line = [clean[0]]
-    for q in _fillet(clean, 14.0)[1:]:
-        if np.linalg.norm(q - line[-1]) > 0.5:
-            line.append(q)
-    line = list(_dense(line))
+    line = list(_dense(smooth_line(clean, floor=10.0, dev=1.0)))
     length = float(sum(np.linalg.norm(b - a) for a, b in zip(line[:-1], line[1:])))
     return [[round(float(x), 2), round(float(y), 2)] for x, y in line], round(length, 1)
 
@@ -271,6 +276,69 @@ def _length(p):
 
 def _rounded(pts, radius):
     return np.array(_fillet([np.asarray(q, float) for q in pts], radius))
+
+
+def _thin(p, tol):
+    """선에서 tol 안쪽으로만 벗어나는 중간 점을 뺀다 (양 끝은 남긴다)."""
+    keep = np.zeros(len(p), bool)
+    keep[[0, -1]] = True
+    stack = [(0, len(p) - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j - i < 2:
+            continue
+        a, d = p[i], p[j] - p[i]
+        ld = float(np.linalg.norm(d))
+        q = p[i + 1:j] - a
+        dist = np.abs(q[:, 0] * d[1] - q[:, 1] * d[0]) / ld if ld > 1e-9 else np.linalg.norm(q, axis=1)
+        k = int(dist.argmax())
+        if dist[k] > tol:
+            keep[i + 1 + k] = True
+            stack += [(i, i + 1 + k), (i + 1 + k, j)]
+    return p[keep]
+
+
+def smooth_line(pts, floor=6.0, dev=1.5, thin=0.25):
+    """지도에서 읽은 꺾인 선을 매끄러운 곡선으로 바꾼다. 꺾이는 점마다 앞뒤 구간의 절반까지 써서 원호로 둥글리되,
+    원래 선에서 dev 넘게 벗어나지 않게 반지름을 줄인다 (floor 보다 작게는 줄이지 않는다). 양 끝점은 그대로다.
+    촘촘히 찍힌 점은 먼저 솎는다. 그대로 두면 구간이 짧아 원호가 들어갈 자리가 없다."""
+    p = [np.asarray(pts[0], float)]
+    for q in pts[1:]:
+        q = np.asarray(q, float)
+        if np.linalg.norm(q - p[-1]) > 0.05:
+            p.append(q)
+    if len(p) > 2 and thin > 0:
+        p = list(_thin(np.array(p), thin))
+    if len(p) < 3:
+        return np.array(p)
+    out = [p[0]]
+    for a, b, c in zip(p[:-2], p[1:-1], p[2:]):
+        u, v = a - b, c - b
+        lu, lv = np.linalg.norm(u), np.linalg.norm(v)
+        u, v = u / lu, v / lv
+        turn = math.pi - math.acos(max(-1.0, min(1.0, float(u @ v))))
+        if turn < math.radians(0.5) or turn > math.radians(150.0):          # 곧거나, 되돌아 꺾이는 곳은 그대로 둔다
+            out.append(b)
+            continue
+        h = turn / 2
+        radius = max(floor, dev / (1.0 / math.cos(h) - 1.0))
+        cut = min(radius * math.tan(h), lu * 0.5, lv * 0.5)
+        r = cut / math.tan(h)
+        t0, t1 = b + u * cut, b + v * cut
+        bis = (u + v) / np.linalg.norm(u + v)
+        center = b + bis * (r / math.cos(h))
+        a0 = math.atan2(*(t0 - center)[::-1])
+        a1 = math.atan2(*(t1 - center)[::-1])
+        da = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+        n = max(1, int(math.ceil(abs(da) / math.radians(2.5))))
+        for k in range(n + 1):
+            ang = a0 + da * k / n
+            q = center + r * np.array([math.cos(ang), math.sin(ang)])
+            if np.linalg.norm(q - out[-1]) > 0.02:
+                out.append(q)
+    if np.linalg.norm(p[-1] - out[-1]) > 0.02:
+        out.append(p[-1])
+    return np.array(out)
 
 
 def flow(route, zones):
@@ -323,25 +391,25 @@ def flow(route, zones):
     r2 = lambda p: [[round(float(x), 2), round(float(y), 2)] for x, y in p]
     walk_x = 3353.0
 
-    load_ways, load_ships, first = [], [], None                                       # 선적 도로와, 배와 출고 자리마다 차가 달리는 길
+    load_ways, load_ships, first = [], [], None                                       # 선적 도로와, 배마다 로봇이 가고 오는 길
     for sid in [LOAD["ship"]] + [s for s, _, _ in BERTHS if s != LOAD["ship"]]:
         lr = load_road(sid)
-        trunk = _dense(_rounded(lr["line"][:lr["way"] + 1], 5.0), 4.0)
-        tail = _dense(np.vstack([trunk[-1:], _rounded(lr["line"][lr["way"]:], 4.0)[1:]]), 2.0)[1:]
-        on_quay = _seg_dist(trunk[:, 0], trunk[:, 1], *QUAY) < QUAY_STRIP + 0.5
-        way = trunk[:int(np.argmax(on_quay)) if on_quay.any() else len(trunk)]
+        line = load_line(sid)
+        on_quay = _seg_dist(line[:, 0], line[:, 1], *QUAY) < QUAY_STRIP + 0.5
+        way = line[:int(np.argmax(on_quay)) if on_quay.any() else len(line)]
         if first is None:
             first = way
-            way = np.vstack([[(LOAD_X, OUT_BAYS_Y[0] + 2.0)], way])
         else:                                                                         # 먼저 그린 길에서 갈라지는 데부터
             far = np.array([float(np.hypot(first[:, 0] - x, first[:, 1] - y).min()) for x, y in way]) > 0.5
             way = way[max(int(np.argmax(far)) - 2, 0):]
         load_ways.append(way)
-        paths = []
-        for y in OUT_BAYS_Y:
-            k = int(np.argmax(trunk[:, 1] < y - 4.5))
-            paths.append(np.vstack([_rounded([(BAY_X, y), (LOAD_X, y), trunk[k]], 3.5), trunk[k + 1:], tail]))
-        load_ships.append(dict(id=sid, paths=[r2(p) for p in paths], ramp=dict(foot=r2([lr["foot"]])[0], top=r2([lr["top"]])[0], flap=3.0)))
+        r4 = lambda v: [round(float(c), 4) for c in v]
+        end = line[-1]
+        deck = dict(at=r2([end])[0], fwd=r4(lr["fwd"]), side=r4(lr["side"]), yaw=round(math.degrees(math.atan2(lr["fwd"][1], lr["fwd"][0])), 3),
+                    pitch=PITCH, levels=deck_levels(next(s for s in ships() if s["id"] == sid), float((end - lr["center"]) @ lr["fwd"]),
+                                                    float((end - lr["center"]) @ lr["side"])))
+        load_ships.append(dict(id=sid, line=r2(line), **{"in": r2(_offset(line, LOAD_LANE)), "out": r2(_offset(line[::-1], LOAD_LANE))},
+                               ramp=dict(foot=r2([lr["foot"]])[0], top=r2([lr["top"]])[0], flap=3.0), deck=deck))
     return dict(
         lane=LANE, door=list(DOOR), drive_rule=DRIVE, robot=ROBOT,
         bays=[[BAY_X, y, 0.0] for y in BAYS_Y],
@@ -364,10 +432,8 @@ def flow(route, zones):
             wait=[[round(float(v), 2) for v in gate(SHUTTLE_STOP - 1.0 + 1.0 * (i % 3), LANE + 3.6 - 1.0 * (i // 3))] for i in range(SEATS)],     # 먼 줄부터 채운다
             ride=[round(float(v), 2) for v in gate(SHUTTLE_STOP, LANE + 1.5)]),
         # 도로로 그릴 길 (중심선, 차로 수)
-        ways=[dict(p=r2(road[len(c) - 1:]), l=2), dict(p=r2(turn_f), l=1)] + [dict(p=r2(p), l=1) for p in load_ways],
-        out_bays=[[BAY_X, y, 180.0] for y in OUT_BAYS_Y],
-        load=dict(ship=LOAD["ship"], order=LOAD["order"], speed=round(LOAD["speed"], 3), accel=LOAD["accel"], board=LOAD["board"], headway=LOAD["headway"],
-                  ships=load_ships),
+        ways=[dict(p=r2(road[len(c) - 1:]), l=2), dict(p=r2(turn_f), l=1)] + [dict(p=r2(p), l=2, w=LOAD_WIDTH) for p in load_ways],
+        load=dict(ship=LOAD["ship"], order=LOAD["order"], ships=load_ships),
         pad=dict(x0=3343.0, x1=3377.8, y0=-192.0, y1=-76.6),
     )
 
@@ -387,9 +453,11 @@ def ramp_of(ship):
 
 
 def load_road(ship_id):
-    """출고 자리에서 그 운반선 안까지 가는 길의 꺾이는 점. line[0] 은 출고 자리 앞, way 는 도로로 그릴 데까지의 점 수."""
+    """야적장 통로 끝에서 그 운반선 주갑판의 가로 통로까지 가는 길의 꺾이는 점."""
     ship = next(s for s in ships() if s["id"] == ship_id)
     top, foot, fwd = ramp_of(ship)
+    side = (top - (np.array([ship["x"], ship["y"]]) - fwd * ship["length"] / 2))
+    side /= np.linalg.norm(side)                                             # 배 중심선에서 안벽 쪽
     unit = (foot - top) / np.linalg.norm(foot - top)
     za = next(z for z in ZONES if z["id"] == "A")
     a = math.radians(za["yaw"])
@@ -399,8 +467,82 @@ def load_road(ship_id):
     west = cross - v * float(cross @ v - aisle)
     join = foot + unit * LOAD["approach"]                                    # 램프와 일직선이 되는 곳
     east = join + v * float(aisle - join @ v)
-    line = [np.array([LOAD_X, OUT_BAYS_Y[0]]), np.array([LOAD_X, -200.0]), cross, west, east, join, foot + unit * 3.0, foot, top, top + fwd * LOAD["inside"]]
-    return dict(line=line, way=6, top=top, foot=foot)
+    cx = (CORRIDOR[0] + CORRIDOR[1]) / 2
+    inside = top - unit * (DECK["aisle"] / float(-unit @ fwd))               # 램프를 오르던 방향 그대로 가로 통로까지
+    line = [np.array([cx, LOAD_START]), np.array([cx, LOAD_START - 18.0]), cross, west, east, join, inside]
+    return dict(line=line, top=top, foot=foot, fwd=fwd, side=side, center=np.array([ship["x"], ship["y"]]))
+
+
+def deck_levels(ship, x_at, c_at):
+    """층마다 세우는 줄과, 주갑판의 가로 통로에서 그 층의 가로 통로까지 가는 길. 채우는 순서대로 준다.
+
+    좌표는 주갑판 가로 통로의 기준점에서 뱃머리 쪽(u)과 안벽 쪽(v)으로 잰 거리이고, 높이는 주갑판에서 잰 것이다.
+    경사로의 자리는 siteship.py 가 만드는 것과 같아야 한다: 층 i 에서 i+1 로 가는 경사로는 i 가 짝수면 x -46 에서 뱃머리 쪽으로,
+    홀수면 x 40 에서 선미 쪽으로 오르고, 길이는 높이 차의 6배다.
+    """
+    d = DECK
+    decks = ship["decks"]
+    main = decks.index(ship["sill"])
+    strip = -(ship["beam"] / 2 - 3.5)
+    ramps = [(-46.0, -46.0 + (b - a) * 6.0) if i % 2 == 0 else (40.0, 40.0 - (b - a) * 6.0) for i, (a, b) in enumerate(zip(decks[:-1], decks[1:]))]
+    rel = lambda k: round(decks[k] - ship["sill"], 3)
+    pt = lambda x, c, k: [round(x - x_at, 3), round(c - c_at, 3), rel(k)]
+
+    def route(k):
+        """주갑판 가로 통로의 기준점에서 층 k 의 가로 통로(뱃전 쪽 끝)까지. 뱃머리를 본 채 앞뒤와 옆으로만 움직인다."""
+        if k == main:
+            return []
+        p = [pt(x_at, strip, main)]
+        x, at = x_at, main
+
+        def reach(target, at):
+            """층 at 의 뱃전 통로 x 에서 target 까지. 솟은 경사로나 뚫린 자리가 막고 있으면 옆길로 돌아간다."""
+            sgn = 1.0 if target > x else -1.0
+            walls = [tuple(sorted(ramps[i])) for i in (at, at - 1) if 0 <= i < len(ramps)]
+            block = [w for w in walls if w[0] < max(x, target) - 1e-6 and w[1] > min(x, target) + 1e-6]
+            if not block:
+                return [pt(target, strip, at)], strip
+            near = min(block, key=lambda w: min(abs(w[0] - x), abs(w[1] - x)))
+            edge = near[0] if sgn > 0 else near[1]
+            if (edge - x) * sgn < d["turn"]:                                # 막 나온 경사로가 뒤에 있다. 조금 더 나가서 돈다
+                leave = x - sgn * d["turn"]
+            else:
+                leave = edge - sgn * (d["turn"] + 1.0)
+            out = [pt(leave, strip, at)] if abs(leave - x) > 1e-6 else []
+            return out + [pt(leave, d["bypass"], at), pt(target, d["bypass"], at)], d["bypass"]
+
+        while at != k:
+            up = k > at
+            lo, hi = ramps[at] if up else ramps[at - 1]                     # lo: 아래층에 닿는 끝, hi: 위층에 닿는 끝
+            a, b_ = (lo, hi) if up else (hi, lo)                            # 들어가는 끝, 나오는 끝
+            ahead = 1.0 if b_ > a else -1.0
+            if (a - x) * ahead < 0 or reach(a, at)[1] != strip:             # 들어가는 끝의 바깥쪽으로 돌아가서 들어간다
+                pts, _ = reach(a - ahead * d["turn"], at)
+                p += pts + [pt(a - ahead * d["turn"], strip, at)]
+            p += [pt(a, strip, at), pt(b_, strip, at + 1 if up else at - 1)]
+            x, at = b_, at + 1 if up else at - 1
+        pts, _ = reach(d["mid"], at)
+        return p + pts
+
+    levels = []
+    order = [main] + list(range(main + 1, len(decks))) + list(range(main - 1, -1, -1))
+    for k in order:
+        if k == main:
+            lanes = [[round(c - c_at, 3), 0.0, 1, d["first"], d["count"]] for c in d["lanes"]]
+        else:
+            u0 = round(d["mid"] - x_at, 3)
+            lanes = [[round(c - c_at, 3), u0, sgn, d["mid_first"], n] for sgn, n in ((1, d["fore"]), (-1, d["aft"])) for c in d["lanes"]]
+        levels.append(dict(deck=k, z=rel(k), route=route(k), lanes=lanes))
+    return levels
+
+
+def load_line(ship_id):
+    """선적 도로의 중심선 (둥글린 것). 램프 가까이는 촘촘하게 찍는다."""
+    lr = load_road(ship_id)
+    p = _dense(_rounded(lr["line"], 8.0), 3.0)
+    near = np.hypot(*(p - lr["foot"]).T) < 40.0
+    k = int(np.argmax(near))
+    return np.vstack([p[:k], _dense(p[k:], 1.0)])
 
 
 def ships():

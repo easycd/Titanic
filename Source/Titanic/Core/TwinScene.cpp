@@ -692,7 +692,7 @@ bool FScene::Load(const std::string& LayoutText, const std::string& AssetsText, 
 	return true;
 }
 
-void FScene::Evaluate(double T, FFrame& Out, bool bStatics, const IWorkerOverride* Override) const
+void FScene::Evaluate(double T, FFrame& Out, bool bStatics) const
 {
 	if (Out.Slots.size() != SlotDefs.size() || Out.Roots.size() != GroupDefs.size())
 	{
@@ -718,7 +718,7 @@ void FScene::Evaluate(double T, FFrame& Out, bool bStatics, const IWorkerOverrid
 	EvalVehicles(T, Out);
 	EvalTracks(T, Out);
 	EvalRobots(T, Out);
-	EvalWorkers(T, Out, Override);
+	EvalWorkers(T, Out);
 }
 
 bool FScene::VehicleTimes(long long Sequence, double& LineIn, double& LineOff) const
@@ -1070,7 +1070,7 @@ void FScene::WorkerParts(const FWorkerPose& P, double Z, double Clock, int Seed,
 	PartWorlds(A, Pose(P.X, P.Y, Z, P.Yaw), nullptr, Joints.data(), Out);
 }
 
-void FScene::EvalWorkers(double T, FFrame& Out, const IWorkerOverride* Override) const
+void FScene::EvalWorkers(double T, FFrame& Out) const
 {
 	if (WorkerAsset < 0)
 	{
@@ -1080,11 +1080,7 @@ void FScene::EvalWorkers(double T, FFrame& Out, const IWorkerOverride* Override)
 	std::vector<FMat4> W;
 	for (int I = 0; I < static_cast<int>(Workers.size()); ++I)
 	{
-		FWorkerPose P;
-		if (!Override || !Override->WorkerPose(I, P))
-		{
-			P = LineWorkerPose(I, T);
-		}
+		const FWorkerPose P = LineWorkerPose(I, T);
 		const int G = Workers[static_cast<size_t>(I)].Group;
 		Out.Roots[static_cast<size_t>(G)] = Pose(P.X, P.Y, 0.0, P.Yaw);
 		WorkerParts(P, 0.0, T, I, W);

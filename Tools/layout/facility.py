@@ -110,7 +110,7 @@ def building():
 
 
 def exits():
-    """대피에 쓰는 1층 출입구 좌표."""
+    """1층 출입구 좌표."""
     out = []
     for w, c, wd, h, s, k in OPENINGS:
         if k != "exit" or s > 0:

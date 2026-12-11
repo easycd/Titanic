@@ -297,7 +297,7 @@ def road_spec(r):
     """(재질, 폭, 우선순위, 닿는 거리). 그리지 않는 길이면 None."""
     c = r["c"]
     if c == "transfer":
-        return ("road_2", 7.6, 1, 1e9) if r["l"] == 2 else ("road_1", 4.2, 1, 1e9)
+        return ("road_2", float(r.get("w") or 7.6), 1, 1e9) if r["l"] == 2 else ("road_1", 4.2, 1, 1e9)
     base = c.replace("_link", "")
     one = bool(r.get("o"))
     n = int(r["l"]) if r.get("l") else 0
@@ -329,6 +329,7 @@ def runs(ok):
 
 class Roads:
     def __init__(self, G, data):
+        import yard as Y
         self.G, self.L = G, G.L
         self.ways = []
         ends = {}
@@ -339,7 +340,11 @@ class Roads:
             if r["c"] == "service":                                 # 지도의 구내 도로가 건물 에이프런에 걸친다. 그 밖으로 옮긴다
                 m = (p[:, 1] > -17.0) & (p[:, 1] < -9.0) & (p[:, 0] > 0.0) & (p[:, 0] < 945.0)
                 p[m, 1] = -19.5
-            w = dict(r, p=p, i=i, length=float(np.hypot(*np.diff(p, axis=0).T).sum()))
+            w = dict(r, p=p, i=i)
+            spec = road_spec(w)
+            if spec is not None and float(site_dist(*p.T).min()) < 3000.0:        # 지도의 꺾인 선을 곡선으로 편다. 끝점은 그대로라 이어진 길과 맞는다
+                w["p"] = p = Y.smooth_line(p, floor=max(6.0, spec[1] / 2 + 1.0))
+            w["length"] = float(np.hypot(*np.diff(p, axis=0).T).sum())
             self.ways.append(w)
             for q in (r["p"][0], r["p"][-1]):
                 ends.setdefault((round(q[0], 1), round(q[1], 1)), []).append(bool(r.get("b")))
@@ -349,7 +354,7 @@ class Roads:
         route = route[int(np.argmax(route[:, 0] < BLD[0] - 0.5)):]     # 에이프런 위는 건물 모델이 맡는다
         for k, e in enumerate([dict(p=route, l=2)] + yard["flow"]["ways"]):
             p = np.asarray(e["p"], float)
-            self.ways.append(dict(p=p, c="transfer", l=e["l"], i=len(data["roads"]) + k, ends=[],
+            self.ways.append(dict(p=p, c="transfer", l=e["l"], w=e.get("w"), i=len(data["roads"]) + k, ends=[],
                                   length=float(np.hypot(*np.diff(p, axis=0).T).sum())))
         self.surf = []                                              # 그 길들의 노면 (점, 높이, 폭)
         self.other = []                                             # 선적 도로가 건너는 지도 도로의 노면
@@ -1257,6 +1262,7 @@ RISE = 20.0                                                         # 선적 도
 
 def _handover(buf, G, R, yard, rows, quay_top):
     """야적장 입구의 인계 구역 바닥과 표시, EV 공장용 칸의 초록 테두리. 차와 로봇이 다닐 높이는 yard_ground.json 에 적는다."""
+    import yard as Y
     flow = yard["flow"]
     pad = flow["pad"]
     xs = np.linspace(pad["x0"], pad["x1"], int(math.ceil((pad["x1"] - pad["x0"]) / 4.0)) + 1)
@@ -1284,8 +1290,6 @@ def _handover(buf, G, R, yard, rows, quay_top):
             stripe(c[i], c[(i + 1) % 4], width, mat, col)
 
     for x, y, _ in flow["bays"]:                                    # 차를 임시로 세우는 자리와 로봇 대기 자리: EV 공장용 칸과 같은 초록 테두리
-        frame(x, y, BAY_SIZE[0], BAY_SIZE[1], 0.30, "t_lit", T("19c55a"))
-    for x, y, _ in flow["out_bays"]:                                # 선적하러 나갈 차를 놓는 자리
         frame(x, y, BAY_SIZE[0], BAY_SIZE[1], 0.30, "t_lit", T("19c55a"))
     for x, y, _ in flow["homes"]:
         frame(x, y, HOME_SIZE[0], HOME_SIZE[1], 0.22, "t_lit", T("19c55a"))
@@ -1320,9 +1324,9 @@ def _handover(buf, G, R, yard, rows, quay_top):
         z = np.where(in_rect(BLD, gx.ravel(), gy.ravel()), 0.0, z)
         return dict(x0=x0, y0=y0, step=step, nx=gx.shape[1], ny=gx.shape[0], z=[round(float(h), 3) for h in z])
 
-    def lift_load(p, ship, slope):
-        """선적하러 가는 길의 높이. 건너는 도로의 노면, 안벽으로 오르는 비탈, 안벽 윗면, 선미 램프, 배 안 갑판을 차례로 탄다."""
-        import yard as Y
+    def lift_load(p, ship, slope=0.0):
+        """선적하러 가는 길의 높이. 건너는 도로의 노면, 안벽으로 오르는 비탈, 안벽 윗면, 선미 램프, 배 안 갑판을 차례로 탄다.
+        slope 가 있으면 그 폭으로 비탈의 노면도 만든다."""
         p = np.asarray(p, float)
         z = np.array([q[2] for q in lift3(p)])
         zo = R.surface(p[:, 0], p[:, 1], R.other)
@@ -1336,10 +1340,10 @@ def _handover(buf, G, R, yard, rows, quay_top):
         if slope:
             k0 = max(int(np.argmax(f > 0.0)) - 1, 0)
             pr, zr = p[k0:kq + 1], z[k0:kq + 1]
-            K.ribbon(buf, pr, zr, d[k0:kq + 1], 4.2, "road_1", skirt=2.2)
+            K.ribbon(buf, pr, zr, d[k0:kq + 1], slope, "road_2", skirt=2.2)
             nl, _ = K.normals(pr)
             for i in range(len(pr) - 1):
-                c = [pr[i] + nl[i] * 2.1, pr[i] - nl[i] * 2.1, pr[i + 1] - nl[i + 1] * 2.1, pr[i + 1] + nl[i + 1] * 2.1]
+                c = [pr[i] + nl[i] * slope / 2, pr[i] - nl[i] * slope / 2, pr[i + 1] - nl[i + 1] * slope / 2, pr[i + 1] + nl[i + 1] * slope / 2]
                 buf.hulls.append(np.array([(*q, h - e) for q, h in zip(c, (zr[i], zr[i], zr[i + 1], zr[i + 1])) for e in (0.0, 0.5)]))
         ramp = ship["ramp"]
         foot, top = np.asarray(ramp["foot"], float), np.asarray(ramp["top"], float)
@@ -1355,11 +1359,15 @@ def _handover(buf, G, R, yard, rows, quay_top):
 
     ground = dict(
         paths=dict(shuttle=lift3(flow["shuttle"]["path"]), **{f"drive{i}": lift3(p) for i, p in enumerate(flow["drive"])},
-                   **{f"load_{s['id']}_{i}": lift_load(p, s, i == 0) for s in flow["load"]["ships"] for i, p in enumerate(s["paths"])}),
+                   **{f"load_{s['id']}_in": lift_load(s["in"], s) for s in flow["load"]["ships"]},
+                   **{f"load_{s['id']}_out": lift_load(s["out"][::-1], s)[::-1] for s in flow["load"]["ships"]}),
         grids=[grid(3336.0, -246.0, 3726.0, -64.0, YARD_LIFT), grid(-64.0, -60.0, 0.0, 112.0, 0.0)],     # 걷고 달리는 바닥의 높이
         lines=R.outline(),
         # 디지털 보기에서 테두리로 그릴 자리
-        boxes=[[x, y, *BAY_SIZE] for x, y, _ in flow["bays"] + flow["out_bays"]] + [[x, y, *HOME_SIZE] for x, y, _ in flow["homes"]])
+        boxes=[[x, y, *BAY_SIZE] for x, y, _ in flow["bays"]] + [[x, y, *HOME_SIZE] for x, y, _ in flow["homes"]])
+    width = next(w["w"] for w in flow["ways"] if w.get("w"))
+    for s in flow["load"]["ships"]:                                 # 안벽으로 오르는 비탈의 노면
+        lift_load(s["line"], s, width)
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     with open(os.path.join(root, "Content", "Data", "yard_ground.json"), "w", encoding="utf-8") as f:
         json.dump(ground, f, separators=(",", ":"))

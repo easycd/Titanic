@@ -44,6 +44,8 @@ bool IsScenery(const UStaticMeshComponent& Component)
 bool FTwinDigitalView::Init(UWorld* InWorld, const Twin::FVehicleLog& Log, const Twin::FYardFlow& Flow, double SlotWidth, double SlotPitch)
 {
 	World = InWorld;
+	FWorldDelegates::OnWorldPostActorTick.Remove(PostTick);
+	PostTick = FWorldDelegates::OnWorldPostActorTick.AddRaw(this, &FTwinDigitalView::AfterTick);
 	UMaterialInterface* LineBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_TwinHoloLine.M_TwinHoloLine"));
 	UMaterialInterface* ScreenBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_TwinHoloScreen.M_TwinHoloScreen"));
 	if (!InWorld || !LineBase || !ScreenBase)
@@ -212,11 +214,29 @@ void FTwinDigitalView::BuildLines(const Twin::FVehicleLog& Log, const Twin::FYar
 	Road = Actor;
 }
 
+FTwinDigitalView::~FTwinDigitalView()
+{
+	FWorldDelegates::OnWorldPostActorTick.Remove(PostTick);
+}
+
+// 액터가 틱한 뒤에 카메라가 움직인다. 그 전에 맞춘 경계면은 한 프레임 늦어서, 시점을 돌리며 바꾸면 경계선 옆에 배경이 띠처럼 남거나 빈다.
+void FTwinDigitalView::AfterTick(UWorld* Ticked, ELevelTick, float)
+{
+	if (Ticked == World.Get() && bClipped && Progress < 1.0f)
+	{
+		Aim(LastWipe);
+	}
+}
+
 void FTwinDigitalView::Destroy()
 {
+	FWorldDelegates::OnWorldPostActorTick.Remove(PostTick);
+	PostTick.Reset();
 	Clip(false);
 	ShowWorkers(true);
+	Swapped.Reset();
 	ClipOf.Reset();
+	bGathered = false;
 	if (APostProcessVolume* Post = Volume.Get())
 	{
 		Post->Destroy();
@@ -241,12 +261,23 @@ void FTwinDigitalView::Set(bool bOn, bool bInstant)
 
 void FTwinDigitalView::Tick(float DeltaSeconds)
 {
+	if (!bGathered)
+	{
+		Gather();                                           // 시작하고 첫 프레임에 해 둔다. 버튼을 누를 때 멈칫하지 않는다
+	}
 	const float Goal = bTarget ? 1.0f : 0.0f;
 	if (!Screen.IsValid() || Progress == Goal)
 	{
 		return;
 	}
-	const float Step = DeltaSeconds / FMath::Max(Duration, 0.05f);
+	if (bTarget && Progress <= 0.0f && !bClipped)
+	{
+		Apply();                                            // 재질을 바꾸는 프레임에는 나아가지 않는다. 그 프레임이 길어도 경계선이 건너뛰지 않는다
+		Progress = 1e-4f;
+		return;
+	}
+	// 한 프레임이 길어져도 경계선은 화면의 5% 넘게 건너뛰지 않는다
+	const float Step = FMath::Min(DeltaSeconds / FMath::Max(Duration, 0.05f), 0.05f);
 	Progress = bTarget ? FMath::Min(Progress + Step, 1.0f) : FMath::Max(Progress - Step, 0.0f);
 	Apply();
 }
@@ -264,7 +295,7 @@ void FTwinDigitalView::Apply()
 		Screen->SetScalarParameterValue(WipeName, Wipe);
 		Screen->SetScalarParameterValue(GainName, FMath::Pow(2.0f, Darken * Eased));
 	}
-	const bool bShown = Progress > 0.0f;
+	const bool bShown = Progress > 0.0f || bTarget;
 	if (APostProcessVolume* Post = Volume.Get())
 	{
 		Post->bEnabled = bShown;
@@ -276,6 +307,7 @@ void FTwinDigitalView::Apply()
 	}
 	// 배경과 작업자는 바뀌는 동안 경계선의 오른쪽에서만 그려지고, 다 바뀌면 아예 그리지 않는다
 	Clip(bShown);
+	LastWipe = Wipe;
 	if (bShown)
 	{
 		Aim(Wipe);
@@ -340,20 +372,31 @@ void FTwinDigitalView::Clip(bool bOn)
 	if (!bOn)
 	{
 		HideScenery(false);
-		for (const FSwapped& Item : Swapped)
+	}
+	Gather();
+	for (const FSwapped& Item : Swapped)
+	{
+		if (UPrimitiveComponent* Component = Item.Component.Get())
 		{
-			if (UPrimitiveComponent* Component = Item.Component.Get())
+			for (int32 I = 0; I < Item.Originals.Num(); ++I)
 			{
-				for (int32 I = 0; I < Item.Originals.Num(); ++I)
+				if (Item.Clips[I].IsValid())
 				{
-					Component->SetMaterial(I, Item.Originals[I].Get());
+					Component->SetMaterial(I, bOn ? Item.Clips[I].Get() : Item.Originals[I].Get());
 				}
 			}
 		}
-		Swapped.Reset();
-		ClipOf.Reset();
+	}
+}
+
+void FTwinDigitalView::Gather()
+{
+	if (bGathered)
+	{
 		return;
 	}
+	bGathered = true;
+	Swapped.Reset();
 	const UWorld* W = World.Get();
 	for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
 	{
@@ -368,10 +411,7 @@ void FTwinDigitalView::Clip(bool bOn)
 		{
 			UMaterialInterface* Original = Component->GetMaterial(I);
 			Item.Originals.Emplace(Original);
-			if (UMaterialInterface* Replacement = ClipFor(Original))
-			{
-				Component->SetMaterial(I, Replacement);
-			}
+			Item.Clips.Emplace(ClipFor(Original));
 		}
 	}
 }

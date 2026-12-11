@@ -8,6 +8,8 @@
 #include "TwinData.h"
 #include "TwinUnit.h"
 
+#include <algorithm>
+
 namespace
 {
 bool Same(const Twin::FMat4& A, const Twin::FMat4& B)
@@ -245,7 +247,7 @@ void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flo
 				Component->SetCustomPrimitiveDataVector4(0, FVector4(Color.R, Color.G, Color.B, 1.0));
 			}
 		}
-		// 선미 램프에서는 앞이 들린다
+		// 비탈과 선미 램프에서는 앞이 들린다
 		const Twin::FMat4 Root = Twin::Pose(Car.X, Car.Y, Car.Z, Car.Yaw);
 		Place(Cars[B], Car.Pitch != 0.0 ? Root * Twin::Rotation(1, -Car.Pitch) : Root, nullptr, 0, Car.bVisible);
 	}
@@ -277,7 +279,11 @@ void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flo
 				Move[static_cast<size_t>(Channel.Part)].Y = Channel.K * State.Arm + Channel.B;
 			}
 		}
-		const Twin::FMat4 Root = Twin::Pose(State.X, State.Y, State.Z, State.Yaw);
+		Twin::FMat4 Root = Twin::Pose(State.X, State.Y, State.Z, State.Yaw);
+		if (State.Pitch != 0.0)
+		{
+			Root = Root * Twin::Rotation(1, -State.Pitch);
+		}
 		Twin::PartWorlds(RobotDef, Root, Move.data(), nullptr, Worlds);
 		Place(Robots[R], Root, Worlds.data(), static_cast<int32>(Worlds.size()), State.bVisible);
 	}
@@ -326,9 +332,8 @@ void FTwinYardView::RebuildParked(const Twin::FYardFlow& Flow, double T, FColorO
 	TMap<uint32, TArray<FTransform>> ByColor;
 	for (const Twin::FYardParked& P : List)
 	{
-		const Twin::FYardSlot& Slot = Flow.Slots()[static_cast<size_t>(P.Slot)];
 		const FColor Color = ColorOf(P.Sequence).ToFColor(true);
-		ByColor.FindOrAdd(Color.ToPackedRGBA()).Add(TwinData::ToTransform(Twin::Pose(Slot.X, Slot.Y, Flow.Height(Slot.X, Slot.Y), Slot.Yaw)));
+		ByColor.FindOrAdd(Color.ToPackedRGBA()).Add(TwinData::ToTransform(Twin::Pose(P.X, P.Y, P.Z, P.Yaw)));
 	}
 	for (TPair<uint32, TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>>& Pair : ParkedByColor)
 	{
@@ -354,7 +359,7 @@ void FTwinYardView::RebuildParked(const Twin::FYardFlow& Flow, double T, FColorO
 		}
 		Component->AddInstances(Pair.Value, false, true);
 	}
-	ParkedCount = static_cast<int32>(List.size());
+	ParkedCount = static_cast<int32>(std::count_if(List.begin(), List.end(), [](const Twin::FYardParked& P) { return P.Ship < 0; }));       // 배에 세운 차는 뺀다
 }
 
 void FTwinYardView::Bodies(TArray<const FBody*>& Out) const

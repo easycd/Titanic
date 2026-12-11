@@ -33,7 +33,6 @@ ATwinPawn::ATwinPawn()
 void ATwinPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
-	PlayerInputComponent->BindKey(EKeys::E, IE_Pressed, this, &ATwinPawn::ToggleEvacuation);
 	PlayerInputComponent->BindKey(EKeys::G, IE_Pressed, this, &ATwinPawn::ToggleDigital);
 	PlayerInputComponent->BindKey(EKeys::P, IE_Pressed, this, &ATwinPawn::TogglePause);
 	PlayerInputComponent->BindKey(EKeys::Equals, IE_Pressed, this, &ATwinPawn::Faster);
@@ -91,21 +90,6 @@ void ATwinPawn::SpeedUp()
 void ATwinPawn::SpeedDown()
 {
 	SetCameraSpeed(GetCameraSpeed() / 1.25f);
-}
-
-void ATwinPawn::ToggleEvacuation()
-{
-	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
-	{
-		if (Factory->IsEvacuating())
-		{
-			Factory->EndEvacuation();
-		}
-		else
-		{
-			Factory->StartEvacuation();
-		}
-	}
 }
 
 void ATwinPawn::ToggleDigital()

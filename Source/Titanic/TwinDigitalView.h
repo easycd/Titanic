@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/EngineBaseTypes.h"
 #include "UObject/StrongObjectPtr.h"
 
 class AActor;
@@ -24,6 +25,8 @@ class FYardFlow;
 class FTwinDigitalView
 {
 public:
+	~FTwinDigitalView();
+
 	// 칸의 폭과 길이는 m (layout.json 의 yard.slot)
 	bool Init(UWorld* World, const Twin::FVehicleLog& Log, const Twin::FYardFlow& Flow, double SlotWidth, double SlotPitch);
 	void Destroy();
@@ -42,8 +45,10 @@ public:
 private:
 	void Apply();
 	void BuildLines(const Twin::FVehicleLog& Log, const Twin::FYardFlow& Flow, double SlotWidth, double SlotPitch);     // 완성차 도로와 배정된 주차 칸의 선
+	void Gather();                                         // 배경과 작업자의 컴포넌트, 원래 재질과 잘리는 재질을 한 번 모아 둔다
 	void Clip(bool bOn);                                   // 배경과 작업자의 재질을 경계선에서 잘리는 판으로 바꾼다
 	void Aim(float Wipe);                                  // 그 재질에 지금의 경계면을 알린다
+	void AfterTick(UWorld* Ticked, ELevelTick Type, float DeltaSeconds);  // 카메라가 움직인 뒤에 경계면을 다시 맞춘다
 	UMaterialInterface* ClipFor(UMaterialInterface* Original);
 	void HideScenery(bool bHide);
 	void ShowWorkers(bool bShow);
@@ -55,11 +60,12 @@ private:
 	struct FSwapped
 	{
 		TWeakObjectPtr<UPrimitiveComponent> Component;
-		TArray<TStrongObjectPtr<UMaterialInterface>> Originals;
+		TArray<TStrongObjectPtr<UMaterialInterface>> Originals, Clips;      // Clips 가 비어 있는 칸은 바꾸지 않는다
 	};
 	TArray<FSwapped> Swapped;
 	TStrongObjectPtr<UMaterialInterface> ClipBase[3];      // 합친 도장면, 단색, 유리
-	TMap<UMaterialInterface*, TStrongObjectPtr<UMaterialInstanceDynamic>> ClipOf;   // 바뀌는 동안만 쓴다
-	bool bTarget = false, bWorkersHidden = false, bClipped = false, bSceneryHidden = false;
-	float Progress = 0.0f;
+	TMap<UMaterialInterface*, TStrongObjectPtr<UMaterialInstanceDynamic>> ClipOf;
+	bool bTarget = false, bWorkersHidden = false, bClipped = false, bSceneryHidden = false, bGathered = false;
+	float Progress = 0.0f, LastWipe = 0.0f;
+	FDelegateHandle PostTick;
 };

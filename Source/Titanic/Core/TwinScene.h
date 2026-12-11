@@ -136,13 +136,6 @@ struct FWorkerPose
 	double Step = 0.0;                                     // 차를 따라 옆으로 한 걸음 옮기는 중이면 그 진행도 (0~1), 서 있으면 0
 };
 
-// 대피 중인 작업자의 위치를 바깥에서 정해 줄 때 쓴다
-struct IWorkerOverride
-{
-	virtual ~IWorkerOverride() {}
-	virtual bool WorkerPose(int Worker, FWorkerPose& Out) const = 0;
-};
-
 class TWIN_API FScene
 {
 public:
@@ -177,7 +170,7 @@ public:
 	bool VehicleOnLine(int Unit, double T) const;              // 라인 위에 있는가 (나간 뒤 다음 투입까지는 false)
 
 	// bStatics 가 false 면 고정물 슬롯은 건드리지 않는다
-	void Evaluate(double T, FFrame& Out, bool bStatics = true, const IWorkerOverride* Override = nullptr) const;
+	void Evaluate(double T, FFrame& Out, bool bStatics = true) const;
 	FWorkerPose LineWorkerPose(int Worker, double T) const;
 
 	// 작업자 한 명의 파트별 변환. Clock 은 작업 동작을 굴리는 시각, Seed 는 사람마다 박자를 다르게 하는 값이다.
@@ -262,7 +255,7 @@ private:
 	void EvalTracks(double T, FFrame& Out) const;
 	void EvalVehicles(double T, FFrame& Out) const;
 	void EvalRobots(double T, FFrame& Out) const;
-	void EvalWorkers(double T, FFrame& Out, const IWorkerOverride* Override) const;
+	void EvalWorkers(double T, FFrame& Out) const;
 
 	JValue LayoutJson;
 	std::vector<FAssetDef> AssetDefs;

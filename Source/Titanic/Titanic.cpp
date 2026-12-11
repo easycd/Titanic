@@ -27,20 +27,6 @@ void WithFactory(UWorld* World, TFunctionRef<void(ATwinFactory&)> Fn)
 	}
 }
 
-FAutoConsoleCommandWithWorldAndArgs GCmdEvacuate(
-	TEXT("Titanic.Evacuate"), TEXT("라인을 멈추고 작업자를 비상구로 대피시킨다."),
-	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
-	{
-		WithFactory(World, [](ATwinFactory& F) { F.StartEvacuation(); });
-	}));
-
-FAutoConsoleCommandWithWorldAndArgs GCmdResume(
-	TEXT("Titanic.Resume"), TEXT("대피를 끝내고 라인을 다시 돌린다."),
-	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
-	{
-		WithFactory(World, [](ATwinFactory& F) { F.EndEvacuation(); });
-	}));
-
 FAutoConsoleCommandWithWorldAndArgs GCmdTimeScale(
 	TEXT("Titanic.TimeScale"), TEXT("시뮬레이션 배속. 예: Titanic.TimeScale 10"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
@@ -247,11 +233,20 @@ FAutoConsoleCommandWithWorldAndArgs GCmdSim(
 	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdYard(
-	TEXT("Titanic.Yard"), TEXT("야적장 물류가 서로, 또 고정물과 겹치지 않는지 본다. 인자: [앞으로 볼 초, 기본 900]"),
+	TEXT("Titanic.Yard"), TEXT("야적장 물류가 서로, 또 고정물과 겹치지 않는지 본다. 인자: [앞으로 볼 초, 기본 900] [지난 때부터 볼 초]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const double Seconds = Args.Num() > 0 && FCString::Atod(*Args[0]) > 0.0 ? FCString::Atod(*Args[0]) : 900.0;
-		WithFactory(World, [Seconds](ATwinFactory& F) { F.CheckYard(Seconds); });
+		const double Back = Args.Num() > 1 ? FCString::Atod(*Args[1]) : 0.0;
+		WithFactory(World, [Seconds, Back](ATwinFactory& F) { F.CheckYard(Seconds, Back); });
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdDeck(
+	TEXT("Titanic.Deck"), TEXT("운반선의 층마다 그 수의 자리만 남기고 이미 실려 있는 것으로 채운다. 선적 전에 쓴다. 인자: 남길 자리 수 (기본 2)"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const int32 Keep = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 2;
+		WithFactory(World, [Keep](ATwinFactory& F) { F.FillShipDecks(Keep); });
 	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdCamera(
