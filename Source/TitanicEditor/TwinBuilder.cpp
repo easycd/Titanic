@@ -26,6 +26,7 @@
 #include "MaterialEditingLibrary.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionAppendVector.h"
+#include "Materials/MaterialExpressionCameraPositionWS.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionEyeAdaptation.h"
@@ -327,7 +328,7 @@ UMaterial* FTwinBuilder::PaintMaterial()
 //   M_TwinHoloScreen: 원래 화면을 어두운 남색으로 가라앉히고 물체의 윤곽과 모서리에 파란 선을 긋는 후처리
 //   M_TwinHoloLine: 완성차 도로의 가장자리와 중앙선. 후처리 뒤에 그려져서 남는다.
 // 둘 다 Wipe (0~1) 보다 왼쪽 화면에만 나타나서, 값을 올리면 왼쪽에서 오른쪽으로 바뀌어 간다.
-static const TCHAR* TwinHoloVersion = TEXT("// TwinHolo 4");
+static const TCHAR* TwinHoloVersion = TEXT("// TwinHolo 6");
 
 void FTwinBuilder::DigitalMaterials()
 {
@@ -373,6 +374,8 @@ void FTwinBuilder::DigitalMaterials()
 		Gain->DefaultValue = 1.0f;
 		Sources.Emplace(TEXT("Gain"), Gain);
 		Sources.Emplace(TEXT("Exposure"), UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionEyeAdaptation::StaticClass(), -600, 300));
+		Sources.Emplace(TEXT("Pos"), UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionWorldPosition::StaticClass(), -600, 375));
+		Sources.Emplace(TEXT("Cam"), UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionCameraPositionWS::StaticClass(), -600, 410));
 		int32 Y = 450;
 		for (const TPair<const TCHAR*, ESceneTextureId>& Texture : Textures)
 		{
@@ -418,7 +421,8 @@ void FTwinBuilder::DigitalMaterials()
 		Finish(Screen,
 			TEXT("float On = saturate((Wipe - UV.x) * 400.0);\n")
 			TEXT("float Inv = 1.0 / max(Exposure, 1e-5);\n")
-			TEXT("float Lum = dot(Scene.rgb, float3(0.30, 0.59, 0.11));\n")
+			// 배경을 지워 화면이 어두워지면 자동 노출이 남은 물체를 밝히므로, 면의 밝기에 상한을 둔다
+			TEXT("float Lum = min(dot(Scene.rgb, float3(0.30, 0.59, 0.11)), 0.3 * Inv);\n")
 			// 어두운 남색 바탕에 원래 화면의 밝기를 옅게 남겨서 면의 굴곡이 읽힌다.
 			// 밝기는 원래 화면에 비례하게 두고, 어둡게 만드는 일은 후처리 볼륨의 노출 보정이 맡는다 (자동 노출이 다시 밝히지 않도록)
 			TEXT("float3 Holo = float3(0.004, 0.011, 0.028) * Inv + Lum * float3(0.08, 0.30, 0.72);\n")
@@ -442,13 +446,24 @@ void FTwinBuilder::DigitalMaterials()
 			TEXT("	float Same = step(abs(Da - D0), 0.03 * D0);\n")
 			TEXT("	Line = max(Line, smoothstep(0.30, 0.65, 1.0 - dot(N0, Na)) * Same);\n")
 			TEXT("}\n")
-			// 하늘, 그리고 커스텀 깊이에 그린 물체(공장 밖 풍경과 작업자)에는 긋지 않는다
-			TEXT("float Keep = step(D0, 3.0e6) * step(D0 + max(4.0, 0.004 * D0), Mask.r);\n")
+			// 하늘, 커스텀 깊이에 그린 물체(공장 밖 배경과 작업자), 바닥 아래로 내려간 부분은 지운다
+			TEXT("const float Floor = -30.0, Cell = 1000.0;\n")
+			TEXT("float Keep = step(D0, 3.0e6) * step(D0 + max(4.0, 0.004 * D0), Mask.r) * step(Floor - 40.0, Pos.z);\n")
 			TEXT("float Far = lerp(0.35, 1.0, exp(-D0 / 9000.0));\n")
-			TEXT("Holo += float3(0.10, 0.52, 1.0) * (0.50 * Line * Keep * Far * Inv);\n")
+			TEXT("Holo += float3(0.10, 0.52, 1.0) * (0.50 * Line * Far * Inv);\n")
+			// 지운 자리에는 정사각형 격자 바닥을 깐다 (한 칸 10 m). 화면의 물체와 무관하게 시선과 바닥 평면이 만나는 곳으로 그린다.
+			TEXT("float3 Dir = normalize(Pos - Cam);\n")
+			TEXT("float Down = step(Dir.z, -1.0e-4) * step(Floor, Cam.z);\n")
+			TEXT("float Reach = (Floor - Cam.z) / min(Dir.z, -1.0e-4);\n")
+			TEXT("float2 Q = (Cam.xy + Dir.xy * Reach) / Cell;\n")
+			TEXT("float2 Wd = max(fwidth(Q), 1.0e-6);\n")
+			TEXT("float2 Gd = abs(frac(Q - 0.5) - 0.5) / Wd;\n")
+			TEXT("float Grid = (1.0 - saturate(min(Gd.x, Gd.y))) * saturate(1.2 - 2.5 * max(Wd.x, Wd.y)) * Down * exp(-Reach / 200000.0);\n")
+			TEXT("float3 Ground = float3(0.004, 0.011, 0.028) * Inv + float3(0.10, 0.52, 1.0) * (0.16 * Grid * Inv);\n")
+			TEXT("Holo = lerp(Ground, Holo, Keep);\n")
 			// 바뀌는 경계에 밝은 띠
-			TEXT("float Edge = exp(-abs(Wipe - UV.x) * 140.0) * step(0.0, Wipe) * step(Wipe, 1.0);\n")
-			TEXT("return lerp(Scene.rgb * Gain, Holo, On) + float3(0.25, 0.75, 1.0) * (1.6 * Edge * Inv);"),
+			TEXT("float Edge = exp(-abs(Wipe - UV.x) * 700.0) * step(0.0, Wipe) * step(Wipe, 1.0);\n")
+			TEXT("return lerp(Scene.rgb * Gain, Holo, On) + float3(0.25, 0.75, 1.0) * (1.3 * Edge * Inv);"),
 			{{TEXT("Scene"), PPI_PostProcessInput0}, {TEXT("Depth"), PPI_SceneDepth}, {TEXT("Facing"), PPI_WorldNormal}, {TEXT("Mask"), PPI_CustomDepth}});
 	}
 }

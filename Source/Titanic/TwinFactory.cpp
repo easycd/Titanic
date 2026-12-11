@@ -291,7 +291,8 @@ void ATwinFactory::BeginPlay()
 	Apply();
 	StartVehicleLog();
 	Digital = MakeShared<FTwinDigitalView>();
-	if (!Digital->Init(GetWorld()))
+	const Twin::JValue& SlotSize = Scene.Layout()["yard"]["slot"];
+	if (!Digital->Init(GetWorld(), VehicleLog, Flow, SlotSize["width"].AsNum(), SlotSize["pitch"].AsNum()))
 	{
 		Digital.Reset();
 	}
