@@ -342,6 +342,32 @@ TSharedRef<SWidget> ATwinHUD::BuildPanel()
 						]
 					]
 				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)[Text(LOCTEXT("Load", "선적"))]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SButton)
+						.IsFocusable(false)
+						.ContentPadding(FMargin(10.0f, 4.0f))
+						.OnClicked_Lambda([Factory]()
+						{
+							if (ATwinFactory* F = Factory())
+							{
+								F->StartShipLoading();
+							}
+							return FReply::Handled();
+						})
+						[
+							SNew(STextBlock).Font(Font).ColorAndOpacity(FLinearColor::White).Text_Lambda([Factory]()
+							{
+								const ATwinFactory* F = Factory();
+								return F && F->IsShipLoading() ? LOCTEXT("LoadMore", "선적 중 (새로 세운 차 더 싣기)") : LOCTEXT("LoadStart", "시작 (지역 순서대로)");
+							})
+						]
+					]
+				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
 					SNew(STextBlock).Font(Font).ColorAndOpacity(FLinearColor(0.82f, 0.86f, 0.9f)).Text_Lambda([Factory]()

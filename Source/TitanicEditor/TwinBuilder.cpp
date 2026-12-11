@@ -123,9 +123,40 @@ static bool AllowInstances(UMaterial* Mat)
 	return true;
 }
 
-UMaterial* FTwinBuilder::MasterMaterial(bool bTranslucent)
+// 경계면의 한쪽만 남기는 값 (1 또는 0). 경계면은 카메라(ClipEye)를 지나고 ClipSide 를 법선으로 하는 평면이다.
+// 화면 좌표가 아니라 월드 좌표로 자르므로 그림자도 함께 잘린다. ClipSide 가 0 이면 다 그린다.
+static UMaterialExpression* ClipSide(UMaterial* Mat)
 {
-	const FString Name = bTranslucent ? TEXT("M_TwinGlass") : TEXT("M_Twin");
+	const auto Vector = [Mat](const TCHAR* ParamName, int32 Y)
+	{
+		UMaterialExpressionVectorParameter* Node = CastChecked<UMaterialExpressionVectorParameter>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionVectorParameter::StaticClass(), -900, Y));
+		Node->ParameterName = ParamName;
+		Node->DefaultValue = FLinearColor(0.0f, 0.0f, 0.0f, 0.0f);
+		return Node;
+	};
+	UMaterialExpressionCustom* Custom = CastChecked<UMaterialExpressionCustom>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionCustom::StaticClass(), -500, 2200));
+	Custom->Description = TEXT("TwinClip");
+	Custom->Code = TEXT("return step(0.0, dot(WP - Eye, Side));");
+	Custom->OutputType = CMOT_Float1;
+	Custom->Inputs.Reset();
+	UMaterialExpression* Sources[] = {
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionWorldPosition::StaticClass(), -900, 2100),
+		Vector(TEXT("ClipEye"), 2200), Vector(TEXT("ClipSide"), 2400)};
+	const TCHAR* Names[] = {TEXT("WP"), TEXT("Eye"), TEXT("Side")};
+	for (int32 I = 0; I < UE_ARRAY_COUNT(Names); ++I)
+	{
+		FCustomInput& Input = Custom->Inputs.AddDefaulted_GetRef();
+		Input.InputName = Names[I];
+		Input.Input.Connect(0, Sources[I]);
+	}
+	return Custom;
+}
+
+UMaterial* FTwinBuilder::MasterMaterial(bool bTranslucent, bool bClip)
+{
+	const FString Name = FString(bTranslucent ? TEXT("M_TwinGlass") : TEXT("M_Twin")) + (bClip ? TEXT("Clip") : TEXT(""));
 	const FString PackageName = TEXT("/Game/Materials/") + Name;
 	if (UMaterial* Existing = LoadExisting<UMaterial>(PackageName, Name))
 	{
@@ -170,7 +201,21 @@ UMaterial* FTwinBuilder::MasterMaterial(bool bTranslucent)
 		Mat->BlendMode = BLEND_Translucent;
 		Mat->TwoSided = true;
 		Mat->TranslucencyLightingMode = TLM_Surface;
-		UMaterialEditingLibrary::ConnectMaterialProperty(Scalar(TEXT("Opacity"), 0.3f, 700), FString(), MP_Opacity);
+		UMaterialExpression* Opacity = Scalar(TEXT("Opacity"), 0.3f, 700);
+		if (bClip)
+		{
+			UMaterialExpressionMultiply* Cut = CastChecked<UMaterialExpressionMultiply>(
+				UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionMultiply::StaticClass(), -250, 700));
+			UMaterialEditingLibrary::ConnectMaterialExpressions(Opacity, FString(), Cut, TEXT("A"));
+			UMaterialEditingLibrary::ConnectMaterialExpressions(ClipSide(Mat), FString(), Cut, TEXT("B"));
+			Opacity = Cut;
+		}
+		UMaterialEditingLibrary::ConnectMaterialProperty(Opacity, FString(), MP_Opacity);
+	}
+	else if (bClip)
+	{
+		Mat->BlendMode = BLEND_Masked;
+		UMaterialEditingLibrary::ConnectMaterialProperty(ClipSide(Mat), FString(), MP_OpacityMask);
 	}
 	Mat->CheckMaterialUsage(MATUSAGE_InstancedStaticMeshes);   // 에디터에서는 표시를 켜고 다시 컴파일한다
 	UMaterialEditingLibrary::RecompileMaterial(Mat);
@@ -184,9 +229,9 @@ UMaterial* FTwinBuilder::MasterMaterial(bool bTranslucent)
 // 불투명 면은 메시마다 한 구역으로 합치고 색을 UV 에 싣는다. 구역 수가 그리기 호출 수라서 프레임에 바로 영향을 준다.
 //   UV1 = (R, G), UV2 = (B, 금속성), UV3 = (거칠기, 발광 세기), UV4 = (표면 무늬 번호, 0)
 // 표면 무늬(풀밭, 물결, 창, 차선 등)는 TwinDetailShader.h 의 코드가 계산으로 그린다.
-UMaterial* FTwinBuilder::PaintMaterial()
+UMaterial* FTwinBuilder::PaintMaterial(bool bClip)
 {
-	const FString Name = TEXT("M_TwinPaint");
+	const FString Name = bClip ? TEXT("M_TwinPaintClip") : TEXT("M_TwinPaint");
 	const FString PackageName = TEXT("/Game/Materials/") + Name;
 	UMaterial* Mat = LoadExisting<UMaterial>(PackageName, Name);
 	if (Mat)
@@ -317,6 +362,11 @@ UMaterial* FTwinBuilder::PaintMaterial()
 	UMaterialEditingLibrary::ConnectMaterialProperty(Detail, TEXT("OutRough"), MP_Roughness);
 	UMaterialEditingLibrary::ConnectMaterialProperty(Detail, TEXT("OutGlow"), MP_EmissiveColor);
 	UMaterialEditingLibrary::ConnectMaterialProperty(Detail, TEXT("OutNormal"), MP_Normal);
+	if (bClip)
+	{
+		Mat->BlendMode = BLEND_Masked;
+		UMaterialEditingLibrary::ConnectMaterialProperty(ClipSide(Mat), FString(), MP_OpacityMask);
+	}
 	UMaterialEditingLibrary::RecompileMaterial(Mat);
 
 	Package->MarkPackageDirty();
@@ -327,11 +377,17 @@ UMaterial* FTwinBuilder::PaintMaterial()
 // 디지털 보기에 쓰는 재질 두 개.
 //   M_TwinHoloScreen: 원래 화면을 어두운 남색으로 가라앉히고 물체의 윤곽과 모서리에 파란 선을 긋는 후처리
 //   M_TwinHoloLine: 완성차 도로의 가장자리와 중앙선. 후처리 뒤에 그려져서 남는다.
+//   M_TwinClip, M_TwinGlassClip, M_TwinPaintClip: 바뀌는 동안 배경과 작업자에게 입혀 경계선의 한쪽만 그린다.
 // 둘 다 Wipe (0~1) 보다 왼쪽 화면에만 나타나서, 값을 올리면 왼쪽에서 오른쪽으로 바뀌어 간다.
-static const TCHAR* TwinHoloVersion = TEXT("// TwinHolo 6");
+static const TCHAR* TwinHoloVersion = TEXT("// TwinHolo 7");
 
 void FTwinBuilder::DigitalMaterials()
 {
+	// 바뀌는 동안 배경과 작업자에게 입히는 재질. 경계선이 지나간 쪽에서만 사라진다.
+	MasterMaterial(false, true);
+	MasterMaterial(true, true);
+	PaintMaterial(true);
+
 	const auto Begin = [this](const TCHAR* Name) -> UMaterial*
 	{
 		const FString PackageName = FString(TEXT("/Game/Materials/")) + Name;
@@ -446,9 +502,9 @@ void FTwinBuilder::DigitalMaterials()
 			TEXT("	float Same = step(abs(Da - D0), 0.03 * D0);\n")
 			TEXT("	Line = max(Line, smoothstep(0.30, 0.65, 1.0 - dot(N0, Na)) * Same);\n")
 			TEXT("}\n")
-			// 하늘, 커스텀 깊이에 그린 물체(공장 밖 배경과 작업자), 바닥 아래로 내려간 부분은 지운다
+			// 하늘과 바닥 아래로 내려간 부분은 지운다. 배경과 작업자는 이쪽에서는 그려지지 않는다 (경계선에서 잘리는 재질).
 			TEXT("const float Floor = -30.0, Cell = 1000.0;\n")
-			TEXT("float Keep = step(D0, 3.0e6) * step(D0 + max(4.0, 0.004 * D0), Mask.r) * step(Floor - 40.0, Pos.z);\n")
+			TEXT("float Keep = step(D0, 3.0e6) * step(Floor - 40.0, Pos.z);\n")
 			TEXT("float Far = lerp(0.35, 1.0, exp(-D0 / 9000.0));\n")
 			TEXT("Holo += float3(0.10, 0.52, 1.0) * (0.50 * Line * Far * Inv);\n")
 			// 지운 자리에는 정사각형 격자 바닥을 깐다 (한 칸 10 m). 화면의 물체와 무관하게 시선과 바닥 평면이 만나는 곳으로 그린다.
@@ -464,7 +520,7 @@ void FTwinBuilder::DigitalMaterials()
 			// 바뀌는 경계에 밝은 띠
 			TEXT("float Edge = exp(-abs(Wipe - UV.x) * 700.0) * step(0.0, Wipe) * step(Wipe, 1.0);\n")
 			TEXT("return lerp(Scene.rgb * Gain, Holo, On) + float3(0.25, 0.75, 1.0) * (1.3 * Edge * Inv);"),
-			{{TEXT("Scene"), PPI_PostProcessInput0}, {TEXT("Depth"), PPI_SceneDepth}, {TEXT("Facing"), PPI_WorldNormal}, {TEXT("Mask"), PPI_CustomDepth}});
+			{{TEXT("Scene"), PPI_PostProcessInput0}, {TEXT("Depth"), PPI_SceneDepth}, {TEXT("Facing"), PPI_WorldNormal}});
 	}
 }
 

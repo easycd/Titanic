@@ -196,6 +196,16 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDigital(
 		});
 	}));
 
+FAutoConsoleCommandWithWorldAndArgs GCmdLoad(
+	TEXT("Titanic.Load"), TEXT("야적장에 세워 둔 차를 수출 지역 순서대로 운반선에 싣기 시작한다."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		WithFactory(World, [](ATwinFactory& F)
+		{
+			F.StartShipLoading();
+		});
+	}));
+
 FAutoConsoleCommandWithWorldAndArgs GCmdTakt(
 	TEXT("Titanic.Takt"), TEXT("생산 속도. 인자: 차 한 대가 나오는 간격 (초, 60~240). 인자가 없으면 지금 값을 보여 준다."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)

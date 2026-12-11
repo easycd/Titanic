@@ -58,6 +58,15 @@ SERVICE_X = 3363.5                                   # 로봇이 대기 자리�
 CORRIDOR = (3366.75, 3370.25)                        # 통로로 가는 남북 길의 남행, 북행 차로
 HOME_X, HOME_Y0, HOME_PITCH, ROBOTS = 3358.0, -156.0, 2.6, 10      # 로봇은 앞뒤 축에 한 대씩, 두 대가 한 조다
 STUB = 44.0                                          # 입구를 지나 북쪽으로 더 그리는 도로 (셔틀 정류장과 회차)
+
+# 선적. 주차 로봇이 칸에서 꺼낸 차를 출고 자리에 놓으면, 차는 아산로를 건너 부두 안벽 야적장의 통로를 지나
+# 운반선 선미 램프로 올라간다. 자리와 길, 지역 순서는 정한 값이다 (추정)
+OUT_BAYS_Y = (-184.8, -188.8)                        # 출고 자리 (차는 서쪽을 보고 선다)
+LOAD_X = 3351.0                                      # 출고 자리에서 나와 남쪽으로 가는 길
+LOAD_CROSS = (3362.5, -231.0)                        # 아산로를 건너기 직전
+LOAD_CLEAR = 3.3                                     # 선적 도로 중심에서 이만큼 안에는 칸을 두지 않는다
+# order: 먼저 싣는 지역부터. 나중에 내릴 차를 먼저 실어 안쪽에 둔다. ship: 생산계획서에 배가 적혀 있지 않은 차를 싣는 배
+LOAD = dict(ship="S2", order=["미국", "유럽", "중동"], speed=20.0 / 3.6, accel=1.0, board=8.0, headway=6.0, inside=24.0, approach=14.0)
 SHUTTLE_STOP = 14.0                                  # 입구에서 셔틀 정류장까지
 SHUTTLES, SEATS, DRIVERS = 3, 6, 24
 DRIVE = dict(speed=30.0 / 3.6, accel=1.2, board=6.0)                 # 구내 도로 제한 속도, 가감속, 타고 출발하기까지
@@ -117,6 +126,7 @@ def _zone(z, data):
     u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
     pu, pv = poly @ u, poly @ v
     blocked = _blocked(data, (poly[:, 0].min(), poly[:, 1].min(), poly[:, 0].max(), poly[:, 1].max()))
+    cuts = [load_road(s["id"])["line"][2:] for s in ships()]
     bands = []
     v0 = pv.min() + 2.0
     while v0 + PITCH * 2 < pv.max():
@@ -131,6 +141,9 @@ def _zone(z, data):
             ok &= _inside(poly, x, y) & ~blocked(x, y)
             if z["id"] == "A":
                 ok &= _seg_dist(x, y, *QUAY) > QUAY_STRIP
+                for cut in cuts:                                              # 선적 도로가 지나갈 틈
+                    for a_, b_ in zip(cut[:-1], cut[1:]):
+                        ok &= _seg_dist(x, y, a_, b_) > LOAD_CLEAR
         cols = []
         for i in range(len(us)):
             run = np.nonzero(ok[i])[0]
@@ -309,6 +322,26 @@ def flow(route, zones):
                               south=None if lo is None else round(lo, 2), north=None if hi is None else round(hi, 2)))
     r2 = lambda p: [[round(float(x), 2), round(float(y), 2)] for x, y in p]
     walk_x = 3353.0
+
+    load_ways, load_ships, first = [], [], None                                       # 선적 도로와, 배와 출고 자리마다 차가 달리는 길
+    for sid in [LOAD["ship"]] + [s for s, _, _ in BERTHS if s != LOAD["ship"]]:
+        lr = load_road(sid)
+        trunk = _dense(_rounded(lr["line"][:lr["way"] + 1], 5.0), 4.0)
+        tail = _dense(np.vstack([trunk[-1:], _rounded(lr["line"][lr["way"]:], 4.0)[1:]]), 2.0)[1:]
+        on_quay = _seg_dist(trunk[:, 0], trunk[:, 1], *QUAY) < QUAY_STRIP + 0.5
+        way = trunk[:int(np.argmax(on_quay)) if on_quay.any() else len(trunk)]
+        if first is None:
+            first = way
+            way = np.vstack([[(LOAD_X, OUT_BAYS_Y[0] + 2.0)], way])
+        else:                                                                         # 먼저 그린 길에서 갈라지는 데부터
+            far = np.array([float(np.hypot(first[:, 0] - x, first[:, 1] - y).min()) for x, y in way]) > 0.5
+            way = way[max(int(np.argmax(far)) - 2, 0):]
+        load_ways.append(way)
+        paths = []
+        for y in OUT_BAYS_Y:
+            k = int(np.argmax(trunk[:, 1] < y - 4.5))
+            paths.append(np.vstack([_rounded([(BAY_X, y), (LOAD_X, y), trunk[k]], 3.5), trunk[k + 1:], tail]))
+        load_ships.append(dict(id=sid, paths=[r2(p) for p in paths], ramp=dict(foot=r2([lr["foot"]])[0], top=r2([lr["top"]])[0], flap=3.0)))
     return dict(
         lane=LANE, door=list(DOOR), drive_rule=DRIVE, robot=ROBOT,
         bays=[[BAY_X, y, 0.0] for y in BAYS_Y],
@@ -331,9 +364,43 @@ def flow(route, zones):
             wait=[[round(float(v), 2) for v in gate(SHUTTLE_STOP - 1.0 + 1.0 * (i % 3), LANE + 3.6 - 1.0 * (i // 3))] for i in range(SEATS)],     # 먼 줄부터 채운다
             ride=[round(float(v), 2) for v in gate(SHUTTLE_STOP, LANE + 1.5)]),
         # 도로로 그릴 길 (중심선, 차로 수)
-        ways=[dict(p=r2(road[len(c) - 1:]), l=2), dict(p=r2(turn_f), l=1)],
+        ways=[dict(p=r2(road[len(c) - 1:]), l=2), dict(p=r2(turn_f), l=1)] + [dict(p=r2(p), l=1) for p in load_ways],
+        out_bays=[[BAY_X, y, 180.0] for y in OUT_BAYS_Y],
+        load=dict(ship=LOAD["ship"], order=LOAD["order"], speed=round(LOAD["speed"], 3), accel=LOAD["accel"], board=LOAD["board"], headway=LOAD["headway"],
+                  ships=load_ships),
         pad=dict(x0=3343.0, x1=3377.8, y0=-192.0, y1=-76.6),
     )
+
+
+def ramp_of(ship):
+    """선미 램프의 문턱 가운데, 안벽에 닿는 끝 가운데, 뱃머리 방향 (평면). siteship.py 의 램프와 같은 식이다."""
+    q0, q1 = np.asarray(QUAY[0]), np.asarray(QUAY[1])
+    u = (q1 - q0) / np.linalg.norm(q1 - q0)
+    out = np.array([u[1], -u[0]])
+    a = math.radians(ship["yaw"])
+    fwd, left = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+    q = -1.0 if float(left @ out) > 0 else 1.0                              # 안벽이 있는 쪽
+    half, b, door = ship["length"] / 2, ship["beam"] / 2, ship["door"][0]
+    top = np.array([ship["x"], ship["y"]]) - fwd * half + left * q * (b - 0.8 - door / 2)
+    foot = top - fwd * ship["ramp_aft"] + left * q * (SHIP["gap"] + 3.0 + 0.8 + door)
+    return top, foot, fwd
+
+
+def load_road(ship_id):
+    """출고 자리에서 그 운반선 안까지 가는 길의 꺾이는 점. line[0] 은 출고 자리 앞, way 는 도로로 그릴 데까지의 점 수."""
+    ship = next(s for s in ships() if s["id"] == ship_id)
+    top, foot, fwd = ramp_of(ship)
+    unit = (foot - top) / np.linalg.norm(foot - top)
+    za = next(z for z in ZONES if z["id"] == "A")
+    a = math.radians(za["yaw"])
+    v = np.array([-math.sin(a), math.cos(a)])
+    aisle = float((np.asarray(za["polygon"], float) @ v).min()) + 2.0 + 2 * (DEPTH * PITCH + AISLE) - AISLE / 2      # 둘째와 셋째 띠 사이 통로
+    cross = np.asarray(LOAD_CROSS, float)
+    west = cross - v * float(cross @ v - aisle)
+    join = foot + unit * LOAD["approach"]                                    # 램프와 일직선이 되는 곳
+    east = join + v * float(aisle - join @ v)
+    line = [np.array([LOAD_X, OUT_BAYS_Y[0]]), np.array([LOAD_X, -200.0]), cross, west, east, join, foot + unit * 3.0, foot, top, top + fwd * LOAD["inside"]]
+    return dict(line=line, way=6, top=top, foot=foot)
 
 
 def ships():

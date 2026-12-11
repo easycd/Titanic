@@ -25,6 +25,7 @@ struct FTourView
 	bool bEvacuate;
 	bool bUI = false;                                      // 화면의 버튼까지 찍는다
 	int32 Digital = 0;                                     // 1 이면 디지털 보기, 2 면 바뀌는 도중
+	double Loading = 0.0;                                  // 양수면 선적을 시작하고 그만큼 지난 시각으로 간다 (초)
 };
 
 const FTourView TourViews[] = {
@@ -61,11 +62,16 @@ const FTourView TourViews[] = {
 	{TEXT("31_screen_buttons"), {41.0, 36.5, 3.2}, {52.0, 43.5, 1.2}, 70.0, 1.0f, false, true},     // 화면 버튼과 차량 표시
 	{TEXT("32_digital_factory"), {41.0, 36.5, 3.2}, {52.0, 43.5, 1.2}, 70.0, 1.0f, false, true, 1},  // 디지털 보기: 파란 선, 작업자 숨김
 	{TEXT("33_digital_switching"), {8.0, 30.0, 9.0}, {95.0, 62.0, 0.0}, 30.0, 1.0f, false, false, 2},  // 왼쪽에서 오른쪽으로 바뀌는 도중
+	{TEXT("33_digital_switching_outside"), {-60.0, -55.0, 28.0}, {110.0, 60.0, 5.0}, 30.0, 1.0f, false, false, 2},  // 공장 밖: 배경도 띠가 지나간 자리에서 사라진다
 	{TEXT("34_digital_yard"), {3340.0, -95.0, 28.0}, {3420.0, -200.0, 0.0}, 30.0, 1.0f, false, true, 1},
 	{TEXT("35_digital_road"), {-70.0, -40.0, 30.0}, {120.0, 40.0, 0.0}, 30.0, 1.0f, false, false, 1},  // 공장 밖: 완성차 도로만 선으로
-	{TEXT("36_evacuation_start"), {8.0, 30.0, 9.0}, {95.0, 62.0, 0.0}, 95.0, 4.0f, true},
-	{TEXT("37_evacuation_exit"), {12.0, 70.0, 5.0}, {0.0, 79.0, 1.0}, -1.0, 4.0f, false},
-	{TEXT("38_evacuation_end"), {-30.0, 60.0, 25.0}, {20.0, 79.0, 0.0}, -1.0, 30.0f, false},
+	{TEXT("36_loading_out_bay"), {3344.0, -199.0, 7.0}, {3359.0, -184.0, 0.0}, 30.0, 1.0f, false, true, 0, 170.0},     // 로봇이 출고 자리에 놓은 차가 선적 도로로 나간다
+	{TEXT("37_loading_road"), {3560.0, -292.0, 55.0}, {3495.0, -345.0, 0.0}, -1.0, 1.0f, false, true, 0, 420.0},       // 부두 야적장 통로를 지나 둘째 운반선 선미로
+	{TEXT("38_loading_ramp"), {3549.0, -352.0, 4.5}, {3515.0, -369.0, 2.5}, -1.0, 1.0f, false, false, 0, 20.0},        // 안벽에서 선미 램프로 오르는 차
+	{TEXT("39_digital_loading"), {3344.0, -199.0, 9.0}, {3359.0, -184.0, 0.0}, -1.0, 1.0f, false, false, 1, 20.0},     // 디지털 보기의 출고 자리와 대기 자리 테두리
+	{TEXT("40_evacuation_start"), {8.0, 30.0, 9.0}, {95.0, 62.0, 0.0}, 95.0, 4.0f, true},
+	{TEXT("41_evacuation_exit"), {12.0, 70.0, 5.0}, {0.0, 79.0, 1.0}, -1.0, 4.0f, false},
+	{TEXT("42_evacuation_end"), {-30.0, 60.0, 25.0}, {20.0, 79.0, 0.0}, -1.0, 30.0f, false},
 };
 
 struct FTour
@@ -88,6 +94,14 @@ struct FTour
 			Factory.SetSimTime(View.Time / Factory.GetRate());     // 시점의 시각은 배치 자료 기준이다
 		}
 		Factory.TimeScale = View.TimeScale;
+		if (View.Loading > 0.0)
+		{
+			if (!Factory.IsShipLoading())
+			{
+				Factory.StartShipLoading();
+			}
+			Factory.SetSimTime(Factory.GetSimTime() + View.Loading);
+		}
 		if (FTwinDigitalView* Digital = Factory.GetDigitalView())
 		{
 			Digital->Duration = FTwinDigitalView::DefaultDuration;

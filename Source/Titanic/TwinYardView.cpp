@@ -245,7 +245,9 @@ void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flo
 				Component->SetCustomPrimitiveDataVector4(0, FVector4(Color.R, Color.G, Color.B, 1.0));
 			}
 		}
-		Place(Cars[B], Twin::Pose(Car.X, Car.Y, Car.Z, Car.Yaw), nullptr, 0, Car.bVisible);
+		// 선미 램프에서는 앞이 들린다
+		const Twin::FMat4 Root = Twin::Pose(Car.X, Car.Y, Car.Z, Car.Yaw);
+		Place(Cars[B], Car.Pitch != 0.0 ? Root * Twin::Rotation(1, -Car.Pitch) : Root, nullptr, 0, Car.bVisible);
 	}
 	MovingCars = Assigned.Num();
 	for (int32 B = 0; B < Cars.Num(); ++B)

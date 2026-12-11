@@ -38,18 +38,19 @@ UnrealEditor-Cmd.exe Titanic.uproject -run=TitanicBuild
 | 디지털 보기 | 켜기/끄기 |
 | 생산 속도 | 느리게, 빠르게. 차 한 대가 나오는 간격을 240, 180, 120, 90, 75, 60초로 바꾼다 |
 | 시뮬레이션 | 켜기/끄기 ([야적장 물류와 시뮬레이션 모드](simulation.md)) |
+| 선적 | 시작. 야적장에 세워 둔 차를 수출 지역 순서대로 운반선에 싣는다 |
 
 디지털 보기는 물체를 어두운 바탕 위의 파란 선으로 보여 주고 작업자는 숨긴다. 켤 때는 화면 왼쪽에서 오른쪽으로, 끌 때는 반대로 밝은 띠가 지나가며 약 1.1초에 걸쳐 바뀐다. 원래 재질은 그대로 두고 후처리 재질(`M_TwinHoloScreen`)이 화면을 가라앉힌 뒤, 깊이가 끊기는 곳(윤곽)과 면 방향이 꺾이는 곳(모서리)에만 선을 긋는다. 삼각형마다 긋지 않으므로 곡면은 윤곽만 남는다.
 
-공장 밖은 배경(지형, 물, 시가지, 나무, 다른 도로, 다른 공장의 차, 야적장 바닥)을 모두 지우고 한 칸 10 m 의 정사각형 격자 바닥을 깐다. 그 위에 공장, 완성차 도로, EV 공장에 배정된 주차 칸과 차량, 안벽과 운반선만 남는다. 배경은 바뀌는 동안에는 커스텀 깊이에 그려 후처리가 가리고, 다 바뀐 뒤에는 아예 그리지 않는다. 완성차 도로는 양쪽 가장자리와 중앙 점선으로, 배정된 칸은 테두리로 그리며(재질 `M_TwinHoloLine`), 도로 선의 자리는 `a_site.py` 가 `yard_ground.json` 의 `lines` 에 적는다.
+공장 밖은 배경(지형, 물, 시가지, 나무, 다른 도로, 다른 공장의 차, 야적장 바닥)을 모두 지우고 한 칸 10 m 의 정사각형 격자 바닥을 깐다. 그 위에 공장, 완성차 도로, EV 공장에 배정된 주차 칸과 차량, 안벽과 운반선만 남는다. 배경과 작업자도 밝은 띠가 지나간 자리에서만 사라지거나 나타난다. 바뀌는 동안에는 재질을 자르는 재질(`M_TwinPaintClip`, `M_TwinClip`, `M_TwinGlassClip`)로 바꿔, 카메라를 지나는 세로 평면의 한쪽만 그린다. 평면은 띠와 같은 자리에 있어서 그림자도 함께 잘린다. 다 바뀐 뒤에는 배경을 아예 그리지 않고, 끄면 원래 재질로 되돌린다. 완성차 도로와 선적 도로는 양쪽 가장자리와 중앙 점선으로, 배정된 칸과 인계 자리, 출고 자리, 로봇 대기 자리는 테두리로 그리며(재질 `M_TwinHoloLine`), 선과 테두리의 자리는 `a_site.py` 가 `yard_ground.json` 의 `lines` 와 `boxes` 에 적는다.
 
 생산 속도를 바꾸면 라인 위의 모습은 그대로 두고 빠르기만 달라진다. 도로와 야적장의 일정은 간격에 맞춰 짠 것이라 새로 시작한다.
 
-콘솔 명령: `Titanic.Evacuate`, `Titanic.Resume`, `Titanic.TimeScale 10`, `Titanic.Time 600`, `Titanic.Pause`, `Titanic.Takt 90`(생산 간격, 초), `Titanic.Camera factory|door|yard|pier`, `Titanic.Camera speed 50`, `Titanic.Digital on|off`, `Titanic.Sim on|off|status`, `Titanic.Yard [초]`. 차량 기록을 다루는 `Titanic.Vehicles`는 [야적장과 차량 기록](yard.md)에 적었다.
+콘솔 명령: `Titanic.Evacuate`, `Titanic.Resume`, `Titanic.TimeScale 10`, `Titanic.Time 600`, `Titanic.Pause`, `Titanic.Takt 90`(생산 간격, 초), `Titanic.Camera factory|door|yard|pier`, `Titanic.Camera speed 50`, `Titanic.Digital on|off`, `Titanic.Sim on|off|status`, `Titanic.Load`(선적 시작), `Titanic.Yard [초]`. 차량 기록을 다루는 `Titanic.Vehicles`는 [야적장과 차량 기록](yard.md)에 적었다.
 
 `Titanic.Verify`는 플레이 중에 여러 시각으로 옮겨 가며 모든 물체의 충돌체 위치를 배치 데이터와 대조한다. 배치 데이터는 간섭 검사를 통과한 것이라, 여기서 어긋남이 0건이면 엔진 안에서도 겹치는 물체가 없다. 첫 시각에서는 충돌체 껍질마다 트레이스를 쏴서 물리 충돌체가 실제로 만들어졌는지도 확인한다.
 
-`Titanic.Tour`는 정해 둔 시점 38곳(실내 10, 실외 6, 선적부두와 운반선 7, 이송 도로 2, 야적장 물류 5, 화면 버튼 1, 디지털 보기 4, 대피 3)을 돌며 스크린샷(`Saved/Screenshots/Tour/`)과 프레임 시간을 남기고, 대피를 한 번 돌린 뒤 `Titanic.Verify`와 `Titanic.Yard`까지 실행한다. 에디터 없이 한 번에 돌리려면:
+`Titanic.Tour`는 정해 둔 시점 43곳(실내 10, 실외 6, 선적부두와 운반선 7, 이송 도로 2, 야적장 물류 5, 화면 버튼 1, 디지털 보기 5, 선적 4, 대피 3)을 돌며 스크린샷(`Saved/Screenshots/Tour/`)과 프레임 시간을 남기고, 대피를 한 번 돌린 뒤 `Titanic.Verify`와 `Titanic.Yard`까지 실행한다. 에디터 없이 한 번에 돌리려면:
 
 ```
 UnrealEditor-Cmd.exe Titanic.uproject -game -windowed -ResX=1600 -ResY=900 -ExecCmds="Titanic.Tour 5 quit"

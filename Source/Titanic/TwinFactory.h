@@ -123,6 +123,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Twin|Simulation")
 	FString GetSimulationStatus() const;
 
+	// 선적. 지금 야적장에 서 있는 차를 수출 지역 순서대로 운반선에 싣기 시작한다. 받아들인 대수를 돌려준다.
+	// 생산계획서에 배가 적힌 차는 그 배에, 아니면 기본 배에 싣는다. 칸이 거의 다 차면 스스로 시작한다.
+	UFUNCTION(BlueprintCallable, Category = "Twin|Simulation")
+	int32 StartShipLoading();
+
+	UFUNCTION(BlueprintPure, Category = "Twin|Simulation")
+	bool IsShipLoading() const { return Flow.IsLoading(SimTime); }
+
 	// 야적장 물류가 서로, 또 고정물과 겹치지 않는지 지금부터 Seconds 초 동안을 훑어 본다. 겹친 횟수를 돌려준다.
 	UFUNCTION(BlueprintCallable, Category = "Twin|Simulation")
 	int32 CheckYard(double Seconds);
@@ -173,7 +181,10 @@ private:
 	void BeginRecording(int32 Warm);                       // 기록과 야적장을 비우고 지금 라인 위의 차부터 다시 적는다
 	void UpdateVehicleLog();                               // 지금 시각까지 라인에 들어오고 나간 차, 야적장에서 일어난 일을 기록한다
 	void DispatchToYard(int32 Vehicle, int64 Sequence, double TOff);
-	void ShipOut(double T);                                // 칸이 다 차면 세워 둔 차를 배에 실은 것으로 치고 비운다 (선적 로직이 붙기 전의 임시 처리)
+	void ShipOut(double T);                                // 선적 도로가 없는 자료일 때만: 칸이 다 차면 세워 둔 차를 배에 실은 것으로 치고 비운다
+	int32 StartLoadingAt(double T);
+	bool PumpLoading(double T);                            // T 까지의 선적 일정을 짠다. 새로 생긴 일이 있으면 true
+	void AddYardEvents(const std::vector<Twin::FYardEvent>& Added);
 	void UpdateYard();
 	void RefreshCarColors();                               // 라인을 새로 도는 차량 묶음을 그 차의 색으로 칠한다
 	double LineTime() const { return SimTime * Scene.Rate(); }

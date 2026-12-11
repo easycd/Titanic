@@ -4,7 +4,10 @@
 #include "Core/TwinJson.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/StaticMesh.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Materials/Material.h"
 #include "EngineUtils.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -18,7 +21,7 @@
 
 namespace
 {
-const FName WipeName(TEXT("Wipe")), GainName(TEXT("Gain"));
+const FName WipeName(TEXT("Wipe")), GainName(TEXT("Gain")), ClipEyeName(TEXT("ClipEye")), ClipSideName(TEXT("ClipSide"));
 const float Darken = 3.0f;                                 // 바탕을 가라앉히는 노출 단계
 const float WipeOff = -0.05f, WipeOn = 1.05f;              // 경계의 밝은 띠가 화면 밖으로 완전히 나가는 값
 const double RoadLine = 0.3, RoadLift = 0.10;              // 도로 선의 폭과 노면에서 띄우는 높이 (m)
@@ -47,6 +50,15 @@ bool FTwinDigitalView::Init(UWorld* InWorld, const Twin::FVehicleLog& Log, const
 	{
 		UE_LOG(LogTitanic, Warning, TEXT("디지털 보기 재질이 없습니다. Titanic.Build meshes 를 다시 실행하세요."));
 		return false;
+	}
+	const TCHAR* ClipNames[] = {TEXT("M_TwinPaintClip"), TEXT("M_TwinClip"), TEXT("M_TwinGlassClip")};
+	for (int32 I = 0; I < 3; ++I)
+	{
+		ClipBase[I].Reset(LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/Game/Materials/%s.%s"), ClipNames[I], ClipNames[I])));
+		if (!ClipBase[I].IsValid())
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("%s 가 없어 디지털 보기로 바뀌는 동안 배경이 경계선을 따르지 않습니다. Titanic.Build meshes 를 다시 실행하세요."), ClipNames[I]);
+		}
 	}
 	Line.Reset(UMaterialInstanceDynamic::Create(LineBase, InWorld));
 	Screen.Reset(UMaterialInstanceDynamic::Create(ScreenBase, InWorld));
@@ -124,6 +136,25 @@ void FTwinDigitalView::BuildLines(const Twin::FVehicleLog& Log, const Twin::FYar
 		UE_LOG(LogTitanic, Warning, TEXT("yard_ground.json 에 도로 선이 없어 디지털 보기에 도로를 그리지 않습니다."));
 	}
 
+	// 차를 임시로 세우는 자리와 주차 로봇이 대기하는 자리의 테두리 (x, y, 길이, 폭)
+	const Twin::JValue& Boxes = Ground["boxes"];
+	for (size_t I = 0; I < Boxes.Size(); ++I)
+	{
+		const double X = Boxes[I][static_cast<size_t>(0)].AsNum(), Y = Boxes[I][static_cast<size_t>(1)].AsNum();
+		const double HalfX = Boxes[I][static_cast<size_t>(2)].AsNum() * 0.5, HalfY = Boxes[I][static_cast<size_t>(3)].AsNum() * 0.5;
+		FVector Corner[4];
+		const double Sign[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+		for (int32 K = 0; K < 4; ++K)
+		{
+			const double Cx = X + HalfX * Sign[K][0], Cy = Y + HalfY * Sign[K][1];
+			Corner[K] = FVector(Cx, Cy, Flow.Height(Cx, Cy) + RoadLift);
+		}
+		for (int32 K = 0; K < 4; ++K)
+		{
+			Segment(Corner[K], Corner[(K + 1) % 4]);
+		}
+	}
+
 	// EV 공장에 배정된 주차 칸의 테두리. 이웃 칸과 맞닿은 변은 한 번만 긋는다.
 	const double HalfW = SlotWidth * 0.5, HalfL = SlotPitch * 0.5;
 	TSet<FIntPoint> Drawn;
@@ -183,8 +214,9 @@ void FTwinDigitalView::BuildLines(const Twin::FVehicleLog& Log, const Twin::FYar
 
 void FTwinDigitalView::Destroy()
 {
-	Mask(false);
+	Clip(false);
 	ShowWorkers(true);
+	ClipOf.Reset();
 	if (APostProcessVolume* Post = Volume.Get())
 	{
 		Post->Destroy();
@@ -242,8 +274,13 @@ void FTwinDigitalView::Apply()
 	{
 		Actor->SetActorHiddenInGame(!bShown);
 	}
-	Mask(bShown);
-	HideScenery(Progress >= 1.0f);                         // 쓸려 가는 동안에는 후처리가 가리고, 다 바뀌면 아예 그리지 않는다
+	// 배경과 작업자는 바뀌는 동안 경계선의 오른쪽에서만 그려지고, 다 바뀌면 아예 그리지 않는다
+	Clip(bShown);
+	if (bShown)
+	{
+		Aim(Wipe);
+	}
+	HideScenery(Progress >= 1.0f);
 	// 작업자는 화면이 다 바뀐 뒤에 숨기고, 돌아올 때는 먼저 꺼낸다.
 	ShowWorkers(Progress < 1.0f);
 }
@@ -255,9 +292,9 @@ void FTwinDigitalView::HideScenery(bool bHide)
 		return;
 	}
 	bSceneryHidden = bHide;
-	for (const TWeakObjectPtr<UPrimitiveComponent>& Item : Masked)
+	for (const FSwapped& Item : Swapped)
 	{
-		UPrimitiveComponent* Component = Item.Get();
+		UPrimitiveComponent* Component = Item.Component.Get();
 		if (Component && !IsWorker(Component->GetOwner()))
 		{
 			Component->SetVisibility(!bHide);
@@ -265,35 +302,100 @@ void FTwinDigitalView::HideScenery(bool bHide)
 	}
 }
 
-void FTwinDigitalView::Mask(bool bOn)
+UMaterialInterface* FTwinDigitalView::ClipFor(UMaterialInterface* Original)
 {
-	if (bOn == bMasked)
+	if (!Original)
+	{
+		return nullptr;
+	}
+	if (const TStrongObjectPtr<UMaterialInstanceDynamic>* Found = ClipOf.Find(Original))
+	{
+		return Found->Get();
+	}
+	// 마스터 재질의 이름으로 짝을 찾는다
+	const UMaterial* Base = Original->GetMaterial();
+	const FString BaseName = Base ? Base->GetName() : FString();
+	const int32 Kind = BaseName == TEXT("M_TwinPaint") ? 0 : BaseName == TEXT("M_Twin") ? 1 : BaseName == TEXT("M_TwinGlass") ? 2 : -1;
+	UMaterialInterface* Parent = Kind >= 0 ? ClipBase[Kind].Get() : nullptr;
+	if (!Parent)
+	{
+		return nullptr;
+	}
+	UMaterialInstanceDynamic* Clip = UMaterialInstanceDynamic::Create(Parent, World.Get());
+	if (UMaterialInstance* Instance = Cast<UMaterialInstance>(Original))
+	{
+		Clip->CopyParameterOverrides(Instance);               // 색, 금속성, 거칠기 등
+	}
+	ClipOf.Add(Original, TStrongObjectPtr<UMaterialInstanceDynamic>(Clip));
+	return Clip;
+}
+
+void FTwinDigitalView::Clip(bool bOn)
+{
+	if (bOn == bClipped)
 	{
 		return;
 	}
-	bMasked = bOn;
+	bClipped = bOn;
 	if (!bOn)
 	{
 		HideScenery(false);
-		for (const TWeakObjectPtr<UPrimitiveComponent>& Item : Masked)
+		for (const FSwapped& Item : Swapped)
 		{
-			if (UPrimitiveComponent* Component = Item.Get())
+			if (UPrimitiveComponent* Component = Item.Component.Get())
 			{
-				Component->SetRenderCustomDepth(false);
+				for (int32 I = 0; I < Item.Originals.Num(); ++I)
+				{
+					Component->SetMaterial(I, Item.Originals[I].Get());
+				}
 			}
 		}
-		Masked.Reset();
+		Swapped.Reset();
+		ClipOf.Reset();
 		return;
 	}
 	const UWorld* W = World.Get();
 	for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
 	{
 		UStaticMeshComponent* Component = *It;
-		if (Component->GetWorld() == W && Component->IsRegistered() && !Component->bRenderCustomDepth
-			&& (IsWorker(Component->GetOwner()) || IsScenery(*Component)))
+		if (Component->GetWorld() != W || !Component->IsRegistered() || !(IsWorker(Component->GetOwner()) || IsScenery(*Component)))
 		{
-			Component->SetRenderCustomDepth(true);
-			Masked.Add(Component);
+			continue;
+		}
+		FSwapped& Item = Swapped.AddDefaulted_GetRef();
+		Item.Component = Component;
+		for (int32 I = 0; I < Component->GetNumMaterials(); ++I)
+		{
+			UMaterialInterface* Original = Component->GetMaterial(I);
+			Item.Originals.Emplace(Original);
+			if (UMaterialInterface* Replacement = ClipFor(Original))
+			{
+				Component->SetMaterial(I, Replacement);
+			}
+		}
+	}
+}
+
+void FTwinDigitalView::Aim(float Wipe)
+{
+	const UWorld* W = World.Get();
+	const APlayerController* Player = W ? W->GetFirstPlayerController() : nullptr;
+	const APlayerCameraManager* Camera = Player ? Player->PlayerCameraManager : nullptr;
+	if (!Camera)
+	{
+		return;
+	}
+	// 화면의 세로선 x = Wipe 는 카메라를 지나는 평면이다. 그 오른쪽(아직 안 바뀐 쪽)만 그리게 한다.
+	const FRotationMatrix Axes(Camera->GetCameraRotation());
+	const double Slope = FMath::Tan(FMath::DegreesToRadians(Camera->GetFOVAngle() * 0.5)) * (2.0 * Wipe - 1.0);
+	const FVector Side = (Axes.GetScaledAxis(EAxis::Y) - Axes.GetScaledAxis(EAxis::X) * Slope).GetSafeNormal();
+	const FVector Eye = Camera->GetCameraLocation();
+	for (const TPair<UMaterialInterface*, TStrongObjectPtr<UMaterialInstanceDynamic>>& Pair : ClipOf)
+	{
+		if (UMaterialInstanceDynamic* Material = Pair.Value.Get())
+		{
+			Material->SetVectorParameterValue(ClipEyeName, Eye);
+			Material->SetVectorParameterValue(ClipSideName, Side);
 		}
 	}
 }

@@ -666,6 +666,11 @@ void ATwinFactory::UpdateVehicleLog()
 		const bool bIn = TIn <= SimTime;
 		const bool bYard = YardHead < YardEvents.Num() && YardEvents[YardHead].T <= SimTime;
 		const double TYard = bYard ? YardEvents[YardHead].T : TNumericLimits<double>::Max();
+		// 다음에 적을 일의 시각까지 선적 일정을 먼저 짠다. 그 사이에 일어날 일이 생기면 다시 고른다
+		if (PumpLoading(FMath::Min(FMath::Min(SimTime, TYard), FMath::Min(bOff ? TOff : SimTime, bIn ? TIn : SimTime))))
+		{
+			continue;
+		}
 		if (bYard && (!bOff || TYard <= TOff) && (!bIn || TYard <= TIn))
 		{
 			const Twin::FYardEvent& Event = YardEvents[YardHead];
@@ -679,9 +684,21 @@ void ATwinFactory::UpdateVehicleLog()
 				const Twin::FVec3& Bay = Flow.Bay(Event.Bay);
 				VehicleLog.Handover(Vehicle, "BAY-" + std::to_string(Event.Bay + 1), Event.T, Bay.X, Bay.Y);
 			}
-			else
+			else if (Event.Type == Twin::EYardEvent::Parked)
 			{
 				VehicleLog.Park(Vehicle, Event.Slot, Event.T);
+			}
+			else if (Event.Type == Twin::EYardEvent::Unparked)
+			{
+				VehicleLog.Unpark(Vehicle, Event.T);        // 앞을 막아 다른 칸으로 옮겨 세운다
+			}
+			else if (Event.Type == Twin::EYardEvent::LoadStart)
+			{
+				VehicleLog.StartLoading(Vehicle, Flow.LoadShipId(Event.Ship), Event.T);
+			}
+			else
+			{
+				VehicleLog.Load(Vehicle, Flow.LoadShipId(Event.Ship), Event.T);
 			}
 			if (++YardHead > 512)
 			{
@@ -743,7 +760,15 @@ void ATwinFactory::DispatchToYard(int32 Vehicle, int64 Sequence, double TOff)
 	{
 		return;
 	}
-	if (Flow.DefaultSlot() < 0)
+	if (Flow.CanLoad())
+	{
+		// 칸이 거의 다 차면 선적을 시작한다
+		if (!Flow.IsLoading(TOff) && Flow.NumFreeSlots() < FMath::Max(24, VehicleLog.NumSimSlots() / 20))
+		{
+			StartLoadingAt(TOff);
+		}
+	}
+	else if (Flow.DefaultSlot() < 0)
 	{
 		ShipOut(TOff);
 	}
@@ -762,6 +787,11 @@ void ATwinFactory::DispatchToYard(int32 Vehicle, int64 Sequence, double TOff)
 	{
 		return;
 	}
+	AddYardEvents(Added);
+}
+
+void ATwinFactory::AddYardEvents(const std::vector<Twin::FYardEvent>& Added)
+{
 	for (const Twin::FYardEvent& Event : Added)
 	{
 		int32 At = YardEvents.Num();
@@ -771,6 +801,55 @@ void ATwinFactory::DispatchToYard(int32 Vehicle, int64 Sequence, double TOff)
 		}
 		YardEvents.Insert(Event, At);
 	}
+}
+
+bool ATwinFactory::PumpLoading(double T)
+{
+	if (Flow.NumQueued() == 0)
+	{
+		return false;
+	}
+	std::vector<Twin::FYardEvent> Added;
+	Flow.PumpLoading(T, Added);
+	AddYardEvents(Added);
+	return !Added.empty();
+}
+
+int32 ATwinFactory::StartShipLoading()
+{
+	if (!bReady || !Flow.CanLoad())
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("선적을 시작할 수 없습니다. 플레이 중이 아니거나 배치 자료에 선적 도로가 없습니다."));
+		return 0;
+	}
+	UpdateVehicleLog();
+	return StartLoadingAt(SimTime);
+}
+
+int32 ATwinFactory::StartLoadingAt(double T)
+{
+	std::vector<Twin::FLoadCar> List;
+	const std::vector<Twin::FVehicleRecord>& Records = VehicleLog.Vehicles();
+	for (size_t V = 0; V < Records.size(); ++V)
+	{
+		const Twin::FVehicleRecord& Record = Records[V];
+		if (Record.State == Twin::EVehicleState::Parked)
+		{
+			Twin::FLoadCar Car;
+			Car.Sequence = SeqBase + static_cast<int64>(V);
+			Car.Rank = Flow.LoadRank(Record.Region);
+			Car.Ship = Record.PlanShip.empty() ? -1 : Flow.LoadShipIndex(Record.PlanShip);
+			List.push_back(Car);
+		}
+	}
+	const int32 Added = Flow.StartLoading(List, T);
+	FString Order;
+	for (const std::string& Region : Flow.LoadOrder())
+	{
+		Order += (Order.IsEmpty() ? TEXT("") : TEXT(", ")) + FString(UTF8_TO_TCHAR(Region.c_str()));
+	}
+	UE_LOG(LogTitanic, Display, TEXT("선적 시작 (시각 %.0f s): 세워 둔 차 %d대를 지역 순서 [%s] 로 싣습니다. 남은 대기 %d대."), T, Added, *Order, Flow.NumQueued());
+	return Added;
 }
 
 void ATwinFactory::ShipOut(double T)
@@ -792,7 +871,7 @@ void ATwinFactory::ShipOut(double T)
 		}
 	}
 	++ShipTurn;
-	UE_LOG(LogTitanic, Display, TEXT("야적장의 EV 공장용 칸이 다 찼습니다. 세워 둔 %d대를 %s 에 실은 것으로 적고 칸을 비웠습니다 (선적 로직이 붙기 전의 임시 처리)."), Shipped, *Ship);
+	UE_LOG(LogTitanic, Display, TEXT("야적장의 EV 공장용 칸이 다 찼습니다. 세워 둔 %d대를 %s 에 실은 것으로 적고 칸을 비웠습니다 (선적 도로가 없는 자료)."), Shipped, *Ship);
 }
 
 void ATwinFactory::RefreshCarColors()
@@ -1133,9 +1212,19 @@ FString ATwinFactory::GetSimulationStatus() const
 {
 	const int32 Parked = YardView.IsValid() ? YardView->NumParked() : 0;
 	const int32 Moving = YardView.IsValid() ? YardView->NumMoving() : 0;
+	FString Loading;
+	if (Flow.NumLoads() > 0 || Flow.NumQueued() > 0)
+	{
+		Loading = FString::Printf(TEXT("\n선적%s: 배에 오른 차 %d대, 남은 차 %d대, 옮겨 세움 %d회"), Flow.IsLoading(SimTime) ? TEXT(" 중") : TEXT(" 끝"),
+			Flow.NumAboard(SimTime), Flow.NumQueued() + Flow.NumLoads() - Flow.NumAboard(SimTime), Flow.NumRehandles());
+		if (Flow.NumOutOfOrder() > 0)
+		{
+			Loading += FString::Printf(TEXT(", 차례 어김 %d대"), Flow.NumOutOfOrder());
+		}
+	}
 	if (!bSimMode)
 	{
-		return FString::Printf(TEXT("실시간: 이송 중 %d대, 야적장 주차 %d / %d칸"), Moving, Parked, VehicleLog.NumSimSlots());
+		return FString::Printf(TEXT("실시간: 이송 중 %d대, 야적장 주차 %d / %d칸"), Moving, Parked, VehicleLog.NumSimSlots()) + Loading;
 	}
 	const int32 Out = static_cast<int32>(FMath::Clamp<int64>(SeqOff - PlanBase, 0, static_cast<int64>(Plan.Size())));
 	FString Text = FString::Printf(TEXT("시뮬레이션: 계획 %d대 중 출고 %d대, 이송 중 %d대, 주차 %d대"), static_cast<int32>(Plan.Size()), Out, Moving, Parked);
@@ -1148,7 +1237,7 @@ FString ATwinFactory::GetSimulationStatus() const
 	{
 		Text += TEXT(", 배치 결과 없음 (기본 규칙)");
 	}
-	return Text;
+	return Text + Loading;
 }
 
 void ATwinFactory::CollectLabels(const FVector& Eye, float Range, int32 MaxCount, TArray<FTwinLabel>& Out) const

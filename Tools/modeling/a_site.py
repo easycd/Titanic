@@ -352,6 +352,7 @@ class Roads:
             self.ways.append(dict(p=p, c="transfer", l=e["l"], i=len(data["roads"]) + k, ends=[],
                                   length=float(np.hypot(*np.diff(p, axis=0).T).sum())))
         self.surf = []                                              # 그 길들의 노면 (점, 높이, 폭)
+        self.other = []                                             # 선적 도로가 건너는 지도 도로의 노면
         self.marks = []                                             # 디지털 보기에서 선으로 그릴 길 (점, 높이, 폭, 차로 수)
         for w in self.ways:                                         # 다리끼리 이어진 끝은 공중에 떠 있다
             w["up"] = [bool(w.get("b")) and len(ends[e]) > 1 and all(ends[e]) for e in w["ends"]] or [False, False]
@@ -390,6 +391,8 @@ class Roads:
             if w["c"] == "transfer":
                 self.surf.append((p, z, width))
                 self.marks.append((p, z, width, w["l"]))
+            elif lift is None and bool(((p[:, 0] > 3300.0) & (p[:, 0] < 3600.0) & (p[:, 1] > -300.0) & (p[:, 1] < -180.0)).any()):
+                self.other.append((p, z, width))
             for run in runs(~in_rect(BLD, p[:, 0], p[:, 1], 0.0 if w["c"] == "transfer" else width / 2 + 0.3)):
                 K.ribbon(buf, p[run], z[run], s[run], width, mat, skirt=1.2 if lift is not None else 0.0)
             if lift is not None:
@@ -427,10 +430,10 @@ class Roads:
                 out.append(dict(dash=dash, p=[[round(float(x), 2), round(float(y), 2), round(float(h), 3)] for (x, y), h in zip(q, z)]))
         return out
 
-    def surface(self, x, y):
-        """완성차 도로의 노면 높이. 그 도로 위가 아니면 nan."""
+    def surface(self, x, y, surf=None):
+        """완성차 도로(또는 넘겨준 길들)의 노면 높이. 그 도로 위가 아니면 nan."""
         out = np.full(len(x), np.nan)
-        for p, z, width in self.surf:
+        for p, z, width in (self.surf if surf is None else surf):
             a, d = p[:-1], np.diff(p, axis=0)
             ln = np.maximum((d * d).sum(axis=1), 1e-9)
             for i in range(len(x)):
@@ -438,8 +441,9 @@ class Roads:
                 t = np.clip(((q - a) * d).sum(axis=1) / ln, 0.0, 1.0)
                 dist = np.hypot(*(a + d * t[:, None] - q).T)
                 k = int(np.argmin(dist))
-                if dist[k] < width / 2 and (np.isnan(out[i]) or True):
-                    out[i] = z[k] + (z[k + 1] - z[k]) * t[k]
+                if dist[k] < width / 2:
+                    h = z[k] + (z[k + 1] - z[k]) * t[k]
+                    out[i] = h if surf is None or np.isnan(out[i]) else max(out[i], h)
         return out
 
     def on_road(self, x, y, pad=0.0, skip=None):
@@ -1239,7 +1243,7 @@ def build_yard(a, G, R):
         s_ = sd[idx[0]] * 1.0
         zz = G.z(xy[idx, 0], xy[idx, 1])
         cars.hulls.append(np.array([(*q, h) for q in (c0 - s_, c0 + s_, c1 + s_, c1 - s_) for h in (float(zz.min()) + 0.3, float(zz.max()) + 1.6)]))
-    _handover(cars, G, R, yard, rows)
+    _handover(cars, G, R, yard, rows, top)
     cars.into(a.part("yard"))
     print("    야적장 칸", len(rows), "세워 둔 차", len(sel))
 
@@ -1247,7 +1251,11 @@ def build_yard(a, G, R):
 YARD_LIFT = 0.06                                                    # 야적장 포장면의 높이 (지면에서)
 
 
-def _handover(buf, G, R, yard, rows):
+BAY_SIZE, HOME_SIZE = (6.0, 2.9), (4.7, 2.1)                      # 임시 주차 자리와 로봇 대기 자리의 테두리 (길이, 폭)
+RISE = 20.0                                                         # 선적 도로가 안벽 윗면으로 올라서는 비탈의 길이
+
+
+def _handover(buf, G, R, yard, rows, quay_top):
     """야적장 입구의 인계 구역 바닥과 표시, EV 공장용 칸의 초록 테두리. 차와 로봇이 다닐 높이는 yard_ground.json 에 적는다."""
     flow = yard["flow"]
     pad = flow["pad"]
@@ -1275,10 +1283,12 @@ def _handover(buf, G, R, yard, rows):
         for i in range(4):
             stripe(c[i], c[(i + 1) % 4], width, mat, col)
 
-    for x, y, _ in flow["bays"]:                                    # 차를 세우는 자리 (노랑), 로봇 대기 자리 (파랑)
-        frame(x, y, 6.0, 2.9, 0.15, "t_matte", T("d8b21c"))
+    for x, y, _ in flow["bays"]:                                    # 차를 임시로 세우는 자리와 로봇 대기 자리: EV 공장용 칸과 같은 초록 테두리
+        frame(x, y, BAY_SIZE[0], BAY_SIZE[1], 0.30, "t_lit", T("19c55a"))
+    for x, y, _ in flow["out_bays"]:                                # 선적하러 나갈 차를 놓는 자리
+        frame(x, y, BAY_SIZE[0], BAY_SIZE[1], 0.30, "t_lit", T("19c55a"))
     for x, y, _ in flow["homes"]:
-        frame(x, y, 4.7, 2.1, 0.12, "t_matte", T("2f6fd0"))
+        frame(x, y, HOME_SIZE[0], HOME_SIZE[1], 0.22, "t_lit", T("19c55a"))
     w = np.array(flow["drivers"]["wait"])                           # 셔틀을 기다리는 자리 (흰색)
     frame(*w.mean(axis=0), np.ptp(w[:, 0]) + 1.6, np.ptp(w[:, 1]) + 1.6, 0.12, "t_matte", T("e8e8e4"))
     for x in flow["corridor"]:                                      # 통로로 가는 길의 차로 중심 점선
@@ -1310,10 +1320,46 @@ def _handover(buf, G, R, yard, rows):
         z = np.where(in_rect(BLD, gx.ravel(), gy.ravel()), 0.0, z)
         return dict(x0=x0, y0=y0, step=step, nx=gx.shape[1], ny=gx.shape[0], z=[round(float(h), 3) for h in z])
 
+    def lift_load(p, ship, slope):
+        """선적하러 가는 길의 높이. 건너는 도로의 노면, 안벽으로 오르는 비탈, 안벽 윗면, 선미 램프, 배 안 갑판을 차례로 탄다."""
+        import yard as Y
+        p = np.asarray(p, float)
+        z = np.array([q[2] for q in lift3(p)])
+        zo = R.surface(p[:, 0], p[:, 1], R.other)
+        z = np.where(np.isnan(zo), z, np.maximum(z, zo + 0.01))
+        on_quay = Y._seg_dist(p[:, 0], p[:, 1], *yard["quay"]["line"]) < yard["quay"]["strip"]
+        z = np.where(on_quay, np.maximum(z, quay_top + 0.02), z)
+        d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+        kq = int(np.argmax(on_quay))                                # 안벽 윗면은 야적장 바닥보다 높다. 그 앞 RISE 미터에서 올라선다
+        f = np.where(np.arange(len(p)) < kq, smooth(1.0 - (d[kq] - d) / RISE), 0.0)
+        z = z + (quay_top + 0.04 - z) * f
+        if slope:
+            k0 = max(int(np.argmax(f > 0.0)) - 1, 0)
+            pr, zr = p[k0:kq + 1], z[k0:kq + 1]
+            K.ribbon(buf, pr, zr, d[k0:kq + 1], 4.2, "road_1", skirt=2.2)
+            nl, _ = K.normals(pr)
+            for i in range(len(pr) - 1):
+                c = [pr[i] + nl[i] * 2.1, pr[i] - nl[i] * 2.1, pr[i + 1] - nl[i + 1] * 2.1, pr[i + 1] + nl[i + 1] * 2.1]
+                buf.hulls.append(np.array([(*q, h - e) for q, h in zip(c, (zr[i], zr[i], zr[i + 1], zr[i + 1])) for e in (0.0, 0.5)]))
+        ramp = ship["ramp"]
+        foot, top = np.asarray(ramp["foot"], float), np.asarray(ramp["top"], float)
+        run = float(np.linalg.norm(top - foot))
+        s = (p - foot) @ (top - foot) / run
+        land = quay_top + 0.05
+        sill = Z_WATER + next(sh for sh in yard["ships"] if sh["id"] == ship["id"])["sill"]
+        k0 = int(np.nonzero(s <= -ramp["flap"] + 0.01)[0][-1])       # 램프 끝자락에 닿는 점
+        on = np.arange(len(p)) > k0
+        up = np.where(s < 0.0, land + 0.02 + 0.10 * (s + ramp["flap"]) / ramp["flap"], land + 0.12 + (sill - land - 0.12) * np.clip(s / run, 0.0, 1.0))
+        z = np.where(on, up, z)
+        return [[round(float(a), 3), round(float(b), 3), round(float(c), 3)] for a, b, c in np.c_[p, z]]
+
     ground = dict(
-        paths=dict(shuttle=lift3(flow["shuttle"]["path"]), **{f"drive{i}": lift3(p) for i, p in enumerate(flow["drive"])}),
+        paths=dict(shuttle=lift3(flow["shuttle"]["path"]), **{f"drive{i}": lift3(p) for i, p in enumerate(flow["drive"])},
+                   **{f"load_{s['id']}_{i}": lift_load(p, s, i == 0) for s in flow["load"]["ships"] for i, p in enumerate(s["paths"])}),
         grids=[grid(3336.0, -246.0, 3726.0, -64.0, YARD_LIFT), grid(-64.0, -60.0, 0.0, 112.0, 0.0)],     # 걷고 달리는 바닥의 높이
-        lines=R.outline())
+        lines=R.outline(),
+        # 디지털 보기에서 테두리로 그릴 자리
+        boxes=[[x, y, *BAY_SIZE] for x, y, _ in flow["bays"] + flow["out_bays"]] + [[x, y, *HOME_SIZE] for x, y, _ in flow["homes"]])
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     with open(os.path.join(root, "Content", "Data", "yard_ground.json"), "w", encoding="utf-8") as f:
         json.dump(ground, f, separators=(",", ":"))
