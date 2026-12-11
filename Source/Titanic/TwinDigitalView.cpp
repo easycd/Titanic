@@ -21,8 +21,8 @@
 
 namespace
 {
-const FName WipeName(TEXT("Wipe")), GainName(TEXT("Gain")), ClipEyeName(TEXT("ClipEye")), ClipSideName(TEXT("ClipSide"));
-const float Darken = 3.0f;                                 // 바탕을 가라앉히는 노출 단계
+const FName WipeName(TEXT("Wipe")), DimName(TEXT("Dim")), ClipEyeName(TEXT("ClipEye")), ClipSideName(TEXT("ClipSide"));
+const float Darken = 3.0f;                                 // 면에 남기는 원래 화면의 밝기를 낮추는 단계
 const float WipeOff = -0.05f, WipeOn = 1.05f;              // 경계의 밝은 띠가 화면 밖으로 완전히 나가는 값
 const double RoadLine = 0.3, RoadLift = 0.10;              // 도로 선의 폭과 노면에서 띄우는 높이 (m)
 
@@ -78,8 +78,14 @@ bool FTwinDigitalView::Init(UWorld* InWorld, const Twin::FVehicleLog& Log, const
 	// 선이 은은하게 번지도록
 	Post->Settings.bOverride_BloomIntensity = true;
 	Post->Settings.BloomIntensity = 0.5f;
-	// 바탕은 노출을 낮춰 가라앉힌다 (Apply). 선은 노출과 무관한 밝기로 그려져서 그대로 남는다.
-	Post->Settings.bOverride_AutoExposureBias = true;
+	// 디지털 화면은 밝기가 노출과 무관해서, 자동 노출이 이 화면을 재면 끝없이 한쪽으로 흘러가고
+	// 돌아왔을 때 화면이 어둡게 나온다. 켜져 있는 동안은 노출을 켜기 직전 값에 묶어 둔다.
+	// 속도를 0 으로 주면 엔진이 노출을 엉뚱한 값으로 바꾸므로 아주 느린 값을 쓴다.
+	Post->Settings.bOverride_AutoExposureSpeedUp = true;
+	Post->Settings.bOverride_AutoExposureSpeedDown = true;
+	Post->Settings.AutoExposureSpeedUp = 0.002f;
+	Post->Settings.AutoExposureSpeedDown = 0.002f;
+	Screen->SetScalarParameterValue(DimName, FMath::Pow(2.0f, -Darken));
 #if WITH_EDITOR
 	Post->SetActorLabel(TEXT("TwinDigitalView"), false);
 #endif
@@ -293,13 +299,13 @@ void FTwinDigitalView::Apply()
 	if (Screen.IsValid())
 	{
 		Screen->SetScalarParameterValue(WipeName, Wipe);
-		Screen->SetScalarParameterValue(GainName, FMath::Pow(2.0f, Darken * Eased));
 	}
 	const bool bShown = Progress > 0.0f || bTarget;
 	if (APostProcessVolume* Post = Volume.Get())
 	{
 		Post->bEnabled = bShown;
-		Post->Settings.AutoExposureBias = -Darken * Eased;     // 쓸려 가는 동안 서서히 낮추고, 안 바뀐 쪽은 재질이 되돌린다
+		Post->Settings.bOverride_AutoExposureSpeedUp = bShown;
+		Post->Settings.bOverride_AutoExposureSpeedDown = bShown;
 	}
 	if (AActor* Actor = Road.Get())
 	{

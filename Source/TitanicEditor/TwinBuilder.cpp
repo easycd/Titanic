@@ -379,7 +379,7 @@ UMaterial* FTwinBuilder::PaintMaterial(bool bClip)
 //   M_TwinHoloLine: 완성차 도로의 가장자리와 중앙선. 후처리 뒤에 그려져서 남는다.
 //   M_TwinClip, M_TwinGlassClip, M_TwinPaintClip: 바뀌는 동안 배경과 작업자에게 입혀 경계선의 한쪽만 그린다.
 // 둘 다 Wipe (0~1) 보다 왼쪽 화면에만 나타나서, 값을 올리면 왼쪽에서 오른쪽으로 바뀌어 간다.
-static const TCHAR* TwinHoloVersion = TEXT("// TwinHolo 7");
+static const TCHAR* TwinHoloVersion = TEXT("// TwinHolo 9");
 
 void FTwinBuilder::DigitalMaterials()
 {
@@ -423,12 +423,12 @@ void FTwinBuilder::DigitalMaterials()
 		Wipe->ParameterName = TEXT("Wipe");
 		Wipe->DefaultValue = 1.1f;
 		Sources.Emplace(TEXT("Wipe"), Wipe);
-		// 아직 바뀌지 않은 쪽 화면에 곱하는 값. 디지털 보기가 노출을 낮춘 만큼 되돌린다.
-		UMaterialExpressionScalarParameter* Gain = CastChecked<UMaterialExpressionScalarParameter>(
+		// 면에 옅게 남기는 원래 화면의 밝기에 곱하는 값
+		UMaterialExpressionScalarParameter* Dim = CastChecked<UMaterialExpressionScalarParameter>(
 			UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionScalarParameter::StaticClass(), -600, 225));
-		Gain->ParameterName = TEXT("Gain");
-		Gain->DefaultValue = 1.0f;
-		Sources.Emplace(TEXT("Gain"), Gain);
+		Dim->ParameterName = TEXT("Dim");
+		Dim->DefaultValue = 0.125f;
+		Sources.Emplace(TEXT("Dim"), Dim);
 		Sources.Emplace(TEXT("Exposure"), UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionEyeAdaptation::StaticClass(), -600, 300));
 		Sources.Emplace(TEXT("Pos"), UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionWorldPosition::StaticClass(), -600, 375));
 		Sources.Emplace(TEXT("Cam"), UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionCameraPositionWS::StaticClass(), -600, 410));
@@ -475,12 +475,13 @@ void FTwinBuilder::DigitalMaterials()
 		Screen->MaterialDomain = MD_PostProcess;
 		Screen->BlendableLocation = BL_SceneColorBeforeDOF;
 		Finish(Screen,
-			TEXT("float On = saturate((Wipe - UV.x) * 400.0);\n")
+			// 경계는 화면 폭의 3% 에 걸쳐 섞는다. 한 프레임에 그만큼씩 움직이므로, 날카롭게 자르면 눈에는 경계가 두 줄로 보인다
+			TEXT("float On = smoothstep(-0.015, 0.015, Wipe - UV.x);\n")
 			TEXT("float Inv = 1.0 / max(Exposure, 1e-5);\n")
 			// 배경을 지워 화면이 어두워지면 자동 노출이 남은 물체를 밝히므로, 면의 밝기에 상한을 둔다
-			TEXT("float Lum = min(dot(Scene.rgb, float3(0.30, 0.59, 0.11)), 0.3 * Inv);\n")
+			TEXT("float Lum = min(dot(Scene.rgb, float3(0.30, 0.59, 0.11)) * Dim, 0.3 * Inv);\n")
 			// 어두운 남색 바탕에 원래 화면의 밝기를 옅게 남겨서 면의 굴곡이 읽힌다.
-			// 밝기는 원래 화면에 비례하게 두고, 어둡게 만드는 일은 후처리 볼륨의 노출 보정이 맡는다 (자동 노출이 다시 밝히지 않도록)
+			// 노출은 건드리지 않는다. 바뀌지 않은 쪽과 돌아온 화면이 처음부터 제 밝기로 나온다
 			TEXT("float3 Holo = float3(0.004, 0.011, 0.028) * Inv + Lum * float3(0.08, 0.30, 0.72);\n")
 			// 선: 삼각형마다 긋지 않고 윤곽(깊이가 끊기는 곳)과 모서리(면 방향이 꺾이는 곳)에만 긋는다
 			TEXT("float2 C = GetDefaultSceneTextureUV(Parameters, PPI_SceneDepth);\n")
@@ -517,9 +518,10 @@ void FTwinBuilder::DigitalMaterials()
 			TEXT("float Grid = (1.0 - saturate(min(Gd.x, Gd.y))) * saturate(1.2 - 2.5 * max(Wd.x, Wd.y)) * Down * exp(-Reach / 200000.0);\n")
 			TEXT("float3 Ground = float3(0.004, 0.011, 0.028) * Inv + float3(0.10, 0.52, 1.0) * (0.16 * Grid * Inv);\n")
 			TEXT("Holo = lerp(Ground, Holo, Keep);\n")
-			// 바뀌는 경계에 밝은 띠
-			TEXT("float Edge = exp(-abs(Wipe - UV.x) * 700.0) * step(0.0, Wipe) * step(Wipe, 1.0);\n")
-			TEXT("return lerp(Scene.rgb * Gain, Holo, On) + float3(0.25, 0.75, 1.0) * (1.3 * Edge * Inv);"),
+			// 바뀌는 경계에 밝은 띠. 가는 선이 아니라 같은 폭으로 번진 빛이라, 빠르게 움직여도 여러 줄로 끊겨 보이지 않는다
+			TEXT("float Away = (Wipe - UV.x) / 0.016;\n")
+			TEXT("float Edge = exp(-Away * Away) * step(-0.04, Wipe) * step(Wipe, 1.04);\n")
+			TEXT("return lerp(Scene.rgb, Holo, On) + float3(0.25, 0.75, 1.0) * (0.45 * Edge * Inv);"),
 			{{TEXT("Scene"), PPI_PostProcessInput0}, {TEXT("Depth"), PPI_SceneDepth}, {TEXT("Facing"), PPI_WorldNormal}});
 	}
 }

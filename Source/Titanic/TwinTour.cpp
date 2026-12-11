@@ -192,6 +192,123 @@ struct FTour
 	}
 };
 
+// 디지털 보기로 바뀌는 동안과 돌아오는 동안의 화면을 실제 속도로 몇 프레임마다 남긴다.
+// 경계선의 잔상과 돌아온 직후의 밝기를 눈으로 확인하는 데 쓴다.
+struct FSwitchShots
+{
+	TWeakObjectPtr<UWorld> World;
+	float Elapsed = 0.0f, Since = 0.0f;
+	int32 Stage = 0, Frame = 0, Shot = 0;
+	bool bOutside = false, bQuit = false;
+
+	void Save(const TCHAR* Name)
+	{
+		FScreenshotRequest::RequestScreenshot(
+			FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), TEXT("Switch"), FString::Printf(TEXT("%02d_%s.png"), Shot++, Name)), false, false);
+	}
+
+	bool Tick(float DeltaTime)
+	{
+		ATwinFactory* Factory = ATwinFactory::Find(World.Get());
+		FTwinDigitalView* Digital = Factory ? Factory->GetDigitalView() : nullptr;
+		APlayerController* Player = World.IsValid() ? World->GetFirstPlayerController() : nullptr;
+		if (!Digital || !Player)
+		{
+			return false;
+		}
+		Elapsed += DeltaTime;
+		Since += DeltaTime;
+		++Frame;
+		switch (Stage)
+		{
+		case 0:                                             // 자리를 잡고 노출이 가라앉기를 기다린다
+		{
+			const FVector Eye = bOutside ? TwinData::ToPoint(-60.0, -55.0, 28.0) : TwinData::ToPoint(8.0, 30.0, 9.0);
+			const FVector Target = bOutside ? TwinData::ToPoint(110.0, 60.0, 5.0) : TwinData::ToPoint(95.0, 62.0, 0.0);
+			if (APawn* Pawn = Player->GetPawnOrSpectator())
+			{
+				Pawn->SetActorLocation(Eye, false, nullptr, ETeleportType::TeleportPhysics);
+			}
+			Player->SetControlRotation((Target - Eye).Rotation());
+			Digital->Set(false, true);
+			Stage = 1;
+			Elapsed = 0.0f;
+			break;
+		}
+		case 1:
+			if (Elapsed > 10.0f && Frame > 300)
+			{
+				Save(TEXT("before"));
+				Digital->Set(true);
+				Stage = 2;
+				Frame = 0;
+			}
+			break;
+		case 2:                                             // 켜지는 동안
+			if (Frame % 4 == 0)
+			{
+				Save(TEXT("on"));
+			}
+			if (Digital->GetProgress() >= 1.0f)
+			{
+				Stage = 3;
+				Elapsed = 0.0f;
+			}
+			break;
+		case 3:                                             // 디지털 보기로 한동안 둔다
+			if (Elapsed > 12.0f)
+			{
+				Save(TEXT("digital"));
+				Digital->Set(false);
+				Stage = 4;
+				Frame = 0;
+			}
+			break;
+		case 4:                                             // 꺼지는 동안
+			if (Frame % 4 == 0)
+			{
+				Save(TEXT("off"));
+			}
+			if (Digital->GetProgress() <= 0.0f)
+			{
+				Stage = 5;
+				Elapsed = Since = 0.0f;
+				Frame = 0;
+			}
+			break;
+		case 5:                                             // 돌아온 뒤 0.5초마다
+			if (Frame == 1 || Since >= 0.5f)
+			{
+				Save(TEXT("after"));
+				Since = 0.0f;
+			}
+			if (Elapsed > 4.0f)
+			{
+				if (bQuit)
+				{
+					FPlatformMisc::RequestExit(false);
+				}
+				return false;
+			}
+			break;
+		default:
+			break;
+		}
+		return true;
+	}
+};
+
+FAutoConsoleCommandWithWorldAndArgs GCmdSwitch(
+	TEXT("Titanic.Switch"), TEXT("디지털 보기로 바뀌는 동안의 화면을 프레임마다 남긴다. 인자: [outside] [quit]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		TSharedRef<FSwitchShots> Shots = MakeShared<FSwitchShots>();
+		Shots->World = World;
+		Shots->bOutside = Args.Contains(TEXT("outside"));
+		Shots->bQuit = Args.Contains(TEXT("quit"));
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Shots](float DeltaTime) { return Shots->Tick(DeltaTime); }));
+	}));
+
 FAutoConsoleCommandWithWorldAndArgs GCmdTour(
 	TEXT("Titanic.Tour"), TEXT("시점을 돌며 스크린샷과 프레임 시간을 남긴다. 인자: [시점당 초] [quit]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
