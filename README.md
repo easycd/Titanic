@@ -2,27 +2,38 @@
 
 현대자동차 울산 EV 공장 의장 공정을 언리얼 엔진으로 옮기는 디지털 트윈 프로젝트. 생산 차종은 제네시스 GV90이다.
 
-![배치도](Docs/layout-plan.png)
+![배치도](docs/layout-plan.png)
 
 ## 폴더
 
+저장소는 세 폴더로 나뉜다. 언리얼, 웹, 문서 작업이 서로의 파일을 건드리지 않게 하기 위해서다.
+
 | 경로 | 내용 |
 | --- | --- |
-| `Docs/` | 공장 조사, 배치 설명, 모델 미리보기 |
+| `unreal/` | 언리얼 프로젝트 전체. `Titanic.uproject`가 여기 있다 |
+| `web/` | 웹 프론트엔드와 백엔드. 아직 비어 있다 |
+| `docs/` | 공장 조사, 배치 설명, 모델 미리보기 |
+
+`unreal/` 안은 아래와 같다. 문서(`docs/`)에 적힌 `Tools/...`, `Content/...`, `Source/...` 같은 경로와 명령은 모두 `unreal/` 폴더 기준이다.
+
+| 경로 | 내용 |
+| --- | --- |
 | `Tools/layout/` | 라인 배치와 로봇 프로그램 정의. 모든 좌표의 기준 |
 | `Tools/modeling/` | 3D 모델 생성 스크립트 (파이썬, GLB 출력) |
+| `Tools/sim/` | 시뮬레이션 모드가 읽는 본보기 생산계획서 생성 |
 | `Tools/check/` | 간섭 검사, 미리보기 렌더, GLB 검증, C++ 코어 대조 |
 | `Tools/geo/` | 공장 주변의 실제 지도·지형 자료(OpenStreetMap, Terrain Tiles)를 공장 좌표로 정리한 것 |
 | `SourceArt/Models/` | 생성된 GLB 모델 (Git LFS) |
-| `Content/Data/` | 언리얼이 읽는 배치(`layout.json`)와 에셋 정보(`assets.json`) |
+| `Content/Data/` | 언리얼이 읽는 배치(`layout.json`), 에셋 정보(`assets.json`), 야적장 길과 바닥 높이(`yard_ground.json`), 시뮬레이션 입력(`sim/`) |
 | `Source/Titanic/` | 런타임 모듈. `Core/`는 엔진 없이도 빌드되는 장면 계산 코드 |
 | `Source/TitanicEditor/` | 에디터 모듈. GLB 임포트와 레벨 생성 |
+| `Binaries/Win64/` | 컴파일된 모듈 세 개만 저장소에 넣는다 |
 
 ## 문서
 
-- [공장 조사](Docs/factory-research.md)
-- [배치와 동작](Docs/layout.md)
-- [언리얼 프로젝트](Docs/unreal.md)
+- [공장 조사](docs/factory-research.md)
+- [배치와 동작](docs/layout.md)
+- [언리얼 프로젝트](docs/unreal.md)
 
 ## 개발 환경
 
@@ -33,14 +44,14 @@
 
 ### 컴파일된 모듈
 
-`Binaries/Win64`의 `UnrealEditor-Titanic.dll`, `UnrealEditor-TitanicEditor.dll`, `UnrealEditor.modules`는 저장소에 들어 있다. 언리얼 5.8이면 Visual Studio 없이 `Titanic.uproject`를 바로 열 수 있다.
+`unreal/Binaries/Win64`의 `UnrealEditor-Titanic.dll`, `UnrealEditor-TitanicEditor.dll`, `UnrealEditor.modules`는 저장소에 들어 있다. 언리얼 5.8이면 Visual Studio 없이 `unreal/Titanic.uproject`를 바로 열 수 있다.
 
 - "Titanic could not be compiled" 창이 뜨면 위 세 파일이 최신 `main`과 같은지, 엔진이 5.8인지 확인한다.
-- `Source/`를 고친 사람은 에디터에서 빌드한 뒤 위 세 파일을 같은 커밋에 넣는다. 빠뜨리면 다른 팀원이 열 때 다시 컴파일하라는 창이 뜬다.
+- `unreal/Source/`를 고친 사람은 에디터에서 빌드한 뒤 위 세 파일을 같은 커밋에 넣는다. 빠뜨리면 다른 팀원이 열 때 다시 컴파일하라는 창이 뜬다.
 - 직접 컴파일할 때 오류 내용은 아래 명령으로 볼 수 있다. 엔진 경로는 설치 위치에 맞춘다.
 
 ```
-"C:\Program Files\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat" TitanicEditor Win64 Development -Project="%CD%\Titanic.uproject" -WaitMutex
+"C:\Program Files\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat" TitanicEditor Win64 Development -Project="%CD%\unreal\Titanic.uproject" -WaitMutex
 ```
 
 ## 협업 규칙
@@ -57,6 +68,15 @@ git config user.email "GitHub에 등록한 메일"
 ```
 
 클론 뒤 `git lfs ls-files`로 GLB와 uasset이 LFS로 받아졌는지 확인한다.
+
+폴더를 나누기 전에 받아 둔 작업 폴더는 pull 한 뒤 맨 위에 남은 `Saved/`, `Intermediate/`, `DerivedDataCache/`를 지우거나 `unreal/` 안으로 옮긴다. 언리얼이 만든 임시 폴더라 git 이 옮겨 주지 않는다. 프로젝트는 이제 `unreal/Titanic.uproject`로 연다.
+
+### 폴더별 규칙
+
+- 언리얼 작업은 `unreal/`, 웹 작업은 `web/`, 문서는 `docs/` 안에서만 한다. 한 PR 이 두 폴더를 함께 바꾸는 일은 되도록 피한다.
+- 무시할 파일은 폴더마다 따로 적는다. 언리얼 빌드 산출물은 `unreal/.gitignore`, 웹의 `node_modules` 같은 것은 `web/.gitignore`, 운영체제 파일처럼 어디서나 생기는 것만 맨 위 `.gitignore`에 둔다.
+- Git LFS 설정은 맨 위 `.gitattributes` 하나로 저장소 전체에 적용된다. 확장자 기준이라 어느 폴더에 넣어도 LFS 로 올라간다.
+- 이 문서의 명령과 경로는 따로 적지 않으면 `unreal/` 폴더에서 실행하는 것을 기준으로 한다.
 
 ### 작업 나누기
 
@@ -75,6 +95,7 @@ git config user.email "GitHub에 등록한 메일"
 | `model` | 3D 모델 추가·수정 | `model/18-forklift` |
 | `layout` | 배치·로봇 프로그램 변경 | `layout/21-trim-line-gap` |
 | `level` | 레벨 편집, 조명, 연출 | `level/24-evac-signs` |
+| `web` | 웹 프론트엔드, 백엔드 (`web/`) | `web/30-dashboard` |
 | `docs` | 문서 | `docs/27-setup-guide` |
 
 - 작업이 하루를 넘기면 `main`을 자주 받아 merge한다. 바이너리 파일이 섞여 있으니 rebase나 강제 push는 하지 않는다.
@@ -123,8 +144,8 @@ git lfs unlock Content/Maps/Factory.umap   # 풀기
 
 | 생성물 | 만드는 곳 | 다시 만드는 방법 |
 | --- | --- | --- |
-| `SourceArt/Models/*.glb`, `Content/Data/assets.json`, `Docs/previews/` | `Tools/modeling/` | `python Tools/modeling/build.py [에셋 이름]` |
-| `Content/Data/layout.json`, `Docs/layout-plan.png` | `Tools/layout/` | `python Tools/layout/build.py` |
+| `SourceArt/Models/*.glb`, `Content/Data/assets.json`, `../docs/previews/` | `Tools/modeling/` | `python Tools/modeling/build.py [에셋 이름]` |
+| `Content/Data/layout.json`, `../docs/layout-plan.png` | `Tools/layout/` | `python Tools/layout/build.py` |
 | `Content/Meshes/SM_*`, `Content/Materials/` | `TwinBuilder.cpp` | 에디터 콘솔 `Titanic.Build meshes` |
 | `Factory.umap` 안의 `TwinGenerated` 태그 액터 | `TwinBuilder.cpp` | 에디터 콘솔 `Titanic.Build level` |
 
@@ -178,6 +199,7 @@ git lfs unlock Content/Maps/Factory.umap   # 풀기
 
 ### 하지 않는 것
 
-- `Binaries/`, `Intermediate/`, `Saved/`, `DerivedDataCache/` 커밋 (`.gitignore`에 있음)
+- `unreal/` 아래의 `Binaries/`(컴파일된 모듈 세 개는 예외), `Intermediate/`, `Saved/`, `DerivedDataCache/` 커밋 (`unreal/.gitignore`에 있음)
+- `web/`의 `node_modules/`, 빌드 결과, `.env` 커밋 (`web/.gitignore`에 있음)
 - `main`에 강제 push, 남의 브랜치에 강제 push
 - 100MB가 넘는 파일을 LFS 밖에서 커밋. 새 바이너리 확장자가 생기면 `.gitattributes`에 먼저 추가한다.
