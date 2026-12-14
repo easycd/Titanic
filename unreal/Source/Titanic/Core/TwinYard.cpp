@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <unordered_map>
 
 namespace Twin
 {
@@ -106,6 +107,54 @@ bool Overlap(const FYardRect& A, const FYardRect& B)
 	}
 	return true;
 }
+
+const JValue& At(const JValue& V, size_t I)
+{
+	return V[I];
+}
+
+void InsertSorted(std::vector<double>& Sorted, double T)
+{
+	Sorted.insert(std::upper_bound(Sorted.begin(), Sorted.end(), T), T);
+}
+
+// T 가 Sorted 의 어느 시각과도 Need 초 안으로 붙지 않으려면 얼마나 미뤄야 하는가. 이미 떨어져 있으면 0
+double Clearance(const std::vector<double>& Sorted, double T, double Need)
+{
+	const std::vector<double>::const_iterator It = std::lower_bound(Sorted.begin(), Sorted.end(), T - Need + 1e-6);
+	return It != Sorted.end() && *It < T + Need - 1e-6 ? *It + Need - T : 0.0;
+}
+
+// 자리를 쓰는 시간대 (시작, 끝) 가 시작 순서로 놓였을 때, T 부터 Need 초를 비워 쓸 수 있는 가장 이른 시각
+double FreeFrom(const std::vector<std::pair<double, double>>& Use, double T, double Need)
+{
+	for (const std::pair<double, double>& U : Use)
+	{
+		if (T + Need <= U.first)
+		{
+			break;
+		}
+		T = std::max(T, U.second);
+	}
+	return T;
+}
+
+// [A, B] 와 겹치는 시간대가 있으면 그 끝. 없으면 음의 무한대
+double BlockedUntil(const std::vector<std::pair<double, double>>& Use, double A, double B)
+{
+	double End = -Never;
+	for (const std::pair<double, double>& U : Use)
+	{
+		if (U.first < B && U.second > A)
+		{
+			End = std::max(End, U.second);
+		}
+	}
+	return End;
+}
+
+const double BayNeed = 20.0;                               // 인계 자리에 서서 로봇에 들릴 때까지 보통 걸리는 시간
+const double CrossGap = 7.0;                               // 차로를 건너는 차와 그 차로를 가는 셔틀 사이에 두는 시간
 
 void ReadPairs(const JValue& List, std::vector<double>& Out)
 {
@@ -311,43 +360,126 @@ bool FYardFlow::Load(const JValue& Yard, const JValue& GroundJson, const std::ve
 	}
 	Pitch = Yard["slot"]["pitch"].AsNum(5.6);
 	Lane = F["lane"].AsNum(1.75);
-	for (int I = 0; I < 3; ++I)
+	RoadLane = F["load_lane"].AsNum(1.6);
+	Headway = F["headway"].AsNum(10.0);
+
+	// 인계 구역: 자리, 로봇 대기 자리, 통로로 가는 길
+	Hubs.clear();
+	Bays.clear();
+	Homes.clear();
+	BayHub.clear();
+	PairHub.clear();
+	BayEv.clear();
+	Crossings.clear();
+	const auto AddCrossing = [this](const JValue& P)
 	{
-		Door[I] = F["door"][static_cast<size_t>(I)].AsNum();
-	}
-	const auto ReadPoses = [](const JValue& List, std::vector<FVec3>& Out)
+		if (P.Size() < 2)
+		{
+			return -1;
+		}
+		FCrossing C;
+		C.X = At(P, 0).AsNum();
+		C.Y = At(P, 1).AsNum();
+		Crossings.push_back(C);
+		return static_cast<int>(Crossings.size()) - 1;
+	};
+	const auto AddPoses = [](const JValue& List, std::vector<FVec3>& Out)
 	{
-		Out.clear();
 		for (size_t I = 0; I < List.Size(); ++I)
 		{
 			FVec3 V;
-			V.X = List[I][static_cast<size_t>(0)].AsNum();
-			V.Y = List[I][static_cast<size_t>(1)].AsNum();
-			V.Z = List[I][static_cast<size_t>(2)].AsNum();
+			V.X = At(List[I], 0).AsNum();
+			V.Y = At(List[I], 1).AsNum();
+			V.Z = At(List[I], 2).AsNum();
 			Out.push_back(V);
 		}
 	};
-	ReadPoses(F["bays"], Bays);
-	ReadPoses(F["homes"], Homes);
-	Drive.clear();
-	for (size_t I = 0; I < Bays.size(); ++I)
+	const JValue& JHubs = F["hubs"];
+	for (size_t H = 0; H < JHubs.Size(); ++H)
 	{
-		Drive.push_back(Ground.Path("drive" + std::to_string(I)));
-		if (Drive.back().IsEmpty())
+		const JValue& J = JHubs[H];
+		FHub Hub;
+		Hub.Id = J["id"].AsStr();
+		Hub.ServiceX = J["service_x"].AsNum();
+		Hub.CorridorSouth = At(J["corridor"], 0).AsNum();
+		Hub.CorridorNorth = At(J["corridor"], 1).AsNum();
+		Hub.FirstBay = static_cast<int>(Bays.size());
+		AddPoses(J["bays"], Bays);
+		Hub.NumBays = static_cast<int>(Bays.size()) - Hub.FirstBay;
+		Hub.FirstPair = static_cast<int>(Homes.size());
+		AddPoses(J["homes"], Homes);
+		Hub.NumPairs = static_cast<int>(Homes.size()) - Hub.FirstPair;
+		if (Hub.NumBays < 1 || Hub.NumPairs < 1)
 		{
-			Error = "yard_ground.json 에 인계 자리로 가는 길이 없다";
+			Error = "인계 구역에 자리나 로봇 대기 자리가 없다: " + Hub.Id;
 			return false;
 		}
+		BayHub.resize(Bays.size(), static_cast<int>(H));
+		PairHub.resize(Homes.size(), static_cast<int>(H));
+		BayEv.resize(Bays.size(), 0);
+		for (size_t I = 0; I < J["ev"].Size(); ++I)
+		{
+			const int B = J["ev"][I].AsInt(-1);
+			if (B >= 0 && B < Hub.NumBays)
+			{
+				BayEv[static_cast<size_t>(Hub.FirstBay + B)] = 1;
+			}
+		}
+		for (int B = 0; B < Hub.NumBays; ++B)
+		{
+			Hub.BayY += Bays[static_cast<size_t>(Hub.FirstBay + B)].Y / Hub.NumBays;
+		}
+		if (J["leave"].Size() >= 2)
+		{
+			Hub.bLeave = true;
+			Hub.Leave[0] = At(J["leave"], 0).AsNum();
+			Hub.Leave[1] = At(J["leave"], 1).AsNum();
+		}
+		Hub.Cross = AddCrossing(J["cross"]);
+		Hubs.push_back(Hub);
+	}
+
+	// 차가 나오는 공장과 인계 자리마다 달리는 길
+	Sources.clear();
+	const JValue& JSources = F["sources"];
+	for (size_t S = 0; S < JSources.Size(); ++S)
+	{
+		const JValue& J = JSources[S];
+		FSource Src;
+		Src.Id = J["id"].AsStr();
+		Src.Name = J["name"].AsStr();
+		Src.Model = J["model"].AsStr();
+		Src.Wmi = J["wmi"].AsStr();
+		Src.Vds = J["vds"].AsStr();
+		Src.Plant = J["plant"].AsStr();
+		Src.Takt = J["takt"].AsNum(0.0);
+		Src.Board = J["board"].AsNum(3.0);
+		Src.bDrivers = J["drivers"].AsBool(false);
+		for (size_t I = 0; I < 3; ++I)
+		{
+			Src.Door[I] = J["door"][I].AsNum();
+		}
+		for (const FHub& Hub : Hubs)
+		{
+			for (int B = 0; B < Hub.NumBays; ++B)
+			{
+				Src.Drive.push_back(Ground.Path("drive_" + Src.Id + "_" + Hub.Id + std::to_string(B)));
+				if (Src.Drive.back().IsEmpty())
+				{
+					Error = "yard_ground.json 에 인계 자리로 가는 길이 없다: " + Src.Id + " -> " + Hub.Id;
+					return false;
+				}
+			}
+		}
+		Src.Cross = AddCrossing(J["cross"]);
+		Sources.push_back(std::move(Src));
 	}
 	ShuttlePath = Ground.Path("shuttle");
-	if (Bays.empty() || Homes.empty() || ShuttlePath.IsEmpty())
+	if (Hubs.empty() || Sources.empty() || ShuttlePath.IsEmpty())
 	{
-		Error = "인계 자리, 로봇 대기 자리, 셔틀 길 가운데 빠진 것이 있다";
+		Error = "인계 구역, 공장, 셔틀 길 가운데 빠진 것이 있다";
 		return false;
 	}
-	ServiceX = F["service_x"].AsNum();
-	CorridorSouth = F["corridor"][static_cast<size_t>(0)].AsNum();
-	CorridorNorth = F["corridor"][static_cast<size_t>(1)].AsNum();
 
 	const JValue& D = F["drive_rule"];
 	DriveSpeed = D["speed"].AsNum(8.33);
@@ -383,7 +515,23 @@ bool FYardFlow::Load(const JValue& Yard, const JValue& GroundJson, const std::ve
 	{
 		double X, Y, Z, Yaw;
 		ShuttlePath.At(MergeAt, X, Y, Z, Yaw);
-		CarToMerge = Drive[0].Nearest(X, Y);
+		CarToMerge = Sources[0].Drive[0].Nearest(X, Y);
+	}
+	// 같은 차로를 달리는 것끼리는 기준점을 지나는 시각으로 간격을 잰다. 맞은편 차로를 건너는 곳은 셔틀이 지나는 시각과 견준다
+	const double RefX = At(F["ref"], 0).AsNum(), RefY = At(F["ref"], 1).AsNum();
+	for (FSource& Src : Sources)
+	{
+		Src.ToRef = TimeToReach(Src.Drive[0].Nearest(RefX, RefY), DriveSpeed, DriveAccel);
+		if (Src.Cross >= 0)
+		{
+			const FCrossing& C = Crossings[static_cast<size_t>(Src.Cross)];
+			Src.CrossT = TimeToReach(Src.Drive[0].Nearest(C.X, C.Y), DriveSpeed, DriveAccel);
+		}
+	}
+	ShuttleToRef = TimeToReach(ShuttlePath.Nearest(RefX, RefY) - FactoryStop, ShuttleSpeed, ShuttleAccel);
+	for (FCrossing& C : Crossings)
+	{
+		C.ShuttleT = TimeToReach(ShuttlePath.Nearest(C.X, C.Y), ShuttleSpeed, ShuttleAccel);
 	}
 
 	const JValue& W = F["drivers"];
@@ -404,98 +552,6 @@ bool FYardFlow::Load(const JValue& Yard, const JValue& GroundJson, const std::ve
 	if (Standby.size() < static_cast<size_t>(DriverCount) * 2 || Wait.size() < static_cast<size_t>(Seats) * 2 || HomeWalk.size() < 2 || DriverCount < 1 || ShuttleCount < 1)
 	{
 		Error = "운전 작업자와 셔틀 자리가 모자란다";
-		return false;
-	}
-
-	// 열마다 칸을 남쪽부터 줄 세우고, 어느 통로에서 들어갈지 정한다
-	Columns.clear();
-	Access.assign(YardSlots.size(), FAccess());
-	std::map<std::string, int> ColumnOf;
-	for (size_t I = 0; I < YardSlots.size(); ++I)
-	{
-		const FYardSlot& Slot = YardSlots[I];
-		if (!Slot.bSim)
-		{
-			continue;
-		}
-		if (std::fabs(WrapDeg(Slot.Yaw - 90.0)) > 1.0)
-		{
-			Error = "EV 공장용 칸이 남북 방향이 아니다 (로봇 동선은 그 방향만 다룬다)";
-			return false;
-		}
-		const std::string Key = Slot.Zone + "/" + std::to_string(Slot.Band) + "/" + std::to_string(Slot.Column);
-		const std::map<std::string, int>::iterator Found = ColumnOf.find(Key);
-		int C = Found == ColumnOf.end() ? -1 : Found->second;
-		if (C < 0)
-		{
-			C = static_cast<int>(Columns.size());
-			ColumnOf[Key] = C;
-			Columns.emplace_back();
-		}
-		Columns[static_cast<size_t>(C)].Rows.push_back(static_cast<int>(I));
-		Access[I].Column = C;
-	}
-	const JValue& JBands = F["bands"];
-	const double BayY = Bays[Bays.size() / 2].Y;
-	struct FOrderKey
-	{
-		double X, Aisle;
-		int Depth, Slot;
-	};
-	std::vector<FOrderKey> Keys;
-	for (FColumn& Col : Columns)
-	{
-		std::sort(Col.Rows.begin(), Col.Rows.end(), [&YardSlots](int A, int B) { return YardSlots[static_cast<size_t>(A)].Y < YardSlots[static_cast<size_t>(B)].Y; });
-		const FYardSlot& First = YardSlots[static_cast<size_t>(Col.Rows.front())];
-		const FYardSlot& Last = YardSlots[static_cast<size_t>(Col.Rows.back())];
-		for (size_t B = 0; B < JBands.Size(); ++B)
-		{
-			const JValue& J = JBands[B];
-			if (J["zone"].AsStr() != First.Zone || J["band"].AsInt() != First.Band)
-			{
-				continue;
-			}
-			Col.bSouth = !J["south"].IsNull() && std::fabs(First.Y - Pitch / 2 - J["y0"].AsNum()) < 0.3;
-			Col.bNorth = !J["north"].IsNull() && std::fabs(Last.Y + Pitch / 2 - J["y1"].AsNum()) < 0.3;
-			Col.SouthAisle = J["south"].AsNum();
-			Col.NorthAisle = J["north"].AsNum();
-		}
-		const int N = static_cast<int>(Col.Rows.size());
-		for (int I = 0; I < N; ++I)
-		{
-			FAccess& A = Access[static_cast<size_t>(Col.Rows[static_cast<size_t>(I)])];
-			A.Index = I;
-			if (!Col.bSouth && !Col.bNorth)
-			{
-				A.Column = -1;                              // 통로가 닿지 않는 열은 쓰지 않는다
-				continue;
-			}
-			A.bFromNorth = Col.bNorth && (!Col.bSouth || I >= N / 2);
-			// 안쪽 칸부터 채워야 뒤차가 앞차에 막히지 않는다
-			const int Depth = A.bFromNorth ? I - (Col.bSouth ? N / 2 : 0) : (Col.bNorth ? N / 2 : N) - 1 - I;
-			Keys.push_back({First.X, std::fabs((A.bFromNorth ? Col.NorthAisle : Col.SouthAisle) - BayY), Depth, Col.Rows[static_cast<size_t>(I)]});
-		}
-	}
-	std::sort(Keys.begin(), Keys.end(), [](const FOrderKey& A, const FOrderKey& B)
-	{
-		if (std::fabs(A.X - B.X) > 0.01)
-		{
-			return A.X < B.X;
-		}
-		if (std::fabs(A.Aisle - B.Aisle) > 0.01)
-		{
-			return A.Aisle < B.Aisle;
-		}
-		return A.Depth != B.Depth ? A.Depth < B.Depth : A.Slot < B.Slot;
-	});
-	Order.clear();
-	for (const FOrderKey& K : Keys)
-	{
-		Order.push_back(K.Slot);
-	}
-	if (Order.empty())
-	{
-		Error = "로봇이 닿을 수 있는 EV 공장용 칸이 없다";
 		return false;
 	}
 
@@ -559,6 +615,215 @@ bool FYardFlow::Load(const JValue& Yard, const JValue& GroundJson, const std::ve
 		DefaultShip = Ship.Id == JLoad["ship"].AsStr() ? static_cast<int>(LoadShips.size()) : DefaultShip;
 		LoadShips.push_back(std::move(Ship));
 	}
+
+	// 주차장. 선적 도로로 건너가는 주차장은 그 도로가 통로 위를 가는 구간을 찾아 둔다
+	Lots.clear();
+	const JValue& Zones = Yard["zones"];
+	const JValue& JRoad = F["road"];
+	RoadAisle = JRoad["aisle"].AsNum();
+	LoadHub = 0;
+	LoadLot = -1;
+	for (size_t Z = 0; Z < Zones.Size(); ++Z)
+	{
+		FLot Lot;
+		Lot.Id = Zones[Z]["id"].AsStr();
+		Lot.Yaw = Zones[Z]["yaw"].AsNum();
+		Lot.C = std::cos(Radians(Lot.Yaw));
+		Lot.S = std::sin(Radians(Lot.Yaw));
+		Lot.bRoad = Lot.Id == JRoad["lot"].AsStr();
+		for (size_t H = 0; H < Hubs.size(); ++H)
+		{
+			if (Hubs[H].Id == Zones[Z]["hub"].AsStr())
+			{
+				Lot.Hub = static_cast<int>(H);
+			}
+			if (Hubs[H].Id == JRoad["hub"].AsStr())
+			{
+				LoadHub = static_cast<int>(H);
+			}
+		}
+		if (!Lot.bRoad && std::fabs(Lot.Yaw) > 0.01)
+		{
+			Error = "인계 구역 옆 주차장의 띠가 동서 방향이 아니다 (로봇 동선은 그 방향만 다룬다): " + Lot.Id;
+			return false;
+		}
+		Lots.push_back(Lot);
+	}
+	for (size_t L = 0; L < Lots.size(); ++L)
+	{
+		if (!Lots[L].bRoad && Lots[L].Hub == LoadHub && LoadLot < 0)
+		{
+			LoadLot = static_cast<int>(L);
+		}
+	}
+	RoadSide[0] = RoadSide[1] = FRoadSide();
+	for (size_t L = 0; L < Lots.size(); ++L)
+	{
+		const FLot& Lot = Lots[L];
+		if (!Lot.bRoad)
+		{
+			continue;
+		}
+		// 길에서 통로의 차로 위에 곧게 놓인 가장 긴 구간
+		const auto Straight = [&Lot](const FRoadPath& Path, double LaneV, double& S0, double& S1, double& U0, double& U1)
+		{
+			double Best = 0.0;
+			size_t From = 0;
+			bool bOn = false;
+			for (size_t I = 0; I <= Path.Num(); ++I)
+			{
+				double X = 0.0, Y = 0.0, Z = 0.0;
+				bool bHere = false;
+				if (I < Path.Num())
+				{
+					Path.Get(I, X, Y, Z);
+					bHere = std::fabs(-X * Lot.S + Y * Lot.C - LaneV) < 0.08;
+				}
+				if (bHere && !bOn)
+				{
+					From = I;
+				}
+				if (!bHere && bOn && Path.ArcOf(I - 1) - Path.ArcOf(From) > Best)
+				{
+					Best = Path.ArcOf(I - 1) - Path.ArcOf(From);
+					S0 = Path.ArcOf(From);
+					S1 = Path.ArcOf(I - 1);
+					Path.Get(From, X, Y, Z);
+					U0 = X * Lot.C + Y * Lot.S;
+					Path.Get(I - 1, X, Y, Z);
+					U1 = X * Lot.C + Y * Lot.S;
+				}
+				bOn = bHere;
+			}
+			return Best;
+		};
+		for (size_t I = 0; I < LoadShips.size(); ++I)
+		{
+			for (int Side = 0; Side < 2; ++Side)
+			{
+				const double Dir = Side == 0 ? 1.0 : -1.0;         // 동쪽으로 가는 차로가 통로의 남쪽이다
+				FRoadSide Found;
+				Found.Ship = static_cast<int>(I);
+				if (Straight(LoadShips[I].In, RoadAisle - Dir * RoadLane, Found.InS0, Found.InS1, Found.InU0, Found.InU1) > 20.0
+					&& (Found.InU1 - Found.InU0) * Dir > 0.0
+					&& Straight(LoadShips[I].Out, RoadAisle + Dir * RoadLane, Found.OutS0, Found.OutS1, Found.OutU0, Found.OutU1) > 20.0)
+				{
+					RoadSide[Side] = Found;
+				}
+			}
+		}
+	}
+	RoadSplit = RoadSide[0].Ship >= 0 && RoadSide[1].Ship >= 0 ? (RoadSide[0].InU0 + RoadSide[1].InU0) / 2
+		: RoadSide[0].Ship >= 0 ? -Never : Never;
+
+	// 열마다 칸을 남쪽부터 줄 세우고, 어느 통로에서 들어갈지 정한다
+	Columns.clear();
+	Access.assign(YardSlots.size(), FAccess());
+	std::map<std::string, int> ColumnOf;
+	for (size_t I = 0; I < YardSlots.size(); ++I)
+	{
+		const FYardSlot& Slot = YardSlots[I];
+		const std::string Key = Slot.Zone + "/" + std::to_string(Slot.Column);
+		const std::map<std::string, int>::iterator Found = ColumnOf.find(Key);
+		int C = Found == ColumnOf.end() ? -1 : Found->second;
+		if (C < 0)
+		{
+			C = static_cast<int>(Columns.size());
+			ColumnOf[Key] = C;
+			Columns.emplace_back();
+			Columns.back().Lot = -1;
+			for (size_t L = 0; L < Lots.size(); ++L)
+			{
+				if (Lots[L].Id == Slot.Lot)
+				{
+					Columns.back().Lot = static_cast<int>(L);
+				}
+			}
+			if (Columns.back().Lot < 0)
+			{
+				Error = "칸의 주차장을 모른다: " + Slot.Id;
+				return false;
+			}
+		}
+		Columns[static_cast<size_t>(C)].Rows.push_back(static_cast<int>(I));
+		Access[I].Column = C;
+	}
+	struct FOrderKey
+	{
+		double Cost;
+		int Depth, Slot;
+	};
+	std::vector<FOrderKey> Keys;
+	LoadSlots = 0;
+	for (size_t CI = 0; CI < Columns.size(); ++CI)
+	{
+		FColumn& Col = Columns[CI];
+		const FLot& Lot = Lots[static_cast<size_t>(Col.Lot)];
+		const FHub& Hub = Hubs[static_cast<size_t>(Lot.Hub)];
+		const auto V = [&YardSlots, &Lot](int Slot) { return -YardSlots[static_cast<size_t>(Slot)].X * Lot.S + YardSlots[static_cast<size_t>(Slot)].Y * Lot.C; };
+		std::sort(Col.Rows.begin(), Col.Rows.end(), [&V](int A, int B) { return V(A) < V(B); });
+		const FYardSlot& First = YardSlots[static_cast<size_t>(Col.Rows.front())];
+		Col.U = First.X * Lot.C + First.Y * Lot.S;
+		const JValue& JBands = Zones[static_cast<size_t>(Col.Lot)]["bands"];
+		for (size_t B = 0; B < JBands.Size(); ++B)
+		{
+			const JValue& J = JBands[B];
+			if (J["id"].AsInt() != First.Band)
+			{
+				continue;
+			}
+			Col.bSouth = !J["south"].IsNull() && std::fabs(V(Col.Rows.front()) - Pitch / 2 - J["v0"].AsNum()) < 0.3;
+			Col.bNorth = !J["north"].IsNull() && std::fabs(V(Col.Rows.back()) + Pitch / 2 - J["v1"].AsNum()) < 0.3;
+			Col.SouthAisle = J["south"].AsNum();
+			Col.NorthAisle = J["north"].AsNum();
+		}
+		const FRoadSide& Side = RoadSide[Col.U >= RoadSplit ? 0 : 1];
+		if (Lot.bRoad && (Side.Ship < 0 || Lot.Hub != LoadHub))
+		{
+			Col.bSouth = Col.bNorth = false;                    // 건너갈 길이 없다
+		}
+		const int N = static_cast<int>(Col.Rows.size());
+		for (int I = 0; I < N; ++I)
+		{
+			FAccess& A = Access[static_cast<size_t>(Col.Rows[static_cast<size_t>(I)])];
+			A.Index = I;
+			if (!Col.bSouth && !Col.bNorth)
+			{
+				A.Column = -1;                              // 통로가 닿지 않는 열은 쓰지 않는다
+				continue;
+			}
+			A.bFromNorth = Col.bNorth && (!Col.bSouth || I >= N / 2);
+			// 안쪽 칸부터 채워야 뒤차가 앞차에 막히지 않는다
+			const int Depth = A.bFromNorth ? I - (Col.bSouth ? N / 2 : 0) : (Col.bNorth ? N / 2 : N) - 1 - I;
+			const double Aisle = A.bFromNorth ? Col.NorthAisle : Col.SouthAisle;
+			// 인계 자리에서 그 열 앞까지 로봇이 가는 거리. 가까운 열부터 채운다
+			const double Cost = Lot.bRoad ? Side.InS0 + std::fabs(Col.U - Side.InU0) + 60.0 : std::fabs(Aisle - Hub.BayY) + std::fabs(Col.U - Hub.CorridorNorth);
+			Keys.push_back({Cost, Depth, Col.Rows[static_cast<size_t>(I)]});
+			LoadSlots += Col.Lot == LoadLot ? 1 : 0;
+		}
+	}
+	std::sort(Keys.begin(), Keys.end(), [](const FOrderKey& A, const FOrderKey& B)
+	{
+		if (std::fabs(A.Cost - B.Cost) > 0.01)
+		{
+			return A.Cost < B.Cost;
+		}
+		return A.Depth != B.Depth ? A.Depth < B.Depth : A.Slot < B.Slot;
+	});
+	Order.clear();
+	for (const FOrderKey& K : Keys)
+	{
+		Order.push_back(K.Slot);
+	}
+	if (Order.empty())
+	{
+		Error = "로봇이 닿을 수 있는 칸이 없다";
+		return false;
+	}
+	if (LoadLot < 0)
+	{
+		LoadShips.clear();                                  // 실을 차를 꺼낼 주차장이 없다
+	}
 	bReady = true;
 	Reset();
 	return true;
@@ -567,6 +832,9 @@ bool FYardFlow::Load(const JValue& Yard, const JValue& GroundJson, const std::ve
 void FYardFlow::Reset()
 {
 	Jobs.clear();
+	EvJobs.clear();
+	JobIndex.clear();
+	JobsKept = MovesKept = 0;
 	Trips.clear();
 	FirstSequence = 0;
 	Held.assign(SlotList ? SlotList->size() : 0, Free);
@@ -574,8 +842,21 @@ void FYardFlow::Reset()
 	DriverJobs.assign(static_cast<size_t>(std::max(DriverCount, 0)), std::vector<int>());
 	ShuttleTrips.assign(static_cast<size_t>(std::max(ShuttleCount, 0)), std::vector<long long>());
 	PairFree.assign(Homes.size(), -Never);
-	BayFree.assign(Bays.size(), -Never);
+	BayUse.assign(Bays.size(), std::vector<std::pair<double, double>>());
 	ShuttleReady.assign(static_cast<size_t>(std::max(ShuttleCount, 0)), -Never);
+	Passes.clear();
+	MergeTimes.clear();
+	bEvPass = false;
+	LastEvPass = 0.0;
+	for (FCrossing& C : Crossings)
+	{
+		C.Times.clear();
+		C.Shuttles.clear();
+	}
+	for (FHub& Hub : Hubs)
+	{
+		Hub.Recent.clear();
+	}
 	DropTimes.clear();
 	MaxSpan = 0.0;
 	Late = 0;
@@ -641,22 +922,65 @@ bool FYardFlow::CanPark(int Slot) const
 	return Reach(Slot, true) || Reach(Slot, false);
 }
 
-int FYardFlow::DefaultSlot() const
+int FYardFlow::DefaultSlot(int Source, double TOff) const
 {
-	int Other = -1;
-	for (const int Slot : Order)
+	// 차가 닿을 무렵에 인계 자리와 로봇이 비는 구역의 칸을 먼저 고른다.
+	// 그리고 그때까지 앞차가 다 들어가지 않은 열은 피한다. 먼 공장의 차가 먼저 잡은 열에 가까운 공장의 차가 먼저 닿으면 기다려야 한다
+	std::vector<char> Open(Hubs.size(), 1);
+	std::vector<double> Arrive(Hubs.size(), Never);
+	if (Source >= 0 && Source < NumSources())
 	{
-		if (CanPark(Slot))
+		const FSource& Src = Sources[static_cast<size_t>(Source)];
+		bool bAny = false;
+		for (size_t H = 0; H < Hubs.size(); ++H)
 		{
-			// 선적하는 동안에는 실을 차가 남은 열 앞을 막지 않는다
-			if (Queue.empty() || Waiting[static_cast<size_t>(Access[static_cast<size_t>(Slot)].Column)] == 0)
+			const FHub& Hub = Hubs[H];
+			const double TArrive = TOff + Src.Board + TravelTime(Src.Drive[static_cast<size_t>(Hub.FirstBay)].Length(), DriveSpeed, DriveAccel);
+			double BayAt = Never, PairAt = Never;
+			for (int B = Hub.FirstBay; B < Hub.FirstBay + Hub.NumBays; ++B)
 			{
-				return Slot;
+				if ((BayEv[static_cast<size_t>(B)] != 0) == Src.bDrivers)
+				{
+					BayAt = std::min(BayAt, FreeFrom(BayUse[static_cast<size_t>(B)], TArrive, BayNeed));
+				}
 			}
-			Other = Other < 0 ? Slot : Other;
+			const int Count = !Queue.empty() && static_cast<int>(H) == LoadHub ? std::min(Hub.NumPairs, ParkingPairs()) : Hub.NumPairs;
+			for (int P = Hub.FirstPair; P < Hub.FirstPair + Count; ++P)
+			{
+				PairAt = std::min(PairAt, PairFree[static_cast<size_t>(P)]);
+			}
+			Open[H] = BayAt <= TArrive + 10.0 && PairAt <= TArrive + 20.0;
+			Arrive[H] = TArrive;
+			bAny = bAny || Open[H];
+		}
+		if (!bAny)
+		{
+			Open.assign(Hubs.size(), 1);
 		}
 	}
-	return Other;
+	int Other = -1, Busy = -1;
+	for (const int Slot : Order)
+	{
+		if (!CanPark(Slot))
+		{
+			continue;
+		}
+		const int Column = Access[static_cast<size_t>(Slot)].Column;
+		const FColumn& Col = Columns[static_cast<size_t>(Column)];
+		const size_t Hub = static_cast<size_t>(Lots[static_cast<size_t>(Col.Lot)].Hub);
+		if (!Open[Hub] || ColumnBusy[static_cast<size_t>(Column)] > Arrive[Hub] + 30.0)
+		{
+			Busy = Busy < 0 ? Slot : Busy;
+			continue;
+		}
+		// 선적하는 동안에는 실을 차가 남은 열 앞을 막지 않는다
+		if (Queue.empty() || Waiting[static_cast<size_t>(Column)] == 0)
+		{
+			return Slot;
+		}
+		Other = Other < 0 ? Slot : Other;
+	}
+	return Other >= 0 ? Other : Busy;
 }
 
 long long FYardFlow::Holder(int Slot) const
@@ -681,66 +1005,272 @@ void FYardFlow::Release(int Slot)
 
 const FYardFlow::FJob* FYardFlow::JobOf(long long Sequence) const
 {
-	const long long I = Sequence - FirstSequence;
-	return I >= 0 && I < static_cast<long long>(Jobs.size()) ? &Jobs[static_cast<size_t>(I)] : nullptr;
+	const std::map<long long, int>::const_iterator Found = JobIndex.find(Sequence);
+	return Found == JobIndex.end() ? nullptr : &Jobs[static_cast<size_t>(Found->second)];
+}
+
+int FYardFlow::SourceOf(long long Sequence) const
+{
+	const FJob* Job = JobOf(Sequence);
+	return Job ? Job->Source : -1;
+}
+
+int FYardFlow::PairOf(long long Sequence) const
+{
+	const FJob* Job = JobOf(Sequence);
+	return Job && Job->Slot >= 0 ? Job->Pair : -1;
+}
+
+std::string FYardFlow::BayName(int Index) const
+{
+	if (Index < 0 || Index >= NumBays())
+	{
+		return std::string();
+	}
+	const FHub& Hub = Hubs[static_cast<size_t>(BayHub[static_cast<size_t>(Index)])];
+	return Hub.Id + std::to_string(Index - Hub.FirstBay + 1);
+}
+
+bool FYardFlow::CanLoadFrom(int Slot) const
+{
+	if (Slot < 0 || Slot >= static_cast<int>(Access.size()) || Access[static_cast<size_t>(Slot)].Column < 0)
+	{
+		return false;
+	}
+	return Columns[static_cast<size_t>(Access[static_cast<size_t>(Slot)].Column)].Lot == LoadLot;
+}
+
+int FYardFlow::NumFreeLoadSlots() const
+{
+	int N = 0;
+	for (size_t I = 0; I < Held.size(); ++I)
+	{
+		N += Held[I] == Free && CanLoadFrom(static_cast<int>(I)) ? 1 : 0;
+	}
+	return N;
+}
+
+void FYardFlow::Forget(double T)
+{
+	for (; JobsKept < Jobs.size() && Jobs[JobsKept].TFree < T; ++JobsKept)
+	{
+		std::vector<FYardRect>().swap(Jobs[JobsKept].Prints);
+	}
+	for (; MovesKept < Moves.size() && Moves[MovesKept].TFree < T; ++MovesKept)
+	{
+		std::vector<FYardRect>().swap(Moves[MovesKept].Prints);
+	}
 }
 
 // ---------------------------------------------------------------- 일정 짜기
 
+// 같은 차로의 앞뒤 차와 간격이 벌어지고, 맞은편 차로를 건널 때 셔틀과 마주치지 않는 가장 이른 출발 시각
+double FYardFlow::ClearDeparture(const FSource& Src, int Hub, int Bay, double Depart) const
+{
+	const FCrossing* Entry = Hubs[static_cast<size_t>(Hub)].Cross >= 0 ? &Crossings[static_cast<size_t>(Hubs[static_cast<size_t>(Hub)].Cross)] : nullptr;
+	const double EntryT = Entry ? TimeToReach(Src.Drive[static_cast<size_t>(Bay)].Nearest(Entry->X, Entry->Y), DriveSpeed, DriveAccel) : 0.0;
+	const double MergeT = TimeToReach(CarToMerge, DriveSpeed, DriveAccel);
+	for (int Try = 0; Try < 500; ++Try)
+	{
+		double Hold = Clearance(Passes, Depart + Src.ToRef, Headway);
+		if (Src.bDrivers)
+		{
+			Hold = std::max(Hold, Clearance(MergeTimes, Depart + MergeT, Headway));
+		}
+		if (Src.Cross >= 0)
+		{
+			Hold = std::max(Hold, Clearance(Crossings[static_cast<size_t>(Src.Cross)].Shuttles, Depart + Src.CrossT, CrossGap));
+		}
+		if (Entry)
+		{
+			Hold = std::max(Hold, Clearance(Entry->Shuttles, Depart + EntryT, CrossGap));
+		}
+		if (Hold <= 0.0)
+		{
+			break;
+		}
+		Depart += Hold;
+	}
+	return Depart;
+}
+
 bool FYardFlow::Dispatch(const FParkingRequest& Request, double TOff, IParkingPlanner* Planner, std::vector<FYardEvent>& Events)
 {
-	if (!bReady || (!Jobs.empty() && Request.Sequence != Jobs.back().Sequence + 1))
+	if (!bReady || Request.Source < 0 || Request.Source >= NumSources() || JobIndex.count(Request.Sequence))
 	{
 		return false;
 	}
-	if (Jobs.empty())
+	const FSource& Src = Sources[static_cast<size_t>(Request.Source)];
+	const bool bDriven = Src.bDrivers;
+	// 작업자와 셔틀 자리는 순번으로 나눈다. 그래서 작업자가 모는 차는 순번이 하나씩 늘어야 한다
+	if (bDriven && !EvJobs.empty() && Request.Sequence != Jobs[static_cast<size_t>(EvJobs.back())].Sequence + 1)
+	{
+		return false;
+	}
+	if (bDriven && EvJobs.empty())
 	{
 		FirstSequence = Request.Sequence;
 	}
+	Forget(TOff - 600.0);
+
 	FJob Job;
 	Job.Sequence = Request.Sequence;
-	Job.Bay = static_cast<int>(Mod(Request.Sequence, static_cast<long long>(Bays.size())));
-	Job.Driver = static_cast<int>(Mod(Request.Sequence, static_cast<long long>(DriverCount)));
-	Job.Trip = FloorDiv(Request.Sequence, static_cast<long long>(Seats));
+	Job.Source = Request.Source;
 	Job.TOff = TOff;
-	Job.TDepart = TOff + BoardTime;
-	Job.TArrive = Job.TDepart + TravelTime(Drive[static_cast<size_t>(Job.Bay)].Length(), DriveSpeed, DriveAccel);
-	if (Job.TArrive < BayFree[static_cast<size_t>(Job.Bay)])
-	{
-		++Late;                                             // 앞차가 아직 인계 자리에 있다
-	}
 
 	FParkingRequest Ask = Request;
-	Ask.TArrive = Job.TArrive;
+	Ask.TArrive = TOff + Src.Board + TravelTime(Src.Drive[0].Length(), DriveSpeed, DriveAccel);
 	int Slot = Planner ? Planner->ChooseSlot(Ask, *this) : -1;
 	if (!CanPark(Slot))
 	{
-		Slot = DefaultSlot();
+		Slot = DefaultSlot(Request.Source, TOff);
 	}
 	Job.Slot = Slot;
+	const int HubIndex = Slot >= 0 ? Lots[static_cast<size_t>(Columns[static_cast<size_t>(Access[static_cast<size_t>(Slot)].Column)].Lot)].Hub : 0;
+	FHub& Hub = Hubs[static_cast<size_t>(HubIndex)];
 
-	const FVec3& Bay = Bays[static_cast<size_t>(Job.Bay)];
-	const size_t Spot = static_cast<size_t>(Job.Driver);
-	Job.ToCar.P = {Standby[Spot * 2], Standby[Spot * 2 + 1], Standby[Spot * 2], AisleOut, BoardAt[0], AisleOut, BoardAt[0], BoardAt[1]};
-	Job.ToCar.Speed = WalkSpeed;
-	Job.ToCar.T0 = TOff + 1.0 - Job.ToCar.Length() / WalkSpeed;
-	const size_t Seat = static_cast<size_t>(Mod(Request.Sequence, static_cast<long long>(Seats)));
-	const double AX = Bay.X + Alight[0], AY = Bay.Y + Alight[1];
-	Job.ToWait.P = {AX, AY, WalkX, AY + 0.5, WalkX, Wait[Seat * 2 + 1], Wait[Seat * 2], Wait[Seat * 2 + 1]};
-	Job.ToWait.Speed = WalkSpeed;
-	Job.ToWait.T0 = Job.TArrive + 3.0;
-
+	// 그 구역의 인계 자리 가운데 가장 일찍 설 수 있는 자리로 간다. 자리가 비는 때에 맞춰, 차로의 앞뒤 차와 간격을 두고 출발한다.
+	// 먼 공장의 차가 먼저 잡아 둔 자리라도 그 차가 닿기 전에 비울 수 있으면 가까운 공장의 차가 먼저 쓴다.
+	// 로봇이 늦어 다음 차가 닿기 전에 못 비우면 그 차 뒤로 미뤄서 다시 짠다
 	if (Slot >= 0)
 	{
 		Held[static_cast<size_t>(Slot)] = Job.Sequence;
-		PlanRobot(Job);
 	}
-	else
+	const double Ready = TOff + Src.Board;
+	std::vector<int> Mine;
+	std::vector<double> Floor;
+	for (int B = Hub.FirstBay; B < Hub.FirstBay + Hub.NumBays; ++B)
 	{
-		++Late;                                             // 세울 칸이 없다. 인계 자리에서 치운 것으로 본다
-		Job.TLift = Job.TDrop = Job.TStart = Job.TFree = Job.TArrive + 30.0;
+		if ((BayEv[static_cast<size_t>(B)] != 0) == bDriven)
+		{
+			std::vector<std::pair<double, double>>& Use = BayUse[static_cast<size_t>(B)];
+			Use.erase(std::remove_if(Use.begin(), Use.end(), [TOff](const std::pair<double, double>& U) { return U.second < TOff; }), Use.end());
+			Mine.push_back(B);
+			Floor.push_back(Ready + TravelTime(Src.Drive[static_cast<size_t>(B)].Length(), DriveSpeed, DriveAccel));
+		}
 	}
-	BayFree[static_cast<size_t>(Job.Bay)] = Job.TLift + GripTime + 6.0;
+	if (Mine.empty())
+	{
+		return false;
+	}
+	bool bPlaced = false;
+	double BayEnd = 0.0;
+	for (int Try = 0; Try < 16 && !bPlaced; ++Try)
+	{
+		size_t Best = 0;
+		double BestAt = Never;
+		for (size_t I = 0; I < Mine.size(); ++I)
+		{
+			const double At = FreeFrom(BayUse[static_cast<size_t>(Mine[I])], Floor[I], BayNeed);
+			if (At < BestAt)
+			{
+				Best = I;
+				BestAt = At;
+			}
+		}
+		Job.Bay = Mine[Best];
+		const double DriveT = TravelTime(Src.Drive[static_cast<size_t>(Job.Bay)].Length(), DriveSpeed, DriveAccel);
+		Job.TDepart = ClearDeparture(Src, HubIndex, Job.Bay, BestAt - DriveT);
+		Job.TArrive = Job.TDepart + DriveT;
+		if (Slot >= 0)
+		{
+			PlanRobot(Job);
+		}
+		else
+		{
+			Job.TLift = Job.TDrop = Job.TStart = Job.TFree = Job.TArrive + 30.0;    // 세울 칸이 없다. 인계 자리에서 치운 것으로 본다
+		}
+		BayEnd = Job.TLift + GripTime + 6.0;
+		const double Blocked = BlockedUntil(BayUse[static_cast<size_t>(Job.Bay)], Job.TArrive, BayEnd);
+		bPlaced = Blocked == -Never;
+		Floor[Best] = std::max(Blocked, Floor[Best] + 1.0);
+	}
+	{
+		std::vector<std::pair<double, double>>& Use = BayUse[static_cast<size_t>(Job.Bay)];
+		const std::pair<double, double> Mark(Job.TArrive, BayEnd);
+		Use.insert(std::upper_bound(Use.begin(), Use.end(), Mark), Mark);
+	}
+	const FRoadPath& Path = Src.Drive[static_cast<size_t>(Job.Bay)];
+	if (!bPlaced || Slot < 0 || !Job.bClear)
+	{
+		++Late;                                             // 인계 자리가 겹치거나, 세울 칸이 없거나, 로봇이 비켜 갈 틈을 찾지 못했다
+	}
+	if (Job.TDepart - Ready > (bDriven ? std::max(TaktSec - Src.Board - 10.0, 0.0) : std::max(Src.Takt, 60.0)))
+	{
+		++Late;                                             // 다음 차가 나올 때까지 출구를 비우지 못했다
+	}
+	if (Slot >= 0)
+	{
+		const int Column = Access[static_cast<size_t>(Slot)].Column;
+		PairFree[static_cast<size_t>(Job.Pair)] = Job.TFree + 1.0;
+		ColumnBusy[static_cast<size_t>(Column)] = std::max(ColumnBusy[static_cast<size_t>(Column)], Job.TExit);
+		if (HubIndex == LoadHub)
+		{
+			ParkTime += Job.TFree - Job.TStart;
+			++ParkCount;
+		}
+	}
+	InsertSorted(Passes, Job.TDepart + Src.ToRef);
+	if (Src.Cross >= 0)
+	{
+		InsertSorted(Crossings[static_cast<size_t>(Src.Cross)].Times, Job.TDepart + Src.CrossT);
+	}
+	if (Hub.Cross >= 0)
+	{
+		FCrossing& Entry = Crossings[static_cast<size_t>(Hub.Cross)];
+		InsertSorted(Entry.Times, Job.TDepart + TimeToReach(Path.Nearest(Entry.X, Entry.Y), DriveSpeed, DriveAccel));
+	}
+
+	const FVec3& Bay = Bays[static_cast<size_t>(Job.Bay)];
+	const size_t Seat = static_cast<size_t>(Mod(Request.Sequence, static_cast<long long>(Seats)));
+	if (bDriven)
+	{
+		Job.Driver = static_cast<int>(Mod(Request.Sequence, static_cast<long long>(DriverCount)));
+		Job.Trip = FloorDiv(Request.Sequence, static_cast<long long>(Seats));
+		Job.bRide = !Hub.bLeave;
+		const size_t Spot = static_cast<size_t>(Job.Driver);
+		Job.ToCar.P = {Standby[Spot * 2], Standby[Spot * 2 + 1], Standby[Spot * 2], AisleOut, BoardAt[0], AisleOut, BoardAt[0], BoardAt[1]};
+		Job.ToCar.Speed = WalkSpeed;
+		Job.ToCar.T0 = TOff + 1.0 - Job.ToCar.Length() / WalkSpeed;
+		// 걸어 나오는 길에서 셔틀에서 내려 돌아오는 작업자와 마주치면 조금 일찍 나와 차가 설 자리 옆에서 기다린다
+		for (int Try = 0; Try < 12; ++Try)
+		{
+			bool bMeet = false;
+			for (size_t I = EvJobs.size(); I-- > 0 && EvJobs.size() - I <= static_cast<size_t>(8 * Seats) && !bMeet;)
+			{
+				const FJob& Other = Jobs[static_cast<size_t>(EvJobs[I])];
+				const std::map<long long, FTrip>::const_iterator Trip = Trips.find(Other.Trip);
+				if (Trip == Trips.end() || !Trip->second.bPlanned)
+				{
+					continue;
+				}
+				const FWalk Back = WalkBack(Other, Trip->second);
+				FYardDriverState Me, Them;
+				for (double T = std::max(Back.T0, Job.ToCar.T0); T <= std::min(Back.End(), TOff + 1.0) && !bMeet; T += 0.25)
+				{
+					Job.ToCar.At(T, Me);
+					Back.At(T, Them);
+					bMeet = std::fabs(Me.X - Them.X) < 0.9 && std::fabs(Me.Y - Them.Y) < 0.9;
+				}
+			}
+			if (!bMeet)
+			{
+				break;
+			}
+			Job.ToCar.T0 -= 2.0;
+		}
+		const double AX = Bay.X + Alight[0], AY = Bay.Y + Alight[1];
+		if (Job.bRide)
+		{
+			Job.ToWait.P = {AX, AY, WalkX, AY + 0.5, WalkX, Wait[Seat * 2 + 1], Wait[Seat * 2], Wait[Seat * 2 + 1]};
+		}
+		else
+		{
+			Job.ToWait.P = {AX, AY, Hub.Leave[0], Hub.Leave[1]};    // 정류장이 없는 구역에서는 걸어 나가서 같은 셔틀 편으로 돌아온 것으로 친다
+		}
+		Job.ToWait.Speed = WalkSpeed;
+		Job.ToWait.T0 = Job.TArrive + 3.0;
+	}
 
 	FYardEvent E;
 	E.Sequence = Job.Sequence;
@@ -763,25 +1293,35 @@ bool FYardFlow::Dispatch(const FParkingRequest& Request, double TOff, IParkingPl
 	}
 
 	const int Index = static_cast<int>(Jobs.size());
+	JobIndex[Job.Sequence] = Index;
 	if (Slot >= 0)
 	{
 		PairJobs[static_cast<size_t>(Job.Pair)].push_back(Index);
 	}
-	const std::vector<int>& Mine = DriverJobs[static_cast<size_t>(Job.Driver)];
-	if (!Mine.empty())
+	if (bDriven)
 	{
-		// 이 작업자가 앞차를 몰고 가서 돌아와 있어야 한다
-		const FJob& Prev = Jobs[static_cast<size_t>(Mine.back())];
-		const std::map<long long, FTrip>::const_iterator Trip = Trips.find(Prev.Trip);
-		if (Trip == Trips.end() || !Trip->second.bPlanned || WalkBack(Prev, Trip->second).End() + 5.0 > Job.ToCar.T0)
+		const std::vector<int>& Before = DriverJobs[static_cast<size_t>(Job.Driver)];
+		if (!Before.empty())
 		{
-			++Late;
+			// 이 작업자가 앞차를 몰고 가서 돌아와 있어야 한다
+			const FJob& Prev = Jobs[static_cast<size_t>(Before.back())];
+			const std::map<long long, FTrip>::const_iterator Trip = Trips.find(Prev.Trip);
+			if (Trip == Trips.end() || !Trip->second.bPlanned || WalkBack(Prev, Trip->second).End() + 5.0 > Job.ToCar.T0)
+			{
+				++Late;
+			}
 		}
+		DriverJobs[static_cast<size_t>(Job.Driver)].push_back(Index);
+		EvJobs.push_back(Index);
 	}
-	DriverJobs[static_cast<size_t>(Job.Driver)].push_back(Index);
+	Hub.Recent.push_back(TOff);
+	if (Hub.Recent.size() > 24)
+	{
+		Hub.Recent.erase(Hub.Recent.begin());
+	}
 	MaxSpan = std::max(MaxSpan, std::max(Job.TFree, Job.TDrop) - Job.TOff + 5.0);
 	Jobs.push_back(std::move(Job));
-	if (Seat + 1 == static_cast<size_t>(Seats))
+	if (bDriven && Seat + 1 == static_cast<size_t>(Seats))
 	{
 		PlanTrip(Jobs.back().Trip);
 	}
@@ -793,27 +1333,32 @@ bool FYardFlow::PlanRobot(FJob& Job)
 	const FYardSlot& Slot = (*SlotList)[static_cast<size_t>(Job.Slot)];
 	const FAccess& A = Access[static_cast<size_t>(Job.Slot)];
 	const FColumn& Col = Columns[static_cast<size_t>(A.Column)];
+	const FLot& Lot = Lots[static_cast<size_t>(Col.Lot)];
+	const FHub& Hub = Hubs[static_cast<size_t>(Lot.Hub)];
 	// 그 칸은 방금 이 차 몫으로 잡았으니, 들어가는 쪽은 다른 칸만 보고 정한다
 	const bool bNorth = Reach(Job.Slot, A.bFromNorth) ? A.bFromNorth : !A.bFromNorth;
-	const double AisleY = bNorth ? Col.NorthAisle : Col.SouthAisle;
+	const double Aisle = bNorth ? Col.NorthAisle : Col.SouthAisle;
 
-	// 선적하는 동안에는 앞 번호의 조만 주차를 맡는다
-	Job.Pair = 0;
-	for (size_t P = 1; P < (Queue.empty() ? PairFree.size() : static_cast<size_t>(ParkingPairs())); ++P)
+	// 그 구역의 조 가운데 가장 먼저 비는 조. 선적하는 동안에는 앞 번호의 조만 주차를 맡는다
+	const int Count = !Queue.empty() && Lot.Hub == LoadHub ? std::min(Hub.NumPairs, ParkingPairs()) : Hub.NumPairs;
+	Job.Pair = Hub.FirstPair;
+	for (int P = Hub.FirstPair + 1; P < Hub.FirstPair + Count; ++P)
 	{
-		if (PairFree[P] < PairFree[static_cast<size_t>(Job.Pair)])
+		if (PairFree[static_cast<size_t>(P)] < PairFree[static_cast<size_t>(Job.Pair)])
 		{
-			Job.Pair = static_cast<int>(P);
+			Job.Pair = P;
 		}
 	}
 	const FVec3& Home = Homes[static_cast<size_t>(Job.Pair)];
 	const FVec3& Bay = Bays[static_cast<size_t>(Job.Bay)];
 
 	// 시각 0 에서 시작하는 동선. 곧게 가는 구간과 제자리 회전만 쓴다.
+	// 인계 자리 줄에 있는 대기 자리에서는 그 옆 길로, 세로 통로 건너편의 대기 자리에서는 세로 통로로 인계 자리 앞까지 간다
+	const double ViaX = Home.X > Hub.CorridorNorth ? Hub.CorridorSouth : Hub.ServiceX;
 	FTrack R(Job.Keys, Home.X, Home.Y);
-	R.Move(ServiceX, Home.Y, RobotEmpty);
+	R.Move(ViaX, Home.Y, RobotEmpty);
 	R.Spin(Bay.Y > Home.Y ? 90.0 : -90.0, TurnEmpty);
-	R.Move(ServiceX, Bay.Y, RobotEmpty);
+	R.Move(ViaX, Bay.Y, RobotEmpty);
 	R.Spin(0.0, TurnEmpty);
 	R.Move(Bay.X, Bay.Y, RobotUnder);
 	const double TUnder = R.Now.T;
@@ -821,44 +1366,91 @@ bool FYardFlow::PlanRobot(FJob& Job)
 	const double TLift = R.Now.T;
 	R.Hold(LiftTime, 1.0, 1.0);
 
-	const bool bUp = AisleY > Bay.Y;
-	const double OutX = bUp ? CorridorNorth : CorridorSouth;
-	const double LaneY = AisleY - Lane;                    // 통로에서는 동쪽으로 가는 차로가 남쪽이다
-	R.Move(OutX, Bay.Y, RobotSpeed);
-	R.Spin(bUp ? 90.0 : -90.0, TurnTime);
-	R.Move(OutX, LaneY, RobotSpeed);
-	R.Spin(0.0, TurnTime);
-	const double NearX = std::max(Slot.X - 6.0, OutX + 0.5);
-	R.Move(NearX, LaneY, RobotSpeed);
-	R.Move(Slot.X, AisleY, RobotSpeed);
-	R.Spin(Slot.Yaw, TurnTime);
-	const double TEnter = R.Now.T;
-	R.Move(Slot.X, Slot.Y, RobotSlot);
-	R.Hold(LiftTime, 1.0, 0.0);
-	const double TDrop = R.Now.T;
-	R.Hold(GripTime, 0.0, 0.0);
+	double TEnter = 0.0, TDrop = 0.0, TExit = 0.0, TLeave = 0.0;
+	if (!Lot.bRoad)
+	{
+		// 인계 구역 옆 주차장: 세로 통로로 그 띠의 통로까지 가서 동쪽으로 들어간다
+		const bool bUp = Aisle > Bay.Y;
+		const double OutX = bUp ? Hub.CorridorNorth : Hub.CorridorSouth;
+		const double LaneY = Aisle - Lane;                  // 통로에서는 동쪽으로 가는 차로가 남쪽이다
+		R.Move(OutX, Bay.Y, RobotSpeed);
+		R.Spin(bUp ? 90.0 : -90.0, TurnTime);
+		R.Move(OutX, LaneY, RobotSpeed);
+		R.Spin(0.0, TurnTime);
+		const double NearX = std::max(Slot.X - 6.0, OutX + 0.5);
+		R.Move(NearX, LaneY, RobotSpeed);
+		R.Move(Slot.X, Aisle, RobotSpeed);
+		R.Spin(Slot.Yaw, TurnTime);
+		TEnter = R.Now.T;
+		R.Move(Slot.X, Slot.Y, RobotSlot);
+		R.Hold(LiftTime, 1.0, 0.0);
+		TDrop = R.Now.T;
+		R.Hold(GripTime, 0.0, 0.0);
+		TLeave = R.Now.T;
 
-	const bool bDown = AisleY > Home.Y;
-	const double BackX = bDown ? CorridorSouth : CorridorNorth;
-	R.Move(Slot.X, AisleY, RobotSlot * 1.5);
-	const double TExit = R.Now.T;
-	R.Spin(0.0, TurnEmpty);
-	R.Move(NearX, AisleY + Lane, RobotEmpty);
-	R.Move(BackX, AisleY + Lane, RobotEmpty);
-	R.Spin(bDown ? -90.0 : 90.0, TurnEmpty);
-	R.Move(BackX, Home.Y, RobotEmpty);
-	R.Spin(0.0, TurnEmpty);
+		const bool bDown = Aisle > Home.Y;
+		const double BackX = bDown ? Hub.CorridorSouth : Hub.CorridorNorth;
+		R.Move(Slot.X, Aisle, RobotSlot * 1.5);
+		TExit = R.Now.T;
+		R.Spin(0.0, TurnEmpty);
+		R.Move(NearX, Aisle + Lane, RobotEmpty);
+		R.Move(BackX, Aisle + Lane, RobotEmpty);
+		R.Spin(bDown ? -90.0 : 90.0, TurnEmpty);
+		R.Move(BackX, Home.Y, RobotEmpty);
+		R.Spin(0.0, TurnEmpty);
+	}
+	else
+	{
+		// 건너편 주차장: 선적 도로를 따라가다 통로에서 열 앞까지 가고, 돌아오는 차로로 돌아온다
+		const int SideIndex = Col.U >= RoadSplit ? 0 : 1;
+		const FRoadSide& Side = RoadSide[SideIndex];
+		const FShip& Ship = LoadShips[static_cast<size_t>(Side.Ship)];
+		const double Dir = SideIndex == 0 ? 1.0 : -1.0;
+		const double Ahead = (Col.U - Side.InU0) * Dir - 6.0;  // 통로에 들어선 곳에서 열 앞 6 m 까지
+		double X = 0.0, Y = 0.0, AX = 0.0, AY = 0.0;
+		Lot.World(Col.U, Aisle, AX, AY);
+		R.Move(Hub.CorridorSouth, Bay.Y, RobotSpeed);
+		R.Spin(-90.0, TurnTime);
+		R.FollowPart(Ship.In, 0.0, Side.InS0 + std::min(std::max(Ahead, 0.0), Side.InS1 - Side.InS0), RobotSpeed, TurnTime);
+		R.Level(false);
+		if (Ahead > Side.InS1 - Side.InS0)                   // 배로 꺾이는 곳을 지나 통로를 더 간다
+		{
+			Lot.World(Col.U - 6.0 * Dir, RoadAisle - Dir * RoadLane, X, Y);
+			R.Move(X, Y, RobotSpeed);
+		}
+		R.Move(AX, AY, RobotSpeed);
+		R.Spin(R.Now.Yaw + WrapDeg(Slot.Yaw - R.Now.Yaw), TurnTime);
+		TEnter = R.Now.T;
+		R.Move(Slot.X, Slot.Y, RobotSlot);
+		R.Hold(LiftTime, 1.0, 0.0);
+		TDrop = R.Now.T;
+		R.Hold(GripTime, 0.0, 0.0);
+		TLeave = R.Now.T;
+
+		R.Move(AX, AY, RobotSlot * 1.5);
+		TExit = R.Now.T;
+		R.Spin(R.Now.Yaw + WrapDeg(Lot.Yaw + (Dir > 0.0 ? 180.0 : 0.0) - R.Now.Yaw), TurnEmpty);
+		const double Join = (Side.OutU0 - (Col.U - 6.0 * Dir)) * Dir;      // 돌아오는 차로가 통로에 들어선 곳에서 잰 거리
+		if (Join < 0.0)
+		{
+			Lot.World(Col.U - 6.0 * Dir, RoadAisle + Dir * RoadLane, X, Y);
+			R.Move(X, Y, RobotEmpty);
+		}
+		R.FollowPart(Ship.Out, Side.OutS0 + std::min(std::max(Join, 0.0), Side.OutS1 - Side.OutS0), Ship.Out.Length(), RobotEmpty, TurnEmpty);
+		R.Level(false);
+		R.Move(Hub.CorridorNorth, Home.Y, RobotEmpty);
+		R.Spin(R.Now.Yaw + WrapDeg(0.0 - R.Now.Yaw), TurnEmpty);
+	}
 	R.Move(Home.X, Home.Y, RobotEmpty);
 
-	// 한 열에는 한 조씩, 일정을 짠 순서대로 들어간다. 그래야 먼저 정한 일이 끝난 모습을 보고 고른 칸이 맞는다
-	double& Busy = ColumnBusy[static_cast<size_t>(A.Column)];
-	const double Earliest = std::max(std::max(PairFree[static_cast<size_t>(Job.Pair)], Job.TArrive + 4.0 - TUnder), Busy + 1.0 - TEnter);
-	const bool bClear = Settle(Job, Earliest, TLift, TDrop, R.Now.T);
-	PairFree[static_cast<size_t>(Job.Pair)] = Job.TFree + 1.0;
-	Busy = std::max(Busy, Job.TStart + TExit);
-	ParkTime += Job.TFree - Job.TStart;
-	++ParkCount;
-	return bClear;
+	// 한 열에는 한 조씩, 일정을 짠 순서대로 들어간다. 그래야 먼저 정한 일이 끝난 모습을 보고 고른 칸이 맞는다.
+	// 여기서는 Job 에만 적는다. 로봇과 열을 잡아 두는 일은 이 일정을 쓰기로 한 뒤에 Dispatch 가 한다
+	// 인계 자리의 차 밑과 칸 안에서는 길이 빌 때까지 서서 기다릴 수 있다
+	const double Cut[2] = {TUnder, TLeave};
+	const double MinShift[3] = {std::max(PairFree[static_cast<size_t>(Job.Pair)], Job.TArrive + 4.0 - TUnder), ColumnBusy[static_cast<size_t>(A.Column)] + 1.0 - TEnter, -Never};
+	Job.bClear = Settle(Job, Cut, MinShift, TLift, TDrop, R.Now.T);
+	Job.TExit = Job.Shift[2] + TExit;
+	return Job.bClear;
 }
 
 FYardFlow::FTrack::FTrack(std::vector<FKey>& Keys, double X, double Y) : K(Keys)
@@ -917,32 +1509,46 @@ void FYardFlow::FTrack::Hold(double Seconds, double Arm, double Lift)
 	K.push_back(Now);
 }
 
-void FYardFlow::FTrack::Follow(const FRoadPath& Path, double Speed, double Quarter)
+void FYardFlow::FTrack::FollowPart(const FRoadPath& Path, double S0, double S1, double Speed, double Quarter)
 {
 	double X = 0.0, Y = 0.0, Z = 0.0, X1 = 0.0, Y1 = 0.0, Z1 = 0.0;
-	Path.Get(0, X, Y, Z);
-	Path.Get(1, X1, Y1, Z1);
+	Path.Point(S0, X, Y, Z);
+	Path.Point(std::min(S0 + 0.5, Path.Length()), X1, Y1, Z1);
 	Move(X, Y, Speed);
 	Level(true, Z);
 	K.back().Z = Z;
 	K.back().bZ = true;
 	Spin(std::atan2(Y1 - Y, X1 - X) * 180.0 / Pi, Quarter);
 	Now.bEase = false;                                      // 길 위에서는 멈추지 않고 간다
-	for (size_t I = 1; I < Path.Num(); ++I)
+	const auto Step = [this, Speed](double PX, double PY, double PZ)
 	{
-		Path.Get(I, X, Y, Z);
-		const double D = std::hypot(X - Now.X, Y - Now.Y);
+		const double D = std::hypot(PX - Now.X, PY - Now.Y);
 		if (D < 1e-6)
+		{
+			return;
+		}
+		Now.Yaw += WrapDeg(std::atan2(PY - Now.Y, PX - Now.X) * 180.0 / Pi - Now.Yaw);
+		Now.T += D / Speed;
+		Now.X = PX;
+		Now.Y = PY;
+		Now.Z = PZ;
+		K.push_back(Now);
+	};
+	for (size_t I = 0; I < Path.Num(); ++I)
+	{
+		if (Path.ArcOf(I) <= S0 + 1e-6)
 		{
 			continue;
 		}
-		Now.Yaw += WrapDeg(std::atan2(Y - Now.Y, X - Now.X) * 180.0 / Pi - Now.Yaw);
-		Now.T += D / Speed;
-		Now.X = X;
-		Now.Y = Y;
-		Now.Z = Z;
-		K.push_back(Now);
+		if (Path.ArcOf(I) >= S1 - 1e-6)
+		{
+			break;
+		}
+		Path.Get(I, X, Y, Z);
+		Step(X, Y, Z);
 	}
+	Path.Point(S1, X, Y, Z);
+	Step(X, Y, Z);
 	Now.bEase = true;
 }
 
@@ -952,8 +1558,11 @@ void FYardFlow::FTrack::Level(bool bOn, double Z)
 	Now.Z = Z;
 }
 
-// 먼저 짠 일정과 겹치지 않는 가장 이른 출발 시각을 찾아 일정을 그 시각으로 옮긴다. Job.Keys 는 시각 0 에서 시작해야 한다.
-bool FYardFlow::Settle(FJob& Job, double Earliest, double TLift, double TDrop, double Duration)
+// 동선을 세 구간으로 나눠, 구간마다 먼저 짠 일정과 겹치지 않는 가장 이른 때에 움직이도록 시각을 정한다.
+// 구간 사이에는 그 자리에 서서 기다린다. 그래서 구간이 바뀌는 곳은 다른 로봇이 지나지 않는 자리(인계 자리의 차 밑, 칸 안, 갑판의 줄)여야 한다.
+// Job.Keys 는 시각 0 에서 시작해 쉬지 않고 가는 동선. Cut 은 둘째와 셋째 구간이 시작하는 시각이고 Keys 의 한 점과 같아야 한다.
+// MinShift 는 구간마다 Keys 의 시각에 더할 값의 아래 끝. TLift 와 TDrop 은 둘째 구간에 있어야 한다.
+bool FYardFlow::Settle(FJob& Job, const double Cut[2], const double MinShift[3], double TLift, double TDrop, double Duration)
 {
 	const double Step = 0.25;
 	const int Samples = static_cast<int>(Duration / Step) + 1;
@@ -966,64 +1575,84 @@ bool FYardFlow::Settle(FJob& Job, double Earliest, double TLift, double TDrop, d
 	{
 		Footprint(Job, I * Step, Mine[static_cast<size_t>(I)]);
 	}
-	double Start = std::ceil(Earliest / Step) * Step;      // 시각을 격자에 맞춰 두면 먼저 짠 일정과 같은 순간끼리 견준다
-	const auto Hits = [this, &Mine, &Start, Step, Samples, Duration](const FJob& Other)
+	const double Edge[4] = {0.0, Cut[0], Cut[1], Duration};
+	bool bClear = true;
+	double Shift = -Never;
+	for (int Leg = 0; Leg < 3; ++Leg)
 	{
-		if (Other.Keys.empty() || Other.TFree < Start || Other.TStart > Start + Duration)
+		const int I0 = static_cast<int>(std::ceil(Edge[Leg] / Step - 1e-9));
+		const int I1 = std::min(Samples - 1, static_cast<int>(std::floor(Edge[Leg + 1] / Step + 1e-9)));
+		Shift = std::ceil(std::max(Shift, MinShift[Leg]) / Step) * Step;       // 시각을 격자에 맞춰 두면 먼저 짠 일정과 같은 순간끼리 견준다
+		const auto Hits = [&Mine, &Shift, Step, I0, I1](const FJob& Other)
 		{
+			if (Other.Prints.empty() || Other.TFree < Shift + I0 * Step || Other.TStart > Shift + I1 * Step)
+			{
+				return false;
+			}
+			const int Off = static_cast<int>(std::llround((Shift - Other.TStart) / Step));        // 내 I 번째 순간이 상대의 I + Off 번째
+			const int A = std::max(I0, -Off), B = std::min(I1, static_cast<int>(Other.Prints.size()) - 1 - Off);
+			for (int I = A; I <= B; ++I)
+			{
+				if (Overlap(Mine[static_cast<size_t>(I)], Other.Prints[static_cast<size_t>(I + Off)]))
+				{
+					return true;
+				}
+			}
 			return false;
-		}
-		const int I0 = std::max(0, static_cast<int>((Other.TStart - Start) / Step));
-		const int I1 = std::min(Samples - 1, static_cast<int>((Other.TFree - Start) / Step) + 1);
-		FYardRect Rect;
-		for (int I = I0; I <= I1; ++I)
+		};
+		bool bFree = false;
+		for (int Try = 0; Try < 600 && !bFree; ++Try)
 		{
-			if (Footprint(Other, Start + I * Step, Rect) && Overlap(Mine[static_cast<size_t>(I)], Rect))
+			bFree = true;
+			for (size_t J = Jobs.size(); J-- > JobsKept && bFree;)
 			{
-				return true;
+				bFree = !Hits(Jobs[J]);
+			}
+			for (size_t J = Moves.size(); J-- > MovesKept && bFree;)
+			{
+				if (MoveEnd[J] < Shift + I0 * Step)             // 이보다 먼저 짠 일은 모두 끝나 있다
+				{
+					break;
+				}
+				bFree = !Hits(Moves[J]);
+			}
+			if (!bFree)
+			{
+				Shift += 1.5;
 			}
 		}
-		return false;
-	};
-	bool bClear = false;
-	for (int Try = 0; Try < 600 && !bClear; ++Try)
+		bClear = bClear && bFree;
+		Job.Shift[Leg] = Shift;
+	}
+
+	// 구간마다 시각을 옮기고, 기다린 곳에는 서 있는 점을 끼운다
+	std::vector<FKey> Keys;
+	Keys.reserve(Job.Keys.size() + 2);
+	int Leg = 0;
+	for (FKey Key : Job.Keys)
 	{
-		bClear = true;
-		for (size_t J = Jobs.size(); J-- > 0 && bClear;)
+		while (Leg < 2 && Key.T > Edge[Leg + 1] + 1e-9)
 		{
-			const FJob& Other = Jobs[J];
-			if (Other.TOff < Start - 2.0 * MaxSpan - 600.0)
+			++Leg;
+			if (Job.Shift[Leg] > Job.Shift[Leg - 1] + 1e-9 && !Keys.empty())
 			{
-				break;
+				Keys.push_back(Keys.back());
+				Keys.back().T = Edge[Leg] + Job.Shift[Leg];
 			}
-			bClear = !Hits(Other);
 		}
-		for (size_t J = Moves.size(); J-- > 0 && bClear;)
-		{
-			const FJob& Other = Moves[J];
-			if (MoveEnd[J] < Start)                           // 이보다 먼저 짠 일은 모두 끝나 있다
-			{
-				break;
-			}
-			bClear = !Hits(Other);
-		}
-		if (!bClear)
-		{
-			Start += 1.5;
-		}
+		Key.T += Job.Shift[Leg];
+		Keys.push_back(Key);
 	}
-	if (!bClear)
+	Job.Keys.swap(Keys);
+	Job.TStart = Job.Shift[0];
+	Job.TLift = TLift + Job.Shift[1];
+	Job.TDrop = TDrop + Job.Shift[1];
+	Job.TFree = Duration + Job.Shift[2];
+	Job.Prints.assign(static_cast<size_t>((Job.TFree - Job.TStart) / Step) + 1, FYardRect());
+	for (size_t I = 0; I < Job.Prints.size(); ++I)
 	{
-		++Late;
+		Footprint(Job, std::min(Job.TStart + static_cast<double>(I) * Step, Job.TFree), Job.Prints[I]);
 	}
-	for (FKey& Key : Job.Keys)
-	{
-		Key.T += Start;
-	}
-	Job.TStart = Start;
-	Job.TLift = Start + TLift;
-	Job.TDrop = Start + TDrop;
-	Job.TFree = Start + Duration;
 	return bClear;
 }
 
@@ -1035,12 +1664,15 @@ const FYardFlow::FStay* FYardFlow::StayOf(long long Sequence) const
 	return Found == StayIndex.end() ? nullptr : &Stays[static_cast<size_t>(Found->second)];
 }
 
-// 생산을 따라가려면 주차에 몇 조가 필요한가. 한 대를 세우는 데 걸린 평균 시간과 택트로 어림한다. 나머지 조가 선적을 맡는다.
+// 선적 도로가 시작되는 인계 구역에서, 들어오는 차를 따라가려면 주차에 몇 조가 필요한가.
+// 한 대를 세우는 데 걸린 평균 시간과 차가 들어오는 간격으로 어림한다. 그 구역의 나머지 조가 선적을 맡는다.
 int FYardFlow::ParkingPairs() const
 {
-	const int N = static_cast<int>(Homes.size());
+	const FHub& Hub = Hubs[static_cast<size_t>(LoadHub)];
 	const double Mean = ParkCount > 0 ? ParkTime / ParkCount : 240.0;
-	return std::max(1, std::min(N - 1, static_cast<int>(std::ceil(Mean / std::max(TaktSec, 1.0) * 1.5))));
+	// 이 구역으로 차가 들어오는 간격. 공장이 여럿이라 택트보다 짧다
+	const double Every = Hub.Recent.size() >= 4 ? (Hub.Recent.back() - Hub.Recent.front()) / static_cast<double>(Hub.Recent.size() - 1) : TaktSec;
+	return std::max(1, std::min(Hub.NumPairs - 1, static_cast<int>(std::ceil(Mean / std::max(Every, 1.0) * 1.5))));
 }
 
 int FYardFlow::LoadShipIndex(const std::string& Id) const
@@ -1201,9 +1833,9 @@ int FYardFlow::StartLoading(const std::vector<FLoadCar>& Cars, double T)
 	{
 		const FStay* Stay = StayOf(Car.Sequence);
 		const bool bQueued = std::any_of(Queue.begin(), Queue.end(), [&Car](const FLoadCar& Q) { return Q.Sequence == Car.Sequence; });
-		if (!Stay || Stay->TOut < Never || Stay->TIn > T || bQueued)
+		if (!Stay || Stay->TOut < Never || Stay->TIn > T || bQueued || !CanLoadFrom(Stay->Slot))
 		{
-			continue;                                       // 칸에 서 있는 차만 싣는다
+			continue;                                       // 선적 도로에 닿는 주차장의 칸에 서 있는 차만 싣는다
 		}
 		if (Car.Ship < 0 || Car.Ship >= static_cast<int>(LoadShips.size()))
 		{
@@ -1232,7 +1864,8 @@ void FYardFlow::PumpLoading(double T, std::vector<FYardEvent>& Events)
 	const double Lead = 20.0;                               // 로봇이 비기 이만큼 전에 다음 일을 정한다
 	while (bReady && !Queue.empty())
 	{
-		const double P = std::max(LoadClock, *std::min_element(PairFree.begin() + ParkingPairs(), PairFree.end()) - Lead);
+		const FHub& Hub = Hubs[static_cast<size_t>(LoadHub)];
+		const double P = std::max(LoadClock, *std::min_element(PairFree.begin() + Hub.FirstPair + ParkingPairs(), PairFree.begin() + Hub.FirstPair + Hub.NumPairs) - Lead);
 		if (P > T)
 		{
 			break;
@@ -1334,7 +1967,7 @@ bool FYardFlow::PlanNext(double P, std::vector<FYardEvent>& Events)
 		for (const int Slot : Order)
 		{
 			const int C = Access[static_cast<size_t>(Slot)].Column;
-			if (C != Column && (Pass == 1 || Waiting[static_cast<size_t>(C)] == 0) && CanPark(Slot))
+			if (C >= 0 && C != Column && Columns[static_cast<size_t>(C)].Lot == LoadLot && (Pass == 1 || Waiting[static_cast<size_t>(C)] == 0) && CanPark(Slot))
 			{
 				To = Slot;
 				break;
@@ -1370,12 +2003,14 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 	Job.Slot = To;
 	Job.Ship = Ship;
 	Job.TOff = P;
-	Job.Pair = ParkingPairs();
-	for (size_t I = static_cast<size_t>(Job.Pair) + 1; I < PairFree.size(); ++I)
+	const FHub& Hub = Hubs[static_cast<size_t>(LoadHub)];
+	const double CorridorSouth = Hub.CorridorSouth, CorridorNorth = Hub.CorridorNorth;
+	Job.Pair = Hub.FirstPair + ParkingPairs();
+	for (int I = Job.Pair + 1; I < Hub.FirstPair + Hub.NumPairs; ++I)
 	{
-		if (PairFree[I] < PairFree[static_cast<size_t>(Job.Pair)])
+		if (PairFree[static_cast<size_t>(I)] < PairFree[static_cast<size_t>(Job.Pair)])
 		{
-			Job.Pair = static_cast<int>(I);
+			Job.Pair = I;
 		}
 	}
 	const FVec3& Home = Homes[static_cast<size_t>(Job.Pair)];
@@ -1404,7 +2039,9 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 	R.Spin(0.0, TurnTime);
 	const double TLeaveA = R.Now.T;
 
-	double Earliest = std::max(std::max(PairFree[static_cast<size_t>(Job.Pair)], P), ColumnBusy[static_cast<size_t>(ColumnA)] + 1.0 - TEnterA);
+	// 차를 집은 칸 안과 내려놓은 자리에서는 길이 빌 때까지 서서 기다릴 수 있다. First 는 칸까지 가는 구간, Earliest 는 차를 들고 가는 구간의 아래 끝
+	const double First = std::max(std::max(PairFree[static_cast<size_t>(Job.Pair)], P), ColumnBusy[static_cast<size_t>(ColumnA)] + 1.0 - TEnterA);
+	double Earliest = -Never;
 	double TDrop = 0.0, TExitB = 0.0, AisleB = AisleA;
 	int ColumnB = -1, DeckLane = -1, DeckIndex = -1;
 	double TLand = 0.0, TRouteOut = -1.0, TRouteLead = 0.0;
@@ -1491,7 +2128,7 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 			S.Rank = Rank;
 		}
 		Earliest = std::max(Earliest, S.RankDrop + 0.5 - TDrop);
-			}
+	}
 	else
 	{
 		// 다른 칸으로 옮겨 세운다
@@ -1540,12 +2177,17 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 	}
 	R.Spin(R.Now.Yaw + WrapDeg(0.0 - R.Now.Yaw), TurnEmpty);
 	R.Move(Home.X, Home.Y, RobotEmpty);
-	Settle(Job, Earliest, TLift, TDrop, R.Now.T);
+	const double Cut[2] = {TLift, TDrop + GripTime};
+	const double MinShift[3] = {First, Earliest, -Never};
+	if (!Settle(Job, Cut, MinShift, TLift, TDrop, R.Now.T))
+	{
+		++Late;
+	}
 	PairFree[static_cast<size_t>(Job.Pair)] = Job.TFree + 1.0;
 
 	// 칸을 비운다. 차가 들릴 때까지는 그 자리에 서 있다
 	Held[static_cast<size_t>(From)] = Free;
-	ColumnBusy[static_cast<size_t>(ColumnA)] = std::max(ColumnBusy[static_cast<size_t>(ColumnA)], Job.TStart + TLeaveA);
+	ColumnBusy[static_cast<size_t>(ColumnA)] = std::max(ColumnBusy[static_cast<size_t>(ColumnA)], Job.Shift[1] + TLeaveA);
 	Stays[static_cast<size_t>(StayIndex[Sequence])].TOut = Job.TLift;
 	LiftTimes.insert(std::upper_bound(LiftTimes.begin(), LiftTimes.end(), Job.TLift), Job.TLift);
 	FYardEvent E;
@@ -1556,13 +2198,13 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 	if (Kind == 1)
 	{
 		FShip& S = LoadShips[static_cast<size_t>(Ship)];
-		S.LaneBusy[static_cast<size_t>(DeckLane)] = Job.TStart + TExitB;
+		S.LaneBusy[static_cast<size_t>(DeckLane)] = Job.Shift[2] + TExitB;
 		++S.Filled[static_cast<size_t>(DeckLane)];
-		S.LastExit = std::max(S.LastExit, Job.TStart + TLand);
+		S.LastExit = std::max(S.LastExit, Job.Shift[2] + TLand);
 		if (TRouteOut >= 0.0)
 		{
 			S.RouteLead = std::min(S.RouteLead, TRouteLead);
-			S.RouteBusy = std::max(S.RouteBusy, Job.TStart + TRouteOut);
+			S.RouteBusy = std::max(S.RouteBusy, Job.Shift[2] + TRouteOut);
 		}
 		S.LastDrop = std::max(S.LastDrop, Job.TDrop);
 		Aboard.push_back({Sequence, Ship, DeckLane, DeckIndex, Job.TDrop, Never});
@@ -1583,7 +2225,7 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 		StayIndex[Sequence] = static_cast<int>(Stays.size());
 		Stays.push_back({Sequence, To, Job.TDrop, Never});
 		DropTimes.insert(std::upper_bound(DropTimes.begin(), DropTimes.end(), Job.TDrop), Job.TDrop);
-		ColumnBusy[static_cast<size_t>(ColumnB)] = std::max(ColumnBusy[static_cast<size_t>(ColumnB)], Job.TStart + TExitB);
+		ColumnBusy[static_cast<size_t>(ColumnB)] = std::max(ColumnBusy[static_cast<size_t>(ColumnB)], Job.Shift[2] + TExitB);
 		++Rehandles;
 		E.Type = EYardEvent::Unparked;
 		Events.push_back(E);
@@ -1716,27 +2358,54 @@ void FYardFlow::PlanTrip(long long Index)
 	}
 	Show = std::max(Show, Ready);
 	Board = std::max(Board, Show + 5.0);
+	// 공장으로 가는 차로를 건너는 차(공장 출구, 인계 구역 들머리)와 마주치지 않는 때에 떠난다
+	const double Boarding = 0.8 * Seats + 5.0;
+	for (int Try = 0; Try < 200; ++Try)
+	{
+		double Hold = 0.0;
+		for (const FCrossing& C : Crossings)
+		{
+			Hold = std::max(Hold, Clearance(C.Times, Board + Boarding + C.ShuttleT, CrossGap));
+		}
+		if (Hold <= 0.0)
+		{
+			break;
+		}
+		Board += Hold;
+	}
 	Trip.TReady = Ready;
 	Trip.TShow = Show;
 	Trip.TBoard = Board;
-	Trip.TDepart = Board + 0.8 * Seats + 5.0;
+	Trip.TDepart = Board + Boarding;
+	for (FCrossing& C : Crossings)
+	{
+		InsertSorted(C.Shuttles, Trip.TDepart + C.ShuttleT);
+	}
 	Trip.TFactory = Trip.TDepart + TravelTime(FactoryStop, ShuttleSpeed, ShuttleAccel);
 	Trip.TAlight = Trip.TFactory + 3.0;
 	// 회차를 마치고 나가는 차로에 들 때 완성차 사이의 빈틈 가운데로 맞춘다
+	const FJob& Last = Jobs[static_cast<size_t>(EvJobs.back())];
 	double Leave = Trip.TFactory + ShuttleDwell;
-	const double Pass = Leave + TimeToReach(MergeAt - FactoryStop, ShuttleSpeed, ShuttleAccel);
-	const double CarPass = Jobs.back().TDepart + TimeToReach(CarToMerge, DriveSpeed, DriveAccel);
-	const double Phase = Mod(Pass - CarPass, TaktSec);
+	const double ToMerge = TimeToReach(MergeAt - FactoryStop, ShuttleSpeed, ShuttleAccel);
+	const double CarPass = Last.TOff + Sources[0].Board + TimeToReach(CarToMerge, DriveSpeed, DriveAccel);
+	const double Phase = Mod(Leave + ToMerge - CarPass, TaktSec);
 	if (std::fabs(Phase - 0.5 * TaktSec) > 0.15 * TaktSec)
 	{
 		Leave += Mod(0.5 * TaktSec - Phase, TaktSec);
 	}
+	// 다른 공장의 차가 이미 잡아 둔 틈이면 한 대씩 뒤로 미룬다
+	for (int Try = 0; Try < 30 && Clearance(Passes, Leave + ShuttleToRef, Headway) > 0.0; ++Try)
+	{
+		Leave += TaktSec;
+	}
+	InsertSorted(Passes, Leave + ShuttleToRef);
+	InsertSorted(MergeTimes, Leave + ToMerge);
 	Trip.TLeave = Leave;
 	Trip.TYard = Leave + TravelTime(ShuttlePath.Length() - FactoryStop, ShuttleSpeed, ShuttleAccel);
 	Ready = Trip.TYard + 3.0;
 	Trip.bPlanned = true;
 	ShuttleTrips[static_cast<size_t>(Trip.Shuttle)].push_back(Index);
-	MaxSpan = std::max(MaxSpan, Trip.TYard - Jobs.back().TOff + TaktSec * Seats);
+	MaxSpan = std::max(MaxSpan, Trip.TYard - Last.TOff + TaktSec * Seats);
 }
 
 FYardFlow::FWalk FYardFlow::WalkBack(const FJob& Job, const FTrip& Trip) const
@@ -1822,16 +2491,22 @@ bool FYardFlow::Footprint(const FJob& Job, double T, FYardRect& Out) const
 
 void FYardFlow::CarAt(const FJob& Job, double T, FYardCarState& Out) const
 {
+	const FSource& Src = Sources[static_cast<size_t>(Job.Source)];
 	Out.Sequence = Job.Sequence;
 	Out.bVisible = true;
 	if (T < Job.TArrive)
 	{
-		const FRoadPath& Path = Drive[static_cast<size_t>(Job.Bay)];
+		if (!Src.bDrivers && T < Job.TDepart - 3.0)
+		{
+			Out.bVisible = false;                           // 아직 공장 안에 있다
+			return;
+		}
+		const FRoadPath& Path = Src.Drive[static_cast<size_t>(Job.Bay)];
 		Path.At(Travelled(T - Job.TDepart, Path.Length(), DriveSpeed, DriveAccel), Out.X, Out.Y, Out.Z, Out.Yaw);
 		Out.Phase = T < Job.TDepart ? EYardCarPhase::AtDoor : EYardCarPhase::Driving;
 		if (T < Job.TDepart)
 		{
-			Out.Yaw = Door[2];
+			Out.Yaw = Src.Door[2];
 		}
 		return;
 	}
@@ -1850,8 +2525,41 @@ void FYardFlow::CarAt(const FJob& Job, double T, FYardCarState& Out) const
 	Out.X = Key.X;
 	Out.Y = Key.Y;
 	Out.Yaw = Bay.Z + Key.Yaw;
-	Out.Z = Ground.Height(Out.X, Out.Y) + Key.Lift * LiftHeight;
+	Out.Z = (Key.bZ ? Key.Z : Ground.Height(Out.X, Out.Y)) + Key.Lift * LiftHeight;
 	Out.Phase = EYardCarPhase::Carried;
+}
+
+void FYardFlow::TargetOf(const FJob& Job, double T, FYardTarget& Out) const
+{
+	Out.Sequence = Job.Sequence;
+	Out.Slot = Job.Slot;
+	Out.bCarried = !Job.Keys.empty() && T >= Job.TLift;
+	Out.Path.clear();
+	if (!Out.bCarried)
+	{
+		return;
+	}
+	const auto Add = [this, &Out](const FKey& Key)
+	{
+		const size_t N = Out.Path.size();
+		if (N >= 3 && std::hypot(Out.Path[N - 3] - Key.X, Out.Path[N - 2] - Key.Y) < 0.05)
+		{
+			return;
+		}
+		Out.Path.push_back(Key.X);
+		Out.Path.push_back(Key.Y);
+		Out.Path.push_back(Key.bZ ? Key.Z : Ground.Height(Key.X, Key.Y));
+	};
+	FKey Here;
+	PoseOf(Job, T, Here);
+	Add(Here);
+	for (const FKey& Key : Job.Keys)
+	{
+		if (Key.T > T && Key.T <= Job.TDrop + 1e-6)
+		{
+			Add(Key);
+		}
+	}
 }
 
 double FYardFlow::ShuttleS(const FTrip& Trip, double T) const
@@ -1947,6 +2655,24 @@ void FYardFlow::DriverAt(int Driver, double T, FYardDriverState& Out) const
 	{
 		Job->ToWait.At(T, Out);
 	}
+	else if (!Job->bRide)
+	{
+		// 걸어 나간 작업자는 같은 셔틀 편이 공장에 닿을 때 다시 나타난다
+		const std::map<long long, FTrip>::const_iterator Found = Trips.find(Job->Trip);
+		if (Found == Trips.end() || !Found->second.bPlanned || T < Found->second.TAlight + 1.5 * static_cast<double>(Seat))
+		{
+			return;
+		}
+		const FWalk Back = WalkBack(*Job, Found->second);
+		if (T < Back.End())
+		{
+			Back.At(T, Out);
+		}
+		else
+		{
+			Stand(Standby[Spot * 2], Standby[Spot * 2 + 1], 90.0);
+		}
+	}
 	else
 	{
 		const std::map<long long, FTrip>::const_iterator Found = Trips.find(Job->Trip);
@@ -1991,6 +2717,7 @@ void FYardFlow::DriverAt(int Driver, double T, FYardDriverState& Out) const
 void FYardFlow::Evaluate(double T, FYardFrame& Out) const
 {
 	Out.Cars.clear();
+	Out.Targets.clear();
 	Out.Robots.assign(Homes.size() * 2, FYardRobotState());
 	Out.Shuttles.assign(static_cast<size_t>(std::max(ShuttleCount, 0)), FYardBody());
 	Out.Drivers.assign(static_cast<size_t>(std::max(DriverCount, 0)), FYardDriverState());
@@ -2014,6 +2741,15 @@ void FYardFlow::Evaluate(double T, FYardFrame& Out) const
 		{
 			Out.Cars.emplace_back();
 			CarAt(Job, T, Out.Cars.back());
+			if (!Out.Cars.back().bVisible)
+			{
+				Out.Cars.pop_back();
+			}
+			if (Job.Slot >= 0)
+			{
+				Out.Targets.emplace_back();
+				TargetOf(Job, T, Out.Targets.back());
+			}
 		}
 	}
 	for (size_t I = Moves.size(); I-- > 0;)                  // 칸에서 꺼낸 차: 옮겨 세우는 차와 배로 가는 차
@@ -2027,6 +2763,11 @@ void FYardFlow::Evaluate(double T, FYardFrame& Out) const
 		{
 			Out.Cars.emplace_back();
 			MoveCarAt(Move, T, Out.Cars.back());
+		}
+		if (Move.Kind == 2 && T >= Move.TStart && T < Move.TDrop)
+		{
+			Out.Targets.emplace_back();
+			TargetOf(Move, T, Out.Targets.back());
 		}
 	}
 	for (size_t P = 0; P < Homes.size(); ++P)
@@ -2138,10 +2879,16 @@ int FYardFlow::Check(double T0, double T1, double Step, std::string& Report) con
 		long long Id = 0, Owner = Free;                    // Owner: 같이 움직이는 차의 순번
 	};
 	static const char* Names[] = {"차", "로봇", "셔틀", "작업자", "주차된 차"};
+	const double Cell = 10.0;                              // 세워 둔 차는 칸으로 나눠 두고 가까운 것만 견준다
+	const auto CellOf = [Cell](double X, double Y)
+	{
+		return static_cast<long long>(std::floor(X / Cell)) * 1000003LL + static_cast<long long>(std::floor(Y / Cell));
+	};
 	int Bad = 0, Lines = 0;
 	FYardFrame Frame;
 	std::vector<FYardParked> Still;
 	std::vector<FItem> Items, Fixed;
+	std::unordered_map<long long, std::vector<int>> Grid;
 	int Stamp = -1;
 	for (double T = T0; T <= T1; T += Step)
 	{
@@ -2151,12 +2898,14 @@ int FYardFlow::Check(double T0, double T1, double Step, std::string& Report) con
 			Stamp = Frame.ParkedStamp;
 			Parked(T, Still);
 			Fixed.clear();
+			Grid.clear();
 			for (const FYardParked& P : Still)
 			{
 				FItem Item;
 				Item.Rect = {P.X, P.Y, P.Yaw, 2.645, 1.02, P.Z};
 				Item.Kind = 4;
 				Item.Id = P.Sequence;
+				Grid[CellOf(P.X, P.Y)].push_back(static_cast<int>(Fixed.size()));
 				Fixed.push_back(Item);
 			}
 		}
@@ -2233,11 +2982,27 @@ int FYardFlow::Check(double T0, double T1, double Step, std::string& Report) con
 					Hit(A, B);
 				}
 			}
-			for (const FItem& B : Fixed)
+			if (Grid.empty())
 			{
-				if (A.Owner != B.Id && Overlap(A.Rect, B.Rect))               // 방금 내려놓은 차 밑의 로봇은 겹친 것이 아니다
+				continue;
+			}
+			for (int DX = -1; DX <= 1; ++DX)
+			{
+				for (int DY = -1; DY <= 1; ++DY)
 				{
-					Hit(A, B);
+					const std::unordered_map<long long, std::vector<int>>::const_iterator Found = Grid.find(CellOf(A.Rect.X + DX * Cell, A.Rect.Y + DY * Cell));
+					if (Found == Grid.end())
+					{
+						continue;
+					}
+					for (const int F : Found->second)
+					{
+						const FItem& B = Fixed[static_cast<size_t>(F)];
+						if (A.Owner != B.Id && Overlap(A.Rect, B.Rect))       // 방금 내려놓은 차 밑의 로봇은 겹친 것이 아니다
+						{
+							Hit(A, B);
+						}
+					}
 				}
 			}
 		}

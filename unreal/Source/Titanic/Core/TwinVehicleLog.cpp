@@ -128,7 +128,6 @@ bool FVehicleLog::LoadYard(const JValue& Yard)
 {
 	SlotList.clear();
 	BySlotId.clear();
-	SimSlots = 0;
 	if (!Yard.IsObject())
 	{
 		return false;
@@ -148,7 +147,6 @@ bool FVehicleLog::LoadYard(const JValue& Yard)
 		for (size_t B = 0; B < Bands.Size(); ++B)
 		{
 			const JValue& Band = Bands[B];
-			const bool bSim = Band["use"].AsStr() == "sim";
 			const JValue& Cols = Band["cols"];
 			for (size_t C = 0; C < Cols.Size(); ++C)
 			{
@@ -156,18 +154,17 @@ bool FVehicleLog::LoadYard(const JValue& Yard)
 				for (int K = 0; K < Count; ++K)
 				{
 					FYardSlot Slot;
-					Slot.Zone = Zone["id"].AsStr();
+					Slot.Lot = Zone["id"].AsStr();
+					Slot.Zone = Slot.Lot + std::to_string(Cols[C][static_cast<size_t>(3)].AsInt());
 					Slot.Band = Band["id"].AsInt();
-					Slot.Column = static_cast<int>(C) + 1;
+					Slot.Column = Cols[C][static_cast<size_t>(4)].AsInt();
 					Slot.Row = K + 1;
 					char Id[48];
-					std::snprintf(Id, sizeof(Id), "%s%02d-%03d-%d", Slot.Zone.c_str(), Slot.Band, Slot.Column, Slot.Row);
+					std::snprintf(Id, sizeof(Id), "%s-%03d-%d", Slot.Zone.c_str(), Slot.Column, Slot.Row);
 					Slot.Id = Id;
 					Slot.X = Cols[C][static_cast<size_t>(0)].AsNum() + Dx * K;
 					Slot.Y = Cols[C][static_cast<size_t>(1)].AsNum() + Dy * K;
 					Slot.Yaw = Yaw;
-					Slot.bSim = bSim;
-					SimSlots += bSim ? 1 : 0;
 					BySlotId[Slot.Id] = static_cast<int>(SlotList.size());
 					SlotList.push_back(Slot);
 				}
@@ -199,9 +196,10 @@ void FVehicleLog::Add(double T, int Vehicle, EVehicleEvent Type, const std::stri
 }
 
 int FVehicleLog::Produce(long long Sequence, const std::string& Model, const std::string& ColorName, const std::string& ColorHex, double T, double X, double Y,
-	const std::string& Region, const std::string& Vin, const std::string& PlanShip)
+	const std::string& Region, const std::string& Vin, const std::string& PlanShip, const std::string& Factory)
 {
 	FVehicleRecord Record;
+	Record.Factory = Factory;
 	Record.Serial = Rule.FirstSerial + Sequence;
 	Record.Vin = Vin.empty() ? MakeVin(Rule, Record.Serial) : Vin;
 	if (ByVin.count(Record.Vin))
@@ -359,7 +357,7 @@ int FVehicleLog::NextFreeSlot(int From) const
 {
 	for (int I = From < 0 ? 0 : From; I < static_cast<int>(SlotList.size()); ++I)
 	{
-		if (SlotList[static_cast<size_t>(I)].bSim && SlotList[static_cast<size_t>(I)].Vehicle < 0)
+		if (SlotList[static_cast<size_t>(I)].Vehicle < 0)
 		{
 			return I;
 		}
@@ -378,10 +376,10 @@ void FVehicleLog::LatLon(double X, double Y, double& Lat, double& Lon) const
 
 std::string FVehicleLog::VehiclesCsv() const
 {
-	std::string Out = "vin,serial,model,color,color_hex,region,plan_ship,state,line_in_s,line_off_s,parked_s,loaded_s,slot,slot_x_m,slot_y_m,slot_yaw_deg,slot_lat,slot_lon,ship\n";
+	std::string Out = "vin,factory,serial,model,color,color_hex,region,plan_ship,state,line_in_s,line_off_s,parked_s,loaded_s,slot,slot_x_m,slot_y_m,slot_yaw_deg,slot_lat,slot_lon,ship\n";
 	for (const FVehicleRecord& V : VehicleList)
 	{
-		Out += V.Vin + "," + std::to_string(V.Serial) + "," + Cell(V.Model) + "," + Cell(V.ColorName) + "," + V.ColorHex + "," + Cell(V.Region) + "," + Cell(V.PlanShip) + ","
+		Out += V.Vin + "," + Cell(V.Factory) + "," + std::to_string(V.Serial) + "," + Cell(V.Model) + "," + Cell(V.ColorName) + "," + V.ColorHex + "," + Cell(V.Region) + "," + Cell(V.PlanShip) + ","
 			+ ToString(V.State) + ",";
 		Out += Num(V.TLineIn, 1) + "," + (V.bLineOff ? Num(V.TLineOff, 1) : "") + "," + (V.bParked ? Num(V.TParked, 1) : "") + ","
 			+ (V.bLoaded ? Num(V.TLoaded, 1) : "") + ",";
@@ -412,16 +410,20 @@ std::string FVehicleLog::EventsCsv() const
 	return Out;
 }
 
-std::string FVehicleLog::SlotsCsv() const
+std::string FVehicleLog::SlotsCsv(const std::vector<int>* Reserved) const
 {
-	std::string Out = "slot,zone,band,column,row,x_m,y_m,yaw_deg,lat,lon,use,vin\n";
-	for (const FYardSlot& S : SlotList)
+	std::string Out = "slot,lot,zone,column,row,x_m,y_m,yaw_deg,lat,lon,state,vin\n";
+	for (size_t I = 0; I < SlotList.size(); ++I)
 	{
+		const FYardSlot& S = SlotList[I];
 		double Lat = 0.0, Lon = 0.0;
 		LatLon(S.X, S.Y, Lat, Lon);
-		Out += S.Id + "," + S.Zone + "," + std::to_string(S.Band) + "," + std::to_string(S.Column) + "," + std::to_string(S.Row) + ","
-			+ Num(S.X, 2) + "," + Num(S.Y, 2) + "," + Num(S.Yaw, 1) + "," + Num(Lat, 7) + "," + Num(Lon, 7) + "," + (S.bSim ? "sim" : "static") + ","
-			+ (S.Vehicle >= 0 ? VehicleList[static_cast<size_t>(S.Vehicle)].Vin : "") + "\n";
+		const int Coming = Reserved && I < Reserved->size() ? (*Reserved)[I] : -1;
+		const int Who = S.Vehicle >= 0 ? S.Vehicle : Coming;
+		Out += S.Id + "," + S.Lot + "," + S.Zone + "," + std::to_string(S.Column) + "," + std::to_string(S.Row) + ","
+			+ Num(S.X, 2) + "," + Num(S.Y, 2) + "," + Num(S.Yaw, 1) + "," + Num(Lat, 7) + "," + Num(Lon, 7) + ","
+			+ (S.Vehicle >= 0 ? "occupied" : Coming >= 0 ? "reserved" : "empty") + ","
+			+ (Who >= 0 && Who < static_cast<int>(VehicleList.size()) ? VehicleList[static_cast<size_t>(Who)].Vin : "") + "\n";
 	}
 	return Out;
 }

@@ -183,7 +183,11 @@ private:
 	void StartVehicleLog();
 	void BeginRecording(int32 Warm);                       // 기록과 야적장을 비우고 지금 라인 위의 차부터 다시 적는다
 	void UpdateVehicleLog();                               // 지금 시각까지 라인에 들어오고 나간 차, 야적장에서 일어난 일을 기록한다
-	void DispatchToYard(int32 Vehicle, int64 Sequence, double TOff);
+	void DispatchToYard(int32 Vehicle, int64 Sequence, int32 Source, int64 Nth, double TOff);
+	// 차 한 대를 기록에 올린다. Nth 는 그 공장에서 몇 번째 차인지 (0부터). 기록 번호를 돌려준다
+	int32 ProduceCar(int32 Source, int64 Sequence, int64 Nth, double T, double X, double Y);
+	double SourceTime(int32 Source, int64 Nth) const;      // 나머지 공장의 Nth 번째 차가 출구에 나오는 시각
+	int32 VehicleIndex(int64 Sequence) const;              // 순번으로 기록 번호를 찾는다. 없으면 -1
 	void ShipOut(double T);                                // 선적 도로가 없는 자료일 때만: 칸이 다 차면 세워 둔 차를 배에 실은 것으로 치고 비운다
 	int32 StartLoadingAt(double T);
 	bool PumpLoading(double T);                            // T 까지의 선적 일정을 짠다. 새로 생긴 일이 있으면 true
@@ -206,7 +210,11 @@ private:
 	Twin::FScene Scene;
 	Twin::FFrame Frame;
 	Twin::FVehicleLog VehicleLog;
-	int64 SeqBase = 0, SeqIn = 0, SeqOff = 0;              // 기록의 첫 차 순번, 다음에 들어올 순번, 다음에 나갈 순번
+	int64 SeqBase = 0, SeqIn = 0, SeqOff = 0;              // EV 공장: 기록의 첫 차 순번, 다음에 들어올 순번, 다음에 나갈 순번
+	TMap<int64, int32> VehicleOf;                          // 순번으로 찾는 기록 번호
+	TArray<int64> SeqOfVehicle;                            // 기록 번호 순서의 순번
+	TArray<int64> SourceNext;                              // 공장마다 다음에 나올 차 (0 번 EV 공장 자리는 쓰지 않는다)
+	double SourceStart = 0.0;                              // 나머지 공장이 차를 내기 시작한 시각
 	Twin::FYardFlow Flow;
 	Twin::FYardFrame YardFrame;
 	Twin::FProductionPlan Plan;

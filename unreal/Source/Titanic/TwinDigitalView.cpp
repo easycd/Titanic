@@ -163,15 +163,11 @@ void FTwinDigitalView::BuildLines(const Twin::FVehicleLog& Log, const Twin::FYar
 		}
 	}
 
-	// EV 공장에 배정된 주차 칸의 테두리. 이웃 칸과 맞닿은 변은 한 번만 긋는다.
+	// 주차 칸의 테두리. 이웃 칸과 맞닿은 변은 한 번만 긋는다.
 	const double HalfW = SlotWidth * 0.5, HalfL = SlotPitch * 0.5;
 	TSet<FIntPoint> Drawn;
 	for (const Twin::FYardSlot& Slot : Log.Slots())
 	{
-		if (!Slot.bSim)
-		{
-			continue;
-		}
 		const double C = FMath::Cos(FMath::DegreesToRadians(Slot.Yaw)), S = FMath::Sin(FMath::DegreesToRadians(Slot.Yaw));
 		FVector Corner[4];
 		const double Sign[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};

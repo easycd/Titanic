@@ -1,5 +1,7 @@
-// 야적장 물류의 움직임. 라인을 나온 차를 작업자가 야적장 입구의 인계 자리까지 몰고 가면 주차 로봇 한 조가 정해진 칸에 세우고,
-// 작업자는 셔틀을 타고 공장으로 돌아온다. 차가 라인을 나올 때 그 차의 일정을 한 번에 짜 두고, 그 뒤로는 시각만 넣어 위치를 얻는다.
+// 야적장 물류의 움직임. 공장 여섯 곳에서 나온 차가 구내 도로로 인계 구역의 자리까지 오면 주차 로봇 한 조가 정해진 칸에 세운다.
+// EV 공장의 차는 작업자가 몰고 가서 셔틀을 타고 돌아오고, 나머지 공장은 출구에서 차만 나온다.
+// 차가 공장을 나올 때 그 차의 일정을 한 번에 짜 두고, 그 뒤로는 시각만 넣어 위치를 얻는다.
+// 같은 차로를 달리는 차끼리는 출발 시각을 늦춰 간격을 두고, 로봇끼리는 먼저 짠 일정과 겹치지 않을 때까지 출발을 미룬다.
 // 선적할 때는 로봇이 칸에서 꺼낸 차를 든 채 선적 도로와 선미 램프로 운반선 주갑판에 올라, 줄 맨 안쪽부터 세우고 빈 채로 돌아온다.
 // 수출 지역 순서대로 싣고, 앞을 막은 차는 다른 칸으로 옮겨 세운다.
 // 어느 칸에 세울지는 밖에서 정해 줄 수 있다 (IParkingPlanner). 정해 주지 않으면 가까운 열부터 안쪽 칸부터 채운다.
@@ -28,10 +30,10 @@ public:
 	double Nearest(double X, double Y) const;              // 가장 가까운 곳까지의 거리 (길을 따라 잰 것)
 	size_t Num() const { return P.size() / 4; }
 	void Get(size_t I, double& X, double& Y, double& Z) const { X = P[I * 4]; Y = P[I * 4 + 1]; Z = P[I * 4 + 2]; }
+	double ArcOf(size_t I) const { return P[I * 4 + 3]; }  // 그 점까지 길을 따라 잰 거리
+	void Point(double S, double& X, double& Y, double& Z) const;           // 길을 따라 S 만큼 간 곳
 
 private:
-	void Point(double S, double& X, double& Y, double& Z) const;
-
 	std::vector<double> P;                                 // x, y, z, 누적 거리 반복
 };
 
@@ -90,9 +92,19 @@ struct FYardParked
 	double X = 0.0, Y = 0.0, Z = 0.0, Yaw = 0.0;
 };
 
+// 차가 가서 설 칸. 로봇이 차를 들기 전에는 자리만 잡아 둔 것이고, 든 뒤에는 Path 가 거기까지 남은 길이다.
+struct FYardTarget
+{
+	long long Sequence = 0;
+	int Slot = -1;
+	bool bCarried = false;
+	std::vector<double> Path;                              // x, y, z 반복
+};
+
 struct FYardFrame
 {
 	std::vector<FYardCarState> Cars;                       // 움직이는 차만. 칸에 선 차는 Parked 로 따로 받는다
+	std::vector<FYardTarget> Targets;                      // 칸이 정해졌고 아직 서지 않은 차
 	std::vector<FYardRobotState> Robots;                   // 한 조에 두 대씩 (앞 축, 뒤 축)
 	std::vector<FYardBody> Shuttles;
 	std::vector<FYardDriverState> Drivers;
@@ -121,10 +133,21 @@ struct FLoadCar
 
 struct FParkingRequest
 {
-	long long Sequence = 0;
+	long long Sequence = 0;                                // 차마다 다른 번호. EV 공장 차는 라인 순번이고 하나씩 늘어야 한다
+	int Source = 0;                                        // 나온 공장 (FYardFlow::Source 의 번호). 0 이 EV 공장
 	std::string Vin, Region, Ship;
 	long long PlanSeq = -1;                                // 생산계획서의 seq. 계획서 밖의 차면 -1
 	double TArrive = 0.0;                                  // 인계 자리에 닿는 시각
+};
+
+// 차가 나오는 공장. layout.json 의 flow.sources 그대로다.
+struct FYardSource
+{
+	std::string Id, Name, Model, Wmi, Vds, Plant;
+	double Takt = 0.0;                                     // 차가 나오는 간격 (초). EV 공장은 라인이 정한다
+	double Door[3] = {0.0, 0.0, 0.0};                      // 출구에서 차가 서는 자리와 방향
+	double Board = 3.0;                                    // 출구에 서서 출발하기까지
+	bool bDrivers = false;                                 // 작업자가 몰고 간다
 };
 
 // 바닥에 놓인 직사각형. 겹침을 볼 때 쓴다.
@@ -147,16 +170,18 @@ struct IParkingPlanner
 class TWIN_API FYardFlow
 {
 public:
-	// Yard 는 layout.json 의 yard, Ground 는 yard_ground.json. Takt 는 차가 라인을 나오는 간격 (초).
+	// Yard 는 layout.json 의 yard, Ground 는 yard_ground.json. Takt 는 EV 공장 차가 라인을 나오는 간격 (초).
 	bool Load(const JValue& Yard, const JValue& Ground, const std::vector<FYardSlot>& YardSlots, double Takt, std::string& Error);
 	bool IsReady() const { return bReady; }
 	void SetTakt(double Takt) { TaktSec = Takt; }           // Reset 과 함께 쓴다. 이미 짠 일정은 바뀌지 않는다
 	void Reset();                                          // 일정과 주차 상태를 모두 비운다
 
-	// 라인을 나온 차 한 대의 일정을 짠다. 순번 순서대로 불러야 한다. 그 차에게 일어날 일을 Events 에 덧붙인다.
+	// 공장을 나온 차 한 대의 일정을 짠다. TOff 가 늘어나는 순서로 불러야 한다. 그 차에게 일어날 일을 Events 에 덧붙인다.
+	// 차로와 인계 자리가 비는 때까지 출발이 미뤄질 수 있다 (Events 의 TransitStart 가 실제 출발 시각).
 	bool Dispatch(const FParkingRequest& Request, double TOff, IParkingPlanner* Planner, std::vector<FYardEvent>& Events);
 
-	int DefaultSlot() const;                               // 기본 규칙으로 고른 다음 칸. 없으면 -1
+	// 기본 규칙으로 고른 다음 칸. 없으면 -1. 공장과 시각을 주면 그 차가 닿을 때 인계 자리와 로봇이 비는 구역을 먼저 본다
+	int DefaultSlot(int Source = -1, double TOff = 0.0) const;
 	bool CanPark(int Slot) const;                          // 비어 있고 통로에서 막히지 않은 칸인가
 	long long Holder(int Slot) const;                      // 그 칸에 서 있거나 설 차의 순번. 없으면 -1 보다 작은 값
 	void Release(int Slot);                                // 선적으로 칸을 비울 때
@@ -182,7 +207,10 @@ public:
 	int NumLoads() const { return Loads; }                 // 선적 일정을 짠 대수
 	int NumRehandles() const { return Rehandles; }         // 앞을 막아 다른 칸으로 옮겨 세운 횟수
 	int NumOutOfOrder() const { return OutOfOrder; }       // 옮길 칸이 없어 차례를 어기고 실은 대수
-	int NumFreeSlots() const;                              // 비어 있는 EV 공장용 칸
+	int NumFreeSlots() const;                              // 비어 있고 로봇이 닿는 칸
+	int NumLoadSlots() const { return LoadSlots; }         // 선적할 수 있는 주차장의 칸 수
+	int NumFreeLoadSlots() const;                          // 그 가운데 빈칸
+	bool CanLoadFrom(int Slot) const;                      // 그 칸의 차를 배에 실을 수 있는가
 
 	void Evaluate(double T, FYardFrame& Out) const;
 	void Parked(double T, std::vector<FYardParked>& Out) const;
@@ -195,6 +223,12 @@ public:
 
 	const std::vector<FYardSlot>& Slots() const { return *SlotList; }
 	int NumPairs() const { return static_cast<int>(Homes.size()); }
+	int NumBays() const { return static_cast<int>(Bays.size()); }
+	std::string BayName(int Index) const;                  // 인계 구역 이름과 그 안의 번호 (B1)
+	int NumSources() const { return static_cast<int>(Sources.size()); }
+	const FYardSource& Source(int Index) const { return Sources[static_cast<size_t>(Index)]; }
+	int SourceOf(long long Sequence) const;                // 그 차가 나온 공장. 모르면 -1
+	int PairOf(long long Sequence) const;                  // 그 차를 칸에 세운(세울) 로봇 조. 모르면 -1
 	int NumShuttles() const { return ShuttleCount; }
 	int NumDrivers() const { return DriverCount; }
 	int NumJobs() const { return static_cast<int>(Jobs.size()); }
@@ -203,8 +237,8 @@ public:
 	double Height(double X, double Y) const { return Ground.Height(X, Y); }
 	const FVec3& Bay(int Index) const { return Bays[static_cast<size_t>(Index)]; }
 	double MaxJobSpan() const { return MaxSpan; }
-	double DoorX() const { return Door[0]; }
-	double DoorY() const { return Door[1]; }
+	double DoorX() const { return Sources[0].Door[0]; }
+	double DoorY() const { return Sources[0].Door[1]; }
 	static const long long Free = -(1LL << 62);
 
 private:
@@ -227,11 +261,17 @@ private:
 	struct FJob
 	{
 		long long Sequence = 0;
-		int Bay = 0, Slot = -1, Pair = 0, Driver = 0;
+		int Source = 0, Bay = 0, Slot = -1, Pair = 0;
+		int Driver = -1;                                   // 몰고 가는 작업자. 없으면 -1
+		bool bRide = false;                                // 그 작업자가 야적장 정류장에서 셔틀을 탄다. 아니면 인계 구역에서 걸어 나간다
 		long long Trip = 0;
 		double TOff = 0.0, TDepart = 0.0, TArrive = 0.0;
 		double TStart = 0.0, TLift = 0.0, TDrop = 0.0, TFree = 0.0;
+		double TExit = 0.0;                                // 칸에 차를 놓고 통로로 나온 시각
+		double Shift[3] = {0.0, 0.0, 0.0};                 // 구간마다 쉬지 않고 가는 동선의 시각에 더한 값 (Settle)
+		bool bClear = true;                                // 먼저 짠 일정을 모두 비켜 갔다
 		std::vector<FKey> Keys;                            // 로봇 조의 중심. 시각은 TStart 부터
+		std::vector<FYardRect> Prints;                     // TStart 부터 0.25초마다 차지하는 자리. 끝난 지 오래면 비운다
 		FWalk ToCar, ToWait;
 		// 칸에서 꺼내는 일 (Moves). Kind 1 은 배에 싣고, 2 는 Slot 으로 옮겨 세운다
 		int Kind = 0, From = -1, Ship = 0;
@@ -247,7 +287,8 @@ private:
 		void MoveTo(double X, double Y, double Z, double Speed);            // 정한 높이로 가는 중에 높이를 바꾸며 간다 (경사로)
 		void Spin(double Yaw, double Quarter);             // Quarter: 90도 도는 시간
 		void Hold(double Seconds, double Arm, double Lift);
-		void Follow(const FRoadPath& Path, double Speed, double Quarter);     // 높이가 붙은 길을 따라간다
+		void Follow(const FRoadPath& Path, double Speed, double Quarter) { FollowPart(Path, 0.0, Path.Length(), Speed, Quarter); }
+		void FollowPart(const FRoadPath& Path, double S0, double S1, double Speed, double Quarter);   // 높이가 붙은 길의 S0 에서 S1 까지 따라간다
 		void Level(bool bOn, double Z = 0.0);              // 이 뒤로는 정한 높이에서 움직인다 (배 안). 끄면 바닥 높이
 	};
 
@@ -308,11 +349,58 @@ private:
 		double TAlight = 0.0, TShow = 0.0;                   // TShow: 차고에서 나와 정류장에 서는 시각
 	};
 
+	// 열. U 와 통로 자리는 주차장의 띠 방향으로 돌린 좌표다 (U 는 띠를 따라, V 는 가로질러)
 	struct FColumn
 	{
 		std::vector<int> Rows;                             // 남쪽(안쪽 방향의 반대)부터 칸 번호
-		double SouthAisle = 0.0, NorthAisle = 0.0;
+		int Lot = 0;
+		double U = 0.0, SouthAisle = 0.0, NorthAisle = 0.0;
 		bool bSouth = false, bNorth = false;
+	};
+
+	// 인계 구역. 자리와 로봇 조는 모든 구역을 이어 붙인 번호를 쓴다
+	struct FHub
+	{
+		std::string Id;
+		int FirstBay = 0, NumBays = 0, FirstPair = 0, NumPairs = 0;
+		double ServiceX = 0.0, CorridorSouth = 0.0, CorridorNorth = 0.0, BayY = 0.0;
+		bool bLeave = false;                               // 작업자가 셔틀을 타지 않고 걸어 나가는 구역
+		double Leave[2] = {0.0, 0.0};
+		int Cross = -1;                                    // 들어오며 맞은편 차로를 건너는 곳
+		std::vector<double> Recent;                        // 최근에 이 구역으로 보낸 차의 TOff
+	};
+
+	// 주차장. bRoad 면 로봇이 선적 도로로 건너가서 통로 하나로 드나든다
+	struct FLot
+	{
+		std::string Id;
+		int Hub = 0;
+		bool bRoad = false;
+		double Yaw = 0.0, C = 1.0, S = 0.0;
+		void World(double U, double V, double& X, double& Y) const { X = U * C - V * S; Y = U * S + V * C; }
+	};
+
+	// 선적 도로가 통로 위를 가는 구간. 그 방향으로 가는 열은 이 길로 드나든다
+	struct FRoadSide
+	{
+		int Ship = -1;
+		double InS0 = 0.0, InS1 = 0.0, InU0 = 0.0, InU1 = 0.0, OutS0 = 0.0, OutS1 = 0.0, OutU0 = 0.0, OutU1 = 0.0;
+	};
+
+	// 달리는 차가 맞은편 차로를 건너는 곳. 그 차로로는 셔틀이 공장으로 돌아간다
+	struct FCrossing
+	{
+		double X = 0.0, Y = 0.0;
+		double ShuttleT = 0.0;                             // 셔틀이 정류장을 떠나 여기를 지나기까지
+		std::vector<double> Times, Shuttles;               // 차가 건너는 시각과 셔틀이 지나는 시각. 오름차순
+	};
+
+	struct FSource : FYardSource
+	{
+		std::vector<FRoadPath> Drive;                      // 인계 자리마다
+		double ToRef = 0.0;                                // 출발해서 기준점을 지나기까지
+		int Cross = -1;
+		double CrossT = 0.0;                               // 출발해서 그곳을 건너기까지
 	};
 
 	struct FAccess
@@ -322,11 +410,14 @@ private:
 	};
 
 	const FJob* JobOf(long long Sequence) const;
+	double ClearDeparture(const FSource& Src, int Hub, int Bay, double Depart) const;
+	void Forget(double T);                                 // 오래전에 끝난 일의 Prints 를 비운다
+	void TargetOf(const FJob& Job, double T, FYardTarget& Out) const;
 	const FJob& Work(int Ref) const { return Ref >= 0 ? Jobs[static_cast<size_t>(Ref)] : Moves[static_cast<size_t>(-1 - Ref)]; }
 	const FStay* StayOf(long long Sequence) const;
 	bool Reach(int Slot, bool bFromNorth) const;
 	bool PlanRobot(FJob& Job);
-	bool Settle(FJob& Job, double Earliest, double TLift, double TDrop, double Duration);
+	bool Settle(FJob& Job, const double Cut[2], const double MinShift[3], double TLift, double TDrop, double Duration);
 	int ParkingPairs() const;
 	bool PlanNext(double P, std::vector<FYardEvent>& Events);
 	void PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom, int To, int Ship, int Rank, double P, std::vector<FYardEvent>& Events);
@@ -352,10 +443,21 @@ private:
 	FYardGround Ground;
 	bool bReady = false;
 	double TaktSec = 60.0;
-	double Door[3] = {0.0, 0.0, 180.0};
-	std::vector<FRoadPath> Drive;                          // 인계 자리마다
-	std::vector<FVec3> Bays, Homes;                        // x, y, yaw(Z 자리)
-	double ServiceX = 0.0, CorridorSouth = 0.0, CorridorNorth = 0.0;
+	std::vector<FSource> Sources;
+	std::vector<FHub> Hubs;
+	std::vector<FLot> Lots;
+	std::vector<FCrossing> Crossings;
+	std::vector<FVec3> Bays, Homes;                        // x, y, yaw(Z 자리). 모든 인계 구역을 이어 붙였다
+	std::vector<int> BayHub, PairHub;
+	std::vector<char> BayEv;                               // EV 공장 차가 서는 자리
+	FRoadSide RoadSide[2];                                 // 0 동쪽으로, 1 서쪽으로 가는 길
+	double RoadAisle = 0.0, RoadLane = 1.6, RoadSplit = 0.0;
+	int LoadHub = 0, LoadLot = -1, LoadSlots = 0;          // 선적 도로가 시작되는 인계 구역과, 거기서 바로 닿는 주차장
+	double Headway = 10.0, ShuttleToRef = 0.0;
+	std::vector<double> Passes;                            // 차와 셔틀이 기준점을 지나는 시각. 오름차순
+	std::vector<double> MergeTimes;                        // 셔틀이 공장 앞에서 나가는 차로에 드는 시각
+	double LastEvPass = 0.0;
+	bool bEvPass = false;
 	double DriveSpeed = 8.0, DriveAccel = 1.2, BoardTime = 6.0;
 	double AxleHalf = 1.6, RobotSpeed = 2.5, RobotEmpty = 3.0, RobotSlot = 1.2, RobotUnder = 1.0;
 	double TurnTime = 5.0, TurnEmpty = 3.0, GripTime = 3.0, LiftTime = 2.0, LiftHeight = 0.06;
@@ -373,16 +475,20 @@ private:
 	double AisleOut = 0.0, AisleIn = 0.0;                  // 대기 자리 사이 통로에서 나가는 줄과 들어오는 줄의 y
 
 	std::vector<FColumn> Columns;
-	std::vector<FAccess> Access;                           // 칸 번호 순서 (EV 공장용이 아니면 Column = -1)
+	std::vector<FAccess> Access;                           // 칸 번호 순서 (로봇이 닿지 못하면 Column = -1)
 	std::vector<int> Order;                                // 기본 규칙으로 채우는 차례
 	std::vector<long long> Held;                           // 칸마다 서 있거나 설 차의 순번
 
-	std::vector<FJob> Jobs;                                // 순번 순서
+	std::vector<FJob> Jobs;                                // 일정을 짠 순서 (TOff 순서)
+	std::vector<int> EvJobs;                               // EV 공장 차의 Jobs 번호. 순번 순서
+	std::map<long long, int> JobIndex;
 	long long FirstSequence = 0;
+	size_t JobsKept = 0, MovesKept = 0;                    // 이 앞의 일은 Prints 를 비웠다
 	std::map<long long, FTrip> Trips;
 	std::vector<std::vector<int>> PairJobs, DriverJobs;    // 조마다, 작업자마다 맡은 일 (Jobs 의 번호, 시각 순서)
 	std::vector<std::vector<long long>> ShuttleTrips;
-	std::vector<double> PairFree, BayFree, ShuttleReady;
+	std::vector<double> PairFree, ShuttleReady;
+	std::vector<std::vector<std::pair<double, double>>> BayUse;     // 인계 자리마다 차가 서 있는 시간대. 시작 순서
 	std::vector<double> DropTimes;                         // 오름차순
 	double MaxSpan = 0.0;
 	int Late = 0, Releases = 0;

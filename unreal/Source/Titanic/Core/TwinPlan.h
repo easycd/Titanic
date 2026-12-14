@@ -26,22 +26,25 @@ struct FPlanRow
 {
 	long long Seq = 0;                                     // 계획서의 seq. 비어 있으면 줄 순서 (1부터)
 	std::string Vin;                                       // 비어 있으면 순번으로 만든다
+	std::string Factory;                                   // 만드는 공장 (EV, F1~F5). 비어 있으면 EV
 	std::string Model, Color, Region, Ship;
 };
 
-// 생산계획서. 줄 순서가 라인을 나오는 차례다.
-// 제목: seq, vin, model, color, region, ship (region 만 꼭 있어야 한다. 값은 미국·유럽·중동 또는 US·EU·ME)
+// 생산계획서. 공장 여섯 곳의 차를 한 표에 적고, 같은 공장의 줄 순서가 그 공장을 나오는 차례다.
+// 제목: seq, factory, vin, model, color, region, ship (region 만 꼭 있어야 한다. 값은 미국·유럽·중동 또는 US·EU·ME)
 class TWIN_API FProductionPlan
 {
 public:
 	bool Parse(const std::string& Csv, std::string& Error);
-	void Clear() { RowList.clear(); }
+	void Clear() { RowList.clear(); ByFactory.clear(); }
 	size_t Size() const { return RowList.size(); }
-	const FPlanRow* Row(long long Index) const;
+	size_t Size(const std::string& Factory) const;
+	const FPlanRow* Row(const std::string& Factory, long long Index) const;      // 그 공장의 Index 번째 차 (0부터)
 	int CountRegion(const std::string& Region) const;
 
 private:
 	std::vector<FPlanRow> RowList;
+	std::unordered_map<std::string, std::vector<int>> ByFactory;
 };
 
 // 지역 이름을 미국·유럽·중동 가운데 하나로 맞춘다. 모르는 값이면 빈 문자열.
@@ -49,7 +52,7 @@ TWIN_API std::string NormalizeRegion(const std::string& Text);
 // 순번으로 돌아가며 정하는 기본 지역
 TWIN_API const char* DefaultRegion(long long Sequence);
 
-// 바깥에서 계산한 배치 결과. 제목: seq 나 vin, 그리고 slot (slot 은 yard_slots.csv 의 칸 번호, 예: B02-017-3)
+// 바깥에서 계산한 배치 결과. 제목: seq 나 vin, 그리고 slot (slot 은 yard_slots.csv 의 칸 번호, 예: B3-117-5)
 // 차는 VIN 으로 먼저 찾고, 없으면 생산계획서의 seq 로 찾는다.
 class TWIN_API FSlotAssignment : public IParkingPlanner
 {

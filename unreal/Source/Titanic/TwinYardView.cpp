@@ -4,6 +4,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "ProceduralMeshComponent.h"
 #include "Titanic.h"
 #include "TwinData.h"
 #include "TwinUnit.h"
@@ -109,7 +111,57 @@ bool FTwinYardView::Init(UWorld* InWorld, AActor* InOwner, const Twin::FScene& S
 	MeshOf = nullptr;                                      // 받은 함수는 이 호출 동안만 쓸 수 있다
 	// 차는 필요할 때 늘린다. 메시는 미리 찾아 둔다.
 	CarMesh = FindMesh(UTF8_TO_TCHAR(Scene.Assets()[static_cast<size_t>(CarAsset)].Parts[0].Mesh.c_str()));
-	return CarMesh.IsValid();
+	if (!CarMesh.IsValid())
+	{
+		return false;
+	}
+	// 갈 칸의 표시: 반투명한 빨간 차, 초록 차와 유도선
+	UMaterialInterface* Glass = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_TwinGlass.M_TwinGlass"));
+	AActor* Holder = Glass ? InWorld->SpawnActor<AActor>(AActor::StaticClass(), FTransform::Identity, Params) : nullptr;
+	if (!Holder)
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("반투명 재질(M_TwinGlass)이 없어 주차 칸 표시를 그리지 않습니다."));
+		return true;
+	}
+#if WITH_EDITOR
+	Holder->SetActorLabel(TEXT("yard_marks"), false);
+	Holder->SetFolderPath(TEXT("Twin/Yard"));
+#endif
+	USceneComponent* Root = NewObject<USceneComponent>(Holder, TEXT("Root"), RF_Transient);
+	Holder->SetRootComponent(Root);
+	Root->RegisterComponent();
+	const FLinearColor MarkColor[2] = {FLinearColor(0.95f, 0.04f, 0.03f), FLinearColor(0.03f, 0.85f, 0.18f)};
+	for (int32 I = 0; I < 2; ++I)
+	{
+		UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Glass, Holder);
+		Material->SetVectorParameterValue(TEXT("BaseColor"), MarkColor[I]);
+		Material->SetScalarParameterValue(TEXT("Emissive"), 1.2f);
+		Material->SetScalarParameterValue(TEXT("Opacity"), 0.42f);
+		MarkMaterial[I].Reset(Material);
+		UHierarchicalInstancedStaticMeshComponent* Component = NewObject<UHierarchicalInstancedStaticMeshComponent>(Holder, NAME_None, RF_Transient);
+		Component->SetStaticMesh(CarMesh.Get());
+		Component->SetMobility(EComponentMobility::Movable);
+		Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Component->SetCastShadow(false);
+		for (int32 M = 0; M < Component->GetNumMaterials(); ++M)
+		{
+			Component->SetMaterial(M, Material);
+		}
+		Component->SetupAttachment(Root);
+		Component->RegisterComponent();
+		Holder->AddInstanceComponent(Component);
+		Marks[I] = Component;
+	}
+	UProceduralMeshComponent* Line = NewObject<UProceduralMeshComponent>(Holder, TEXT("Guide"), RF_Transient);
+	Line->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Line->SetCastShadow(false);
+	Line->SetupAttachment(Root);
+	Line->RegisterComponent();
+	Holder->AddInstanceComponent(Line);
+	Line->SetMaterial(0, MarkMaterial[1].Get());
+	Guide = Line;
+	MarkActor = Holder;
+	return true;
 }
 
 void FTwinYardView::Destroy()
@@ -133,6 +185,16 @@ void FTwinYardView::Destroy()
 	{
 		Holder->Destroy();
 	}
+	if (AActor* Holder = MarkActor.Get())
+	{
+		Holder->Destroy();
+	}
+	for (int32 I = 0; I < 2; ++I)
+	{
+		MarkMaterial[I].Reset();
+		MarkSlots[I].Reset();
+	}
+	bGuide = false;
 	ParkedByColor.Reset();
 	ParkedStamp = -1;
 }
@@ -317,6 +379,86 @@ void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flo
 	{
 		ParkedStamp = Frame.ParkedStamp;
 		RebuildParked(Flow, Clock, ColorOf);
+	}
+	UpdateMarks(Flow, Frame);
+}
+
+void FTwinYardView::UpdateMarks(const Twin::FYardFlow& Flow, const Twin::FYardFrame& Frame)
+{
+	if (!MarkActor.IsValid())
+	{
+		return;
+	}
+	const std::vector<Twin::FYardSlot>& Slots = Flow.Slots();
+	TArray<int32> Wanted[2];
+	for (const Twin::FYardTarget& Target : Frame.Targets)
+	{
+		if (Target.Slot >= 0 && Target.Slot < static_cast<int>(Slots.size()))
+		{
+			Wanted[Target.bCarried ? 1 : 0].Add(Target.Slot);
+		}
+	}
+	for (int32 I = 0; I < 2; ++I)
+	{
+		UHierarchicalInstancedStaticMeshComponent* Component = Marks[I].Get();
+		Wanted[I].Sort();
+		if (!Component || Wanted[I] == MarkSlots[I])
+		{
+			continue;
+		}
+		TArray<FTransform> Places;
+		for (int32 Slot : Wanted[I])
+		{
+			const Twin::FYardSlot& S = Slots[static_cast<size_t>(Slot)];
+			Places.Add(TwinData::ToTransform(Twin::Pose(S.X, S.Y, Flow.Height(S.X, S.Y), S.Yaw)));
+		}
+		Component->ClearInstances();
+		if (Places.Num() > 0)
+		{
+			Component->AddInstances(Places, false, true);
+		}
+		MarkSlots[I] = MoveTemp(Wanted[I]);
+	}
+
+	// 유도선: 로봇이 든 차에서 갈 칸까지 남은 길을 바닥 위의 띠로 긋는다
+	UProceduralMeshComponent* Line = Guide.Get();
+	if (!Line)
+	{
+		return;
+	}
+	const double Half = 0.22, Lift = 0.07;
+	TArray<FVector> Vertices;
+	TArray<int32> Triangles;
+	for (const Twin::FYardTarget& Target : Frame.Targets)
+	{
+		const std::vector<double>& P = Target.Path;
+		for (size_t K = 0; Target.bCarried && K + 5 < P.size(); K += 3)
+		{
+			const double DX = P[K + 3] - P[K], DY = P[K + 4] - P[K + 1];
+			const double Length = FMath::Sqrt(DX * DX + DY * DY);
+			if (Length < 0.05)
+			{
+				continue;
+			}
+			const double NX = -DY / Length * Half, NY = DX / Length * Half;
+			const int32 Base = Vertices.Num();
+			Vertices.Add(TwinData::ToPoint(P[K] - NX, P[K + 1] - NY, P[K + 2] + Lift));
+			Vertices.Add(TwinData::ToPoint(P[K] + NX, P[K + 1] + NY, P[K + 2] + Lift));
+			Vertices.Add(TwinData::ToPoint(P[K + 3] + NX, P[K + 4] + NY, P[K + 5] + Lift));
+			Vertices.Add(TwinData::ToPoint(P[K + 3] - NX, P[K + 4] - NY, P[K + 5] + Lift));
+			Triangles.Append({Base, Base + 1, Base + 2, Base, Base + 2, Base + 3});
+		}
+	}
+	if (Vertices.Num() > 0)
+	{
+		Line->CreateMeshSection(0, Vertices, Triangles, TArray<FVector>(), TArray<FVector2D>(), TArray<FColor>(), TArray<FProcMeshTangent>(), false);
+		Line->SetMaterial(0, MarkMaterial[1].Get());
+		bGuide = true;
+	}
+	else if (bGuide)
+	{
+		Line->ClearAllMeshSections();
+		bGuide = false;
 	}
 }
 

@@ -167,7 +167,7 @@ FAutoConsoleCommandWithWorldAndArgs GCmdVehicles(
 				Parked += Slot.Vehicle >= 0 ? 1 : 0;
 			}
 			UE_LOG(LogTitanic, Display, TEXT("차량 기록 %s: 차량 %d대, 사건 %d건, 주차 %d / %d칸"), bOk ? TEXT("") : TEXT("(요청 실패)"),
-				static_cast<int32>(Log.Vehicles().size()), static_cast<int32>(Log.Events().size()), Parked, Log.NumSimSlots());
+				static_cast<int32>(Log.Vehicles().size()), static_cast<int32>(Log.Events().size()), Parked, static_cast<int32>(Log.Slots().size()));
 		});
 	}));
 

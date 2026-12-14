@@ -35,6 +35,7 @@ struct FVehicleRecord
 {
 	std::string Vin;
 	long long Serial = 0;
+	std::string Factory;                                   // 만든 공장 (layout.json 의 flow.sources 의 id)
 	std::string Model;
 	std::string ColorName, ColorHex;
 	std::string Region;                                    // 수출 지역: 미국, 유럽, 중동
@@ -60,11 +61,10 @@ struct FVehicleEvent
 
 struct FYardSlot
 {
-	std::string Id;                                        // 예: B03-112-5
-	std::string Zone;
-	int Band = 0, Column = 0, Row = 0;
+	std::string Id;                                        // 구역-열-칸. 예: B3-117-5
+	std::string Lot, Zone;                                 // 주차장(A, B, C)과 그 안의 구역(B3)
+	int Band = 0, Column = 0, Row = 0;                     // 띠, 구역 안의 열 번호, 남쪽부터 센 칸
 	double X = 0.0, Y = 0.0, Yaw = 0.0;
-	bool bSim = false;                                     // EV 공장 차량에 쓰는 칸. 아니면 다른 공장 차량 자리
 	int Vehicle = -1;
 };
 
@@ -79,7 +79,8 @@ public:
 	// 차량이 라인에 들어올 때. 순번은 라인에 들어온 차례이고, 돌려주는 값은 차량 번호다.
 	// Vin 을 비우면 순번으로 만든다. 생산계획서에 VIN 이 있으면 그것을 쓴다 (이미 있는 VIN 이면 -1).
 	int Produce(long long Sequence, const std::string& Model, const std::string& ColorName, const std::string& ColorHex, double T, double X, double Y,
-		const std::string& Region = std::string(), const std::string& Vin = std::string(), const std::string& PlanShip = std::string());
+		const std::string& Region = std::string(), const std::string& Vin = std::string(), const std::string& PlanShip = std::string(),
+		const std::string& Factory = "EV");
 	bool LineOff(int Vehicle, double T, double X, double Y);
 	bool StartTransit(int Vehicle, double T);
 	bool Handover(int Vehicle, const std::string& Bay, double T, double X, double Y);   // 야적장 입구에서 주차 로봇에게 넘김
@@ -91,19 +92,19 @@ public:
 
 	int FindVehicle(const std::string& Vin) const;
 	int FindSlot(const std::string& Id) const;
-	int NextFreeSlot(int From = 0) const;                  // From 부터 찾은 첫 빈 EV 공장용 칸. 없으면 -1
+	int NextFreeSlot(int From = 0) const;                  // From 부터 찾은 첫 빈칸. 없으면 -1
 
 	const std::vector<FVehicleRecord>& Vehicles() const { return VehicleList; }
 	const std::vector<FVehicleEvent>& Events() const { return EventList; }
 	const std::vector<FYardSlot>& Slots() const { return SlotList; }
-	int NumSimSlots() const { return SimSlots; }
 	double RouteLength() const { return RouteMeters; }
 	void LatLon(double X, double Y, double& Lat, double& Lon) const;
 
 	// 엑셀에서 바로 열리는 CSV (쉼표 구분, 첫 줄 제목)
 	std::string VehiclesCsv() const;
 	std::string EventsCsv() const;
-	std::string SlotsCsv() const;
+	// Reserved 는 칸마다 그 칸에 서러 오는 중인 차량 번호 (없으면 음수). 주면 state 에 reserved 가 나온다
+	std::string SlotsCsv(const std::vector<int>* Reserved = nullptr) const;
 
 	// 기록끼리 어긋난 곳의 수. VIN 중복, 검증 숫자, 칸과 차량이 서로 가리키는지를 본다.
 	int Check(std::string& Report) const;
@@ -116,7 +117,6 @@ private:
 	std::vector<FVehicleEvent> EventList;
 	std::vector<FYardSlot> SlotList;
 	std::unordered_map<std::string, int> ByVin, BySlotId;
-	int SimSlots = 0;
 	double RouteMeters = 0.0;
 	double Lat0 = 0.0, Lon0 = 0.0, Azimuth = 0.0;
 };

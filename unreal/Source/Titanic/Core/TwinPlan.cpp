@@ -151,7 +151,7 @@ const char* DefaultRegion(long long Sequence)
 
 bool FProductionPlan::Parse(const std::string& Csv, std::string& Error)
 {
-	RowList.clear();
+	Clear();
 	FCsvTable Table;
 	if (!Table.Parse(Csv))
 	{
@@ -165,12 +165,13 @@ bool FProductionPlan::Parse(const std::string& Csv, std::string& Error)
 		return false;
 	}
 	const int CVin = Table.Column("vin"), CModel = Table.Column("model"), CColor = Table.Column("color"), CShip = Table.Column("ship");
-	const int CSeq = Table.Column("seq");
+	const int CSeq = Table.Column("seq"), CFactory = Table.Column("factory");
 	std::vector<std::pair<long long, FPlanRow>> Sorted;
 	for (size_t R = 0; R < Table.Rows.size(); ++R)
 	{
 		FPlanRow Row;
 		Row.Vin = Table.Cell(R, CVin);
+		Row.Factory = Table.Cell(R, CFactory).empty() ? "EV" : Table.Cell(R, CFactory);
 		Row.Model = Table.Cell(R, CModel);
 		Row.Color = Table.Cell(R, CColor);
 		Row.Ship = Table.Cell(R, CShip);
@@ -193,6 +194,7 @@ bool FProductionPlan::Parse(const std::string& Csv, std::string& Error)
 	std::stable_sort(Sorted.begin(), Sorted.end(), [](const std::pair<long long, FPlanRow>& A, const std::pair<long long, FPlanRow>& B) { return A.first < B.first; });
 	for (std::pair<long long, FPlanRow>& Pair : Sorted)
 	{
+		ByFactory[Pair.second.Factory].push_back(static_cast<int>(RowList.size()));
 		RowList.push_back(std::move(Pair.second));
 	}
 	if (RowList.empty())
@@ -203,9 +205,16 @@ bool FProductionPlan::Parse(const std::string& Csv, std::string& Error)
 	return true;
 }
 
-const FPlanRow* FProductionPlan::Row(long long Index) const
+size_t FProductionPlan::Size(const std::string& Factory) const
 {
-	return Index >= 0 && Index < static_cast<long long>(RowList.size()) ? &RowList[static_cast<size_t>(Index)] : nullptr;
+	const std::unordered_map<std::string, std::vector<int>>::const_iterator It = ByFactory.find(Factory);
+	return It == ByFactory.end() ? 0 : It->second.size();
+}
+
+const FPlanRow* FProductionPlan::Row(const std::string& Factory, long long Index) const
+{
+	const std::unordered_map<std::string, std::vector<int>>::const_iterator It = ByFactory.find(Factory);
+	return It != ByFactory.end() && Index >= 0 && Index < static_cast<long long>(It->second.size()) ? &RowList[static_cast<size_t>(It->second[static_cast<size_t>(Index)])] : nullptr;
 }
 
 int FProductionPlan::CountRegion(const std::string& Region) const
@@ -234,9 +243,9 @@ bool FSlotAssignment::Parse(const std::string& Csv, const FVehicleLog& Log, std:
 		const std::string& Vin = Table.Cell(R, CVin);
 		const int Slot = Log.FindSlot(Table.Cell(R, CSlot));
 		const std::string Where = "배치 결과 " + std::to_string(R + 2) + "번째 줄: ";
-		if (Slot < 0 || !Log.Slots()[static_cast<size_t>(Slot)].bSim)
+		if (Slot < 0)
 		{
-			Error = Where + "EV 공장용 칸이 아니다 '" + Table.Cell(R, CSlot) + "'";
+			Error = Where + "없는 칸이다 '" + Table.Cell(R, CSlot) + "'";
 		}
 		else if (Taken[static_cast<size_t>(Slot)])
 		{

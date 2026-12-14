@@ -14,7 +14,7 @@ import numpy as np
 from PIL import ImageDraw
 from scipy import ndimage
 from scipy.interpolate import LinearNDInterpolator
-from scipy.spatial import Delaunay, cKDTree
+from scipy.spatial import ConvexHull, Delaunay, cKDTree
 
 import mesh as M
 import siteland as SL
@@ -638,9 +638,43 @@ def building_style(b, area, yard, rng):
     return h, "b_wall", T(pick(rng, WALL_TOWN)), "b_flat", T(pick(rng, ROOF_TOWN))
 
 
+def _lane_points():
+    """완성차와 셔틀이 달리는 길의 점 (layout.json 의 yard.flow)."""
+    flow = _yard_layout()["flow"]
+    out = []
+
+    def walk(v):
+        if isinstance(v, dict):
+            for q in v.values():
+                walk(q)
+        elif isinstance(v, list) and v and isinstance(v[0], list):
+            if len(v) > 1 and all(len(q) in (2, 3) and not isinstance(q[0], list) for q in v):
+                out.append(K.resample(np.asarray(v, float)[:, :2], 2.0)[0])
+            else:
+                for q in v:
+                    walk(q)
+    walk([s.get("drive") for s in flow["sources"]])
+    walk(flow["shuttle"]["path"])
+    walk([w["p"] for w in flow["ways"]])
+    return np.vstack(out)
+
+
+def _building_hull(p, z0, z1, lanes):
+    """건물의 충돌체. 보통은 둘러싼 사각형이고, 차가 달리는 길이 그 사각형 안을 지나면 윤곽의 볼록 껍질로 좁힌다."""
+    cen, u, hu, hw = K.obb(p)
+    near = lanes.query_ball_point(cen, math.hypot(hu, hw) + 5.0)
+    if near:
+        r = lanes.data[near] - cen
+        if ((np.abs(r @ u) < hu + 3.2) & (np.abs(r @ np.array([-u[1], u[0]])) < hw + 3.2)).any():
+            ring = p[ConvexHull(p).vertices]
+            return np.array([(x, y, z) for x, y in ring for z in (z0, z1)])
+    return K.obb_hull(p, z0, z1)
+
+
 def build_town(a, G, data):
     L = G.L
     tiles = defaultdict(K.Buf)                                      # 3 km 칸마다 메시 하나
+    lanes = cKDTree(_lane_points())
 
     def at(x, y):
         return tiles[(int(x // 3000.0), int(y // 3000.0))]
@@ -667,10 +701,10 @@ def build_town(a, G, data):
             return np.c_[q @ u, q @ across]                         # 지붕 골은 긴 변을 따라 되풀이된다
         if b["k"] == "roof":                                        # 기둥 위의 지붕만 있는 구조물
             buf.prism(p, z0 + h - 0.4, z0 + h, wall, roof, wc, rc, floor=True, roof_uv=roof_uv)
-            buf.hulls.append(K.obb_hull(p, z0 + h - 0.4, z0 + h))
+            buf.hulls.append(_building_hull(p, z0 + h - 0.4, z0 + h, lanes))
             continue
         buf.prism(p, zb, z0 + h, wall, roof, wc, rc, base=z0, roof_uv=roof_uv)
-        buf.hulls.append(K.obb_hull(p, zb, z0 + h))
+        buf.hulls.append(_building_hull(p, zb, z0 + h, lanes))
         if b["k"] == "apartments" and h > 25.0 and d < 4000.0:      # 옥탑 (승강기 기계실)
             obox(buf, cen[0], cen[1], math.degrees(math.atan2(u[1], u[0])), min(hu, 6.0), min(hw * 1.2, 5.0), z0 + h, z0 + h + 3.2,
                  "t_matte", wc)
@@ -939,6 +973,7 @@ def build_green(a, G, R, data, built):
     spots.extend((x, y, 2) for x, y in zip(gx[park], gy[park]))
     s = np.asarray(spots, float)
     ok = (L.shore(s[:, 0], s[:, 1]) > 4.0) & ~in_halls(s[:, 0], s[:, 1], 2.0) & (site_dist(s[:, 0], s[:, 1]) < 3000.0)
+    ok &= ~yard_area(s[:, 0], s[:, 1])
     ok &= ~g.pick(built, s[:, 0], s[:, 1]) | ~g.inside(s[:, 0], s[:, 1])
     s = s[ok]
     s = s[~R.on_road(s[:, 0], s[:, 1], 0.8)]
@@ -1061,7 +1096,7 @@ def build_cars(a, G, R, data, built):
                 pos.append((c[0], c[1], math.degrees(math.atan2(tg[i][1], tg[i][0])) + flip))
     q = np.asarray(pos, float)
     g = L.near
-    ok = (L.shore(q[:, 0], q[:, 1]) > 3.0) & ~in_halls(q[:, 0], q[:, 1], 3.0)
+    ok = (L.shore(q[:, 0], q[:, 1]) > 3.0) & ~in_halls(q[:, 0], q[:, 1], 3.0) & ~yard_area(q[:, 0], q[:, 1])
     ok &= ~g.pick(built, q[:, 0], q[:, 1]) | ~g.inside(q[:, 0], q[:, 1])
     q = q[ok]
     _, idx = np.unique(np.floor(q[:, :2] / 2.45).astype(int), axis=0, return_index=True)
@@ -1175,11 +1210,90 @@ def _yard_layout():
         return json.load(f)["yard"]
 
 
-def build_yard(a, G, R):
-    """선적부두: 안벽, 자동차 운반선, 야적장 주차 칸과 세워 둔 차. 칸 자리는 layout.json 의 yard."""
+_YARD = {}
+
+
+def yard_area(x, y, pad=4.0):
+    """야적장의 주차장, 인계 구역, 완성차 도로 위인가. 나무와 길가의 차를 여기에는 두지 않는다."""
+    import yard as Y
+    if not _YARD:
+        yard = _yard_layout()
+        _YARD.update(zones=[np.asarray(z["polygon"], float) for z in yard["zones"]], pads=[r for h in yard["flow"]["hubs"] for r in h["pad"]],
+                     tree=cKDTree(np.vstack([Y._dense(np.asarray(w["p"], float), 3.0) for w in yard["flow"]["ways"]])))
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    out = np.zeros(x.shape, bool)
+    for poly in _YARD["zones"]:
+        m = in_rect((poly[:, 0].min() - pad, poly[:, 1].min() - pad, poly[:, 0].max() + pad, poly[:, 1].max() + pad), x, y)
+        if m.any():
+            out[m] |= Y._inside(poly, x[m], y[m])
+    for r in _YARD["pads"]:
+        out |= in_rect(r, x, y, pad)
+    d, _ = _YARD["tree"].query(np.c_[x, y])
+    return out | (d < 4.5 + pad)
+
+
+# 바닥과 표지에 쓰는 글자. 4 x 6 칸에 그은 획이다
+GLYPHS = {
+    "0": [[(0, 0), (4, 0), (4, 6), (0, 6), (0, 0)]], "1": [[(2, 0), (2, 6)], [(1, 5), (2, 6)]],
+    "2": [[(0, 6), (4, 6), (4, 3), (0, 3), (0, 0), (4, 0)]], "3": [[(0, 6), (4, 6), (4, 0), (0, 0)], [(1, 3), (4, 3)]],
+    "4": [[(0, 6), (0, 3), (4, 3)], [(4, 6), (4, 0)]], "5": [[(4, 6), (0, 6), (0, 3), (4, 3), (4, 0), (0, 0)]],
+    "6": [[(4, 6), (0, 6), (0, 0), (4, 0), (4, 3), (0, 3)]], "7": [[(0, 6), (4, 6), (4, 0)]],
+    "8": [[(0, 0), (4, 0), (4, 6), (0, 6), (0, 0)], [(0, 3), (4, 3)]], "9": [[(4, 3), (0, 3), (0, 6), (4, 6), (4, 0), (0, 0)]],
+    "A": [[(0, 0), (0, 6), (4, 6), (4, 0)], [(0, 3), (4, 3)]], "C": [[(4, 6), (0, 6), (0, 0), (4, 0)]],
+    "B": [[(0, 0), (0, 6), (3, 6), (4, 5), (4, 4), (3, 3), (0, 3)], [(3, 3), (4, 2), (4, 1), (3, 0), (0, 0)]],
+    "-": [[(1, 3), (3, 3)]],
+}
+ADVANCE = 5.6 / 6.0                                                 # 글자 높이에 대한 글자 간격
+
+
+class Paint:
+    """획으로 쓴 글자와 선을 모아 한 번에 면으로 만든다. 높이가 nan 인 점은 바닥에 쓰는 것이고, 지면에서 lift 만큼 띄운다."""
+
+    def __init__(self, normal=(0.0, 0.0, 1.0)):
+        self.q = defaultdict(list)                                  # (재질, 색) -> 사각형의 네 점
+        self.normal = np.asarray(normal, float)
+
+    def line(self, key, a, b, width):
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        ground = bool(np.isnan(a[2]))
+        if ground:
+            a, b = np.array([a[0], a[1], 0.0]), np.array([b[0], b[1], 0.0])
+        t = (b - a) / max(float(np.linalg.norm(b - a)), 1e-9)
+        n = np.cross(self.normal, t) * width / 2
+        c = np.array([a - t * width / 2 - n, b + t * width / 2 - n, b + t * width / 2 + n, a - t * width / 2 + n])
+        if ground:
+            c[:, 2] = np.nan
+        self.q[key].append(c)
+
+    def text(self, key, text, center, right, up, height):
+        """center 를 가운데로 right 쪽으로 쓴다."""
+        right, up, k = np.asarray(right, float), np.asarray(up, float), height / 6.0
+        o = np.asarray(center, float) - right * ((len(text) - 1) * ADVANCE * height + 4 * k) / 2 - up * height / 2
+        for i, ch in enumerate(text):
+            base = o + right * i * ADVANCE * height
+            for stroke in GLYPHS[ch]:
+                for (x0, y0), (x1, y1) in zip(stroke[:-1], stroke[1:]):
+                    self.line(key, base + right * x0 * k + up * y0 * k, base + right * x1 * k + up * y1 * k, height * 0.13)
+
+    def into(self, buf, G, lift):
+        for (mat, col), quads in self.q.items():
+            v = np.asarray(quads, float).reshape(-1, 3)
+            ground = np.isnan(v[:, 2])
+            if ground.any():
+                c = v.reshape(-1, 4, 3)[:, :, :2].mean(axis=1)      # 사각형마다 가운데 높이 하나로
+                v[:, 2] = np.where(ground, np.repeat(G.z(c[:, 0], c[:, 1]) + lift, 4), v[:, 2])
+            base = np.arange(len(quads))[:, None] * 4
+            buf.add(v, tuple(self.normal), np.zeros((len(v), 2)), np.concatenate([base + (0, 1, 2), base + (0, 2, 3)]), mat, T(col))
+
+
+def flat(p):
+    return (p[0], p[1], np.nan)
+
+
+def build_yard(a, G, R, data):
+    """선적부두: 안벽, 자동차 운반선, 야적장 주차 칸과 번호, 인계 구역, 공장 출구. 칸 자리는 layout.json 의 yard."""
     import yard as Y
     yard = _yard_layout()
-    rng = np.random.default_rng(31)
     q0, q1 = (np.asarray(q, float) for q in yard["quay"]["line"])
     u = (q1 - q0) / np.linalg.norm(q1 - q0)
     out = np.array([u[1], -u[0]])
@@ -1212,45 +1326,95 @@ def build_yard(a, G, R):
     cz = G.z(corner[..., 0].ravel(), corner[..., 1].ravel()).reshape(-1, 4) + 0.06
     k = np.array([r[4] for r in rows], float)
     uv = np.stack([np.c_[np.ones(len(k)), k - 1], np.c_[np.zeros(len(k)), k - 1], np.c_[np.zeros(len(k)), k], np.c_[np.ones(len(k)), k]], axis=1)
-    cars = K.Buf()                                                  # 주차선이 그려진 바닥
+    lot = K.Buf()                                                   # 주차선이 그려진 바닥
     base = np.arange(len(rows))[:, None] * 4
-    cars.add(np.dstack([corner, cz[..., None]]).reshape(-1, 3), (0, 0, 1), uv.reshape(-1, 2),
-             np.concatenate([base + (0, 2, 1), base + (0, 3, 2)]), "g_park", T("6c6c6a"))
+    lot.add(np.dstack([corner, cz[..., None]]).reshape(-1, 3), (0, 0, 1), uv.reshape(-1, 2),
+            np.concatenate([base + (0, 2, 1), base + (0, 3, 2)]), "g_park", T("6c6c6a"))
+    _numbers(lot, G, yard)
+    _handover(lot, G, R, yard, top)
+    for s in yard["flow"]["sources"]:
+        if "wall" in s:
+            _exit_door(lot, G, data, s)
+    lot.into(a.part("yard"))
+    print("    야적장 칸", len(rows))
 
-    # 다른 공장에서 나온 차 (EV 공장용 띠는 비워 둔다)
-    tmpl = _car(True)
-    lamp = K.Buf()                                                  # 앞뒤가 구분되게 전조등과 후미등 띠
-    lamp.quads([[(2.356, -0.8, 0.58), (2.356, 0.8, 0.58), (2.356, 0.8, 0.70), (2.356, -0.8, 0.70)]], "t_gloss", (0.86, 0.87, 0.84))
-    lamp.quads([[(-2.356, 0.8, 0.84), (-2.356, -0.8, 0.84), (-2.356, -0.8, 0.94), (-2.356, 0.8, 0.94)]], "t_gloss", (0.42, 0.02, 0.02))
-    tmpl.add(lamp.mesh())
-    fill, flip = {}, {}
-    put = []
-    col_of = defaultdict(list)
-    for i, r in enumerate(rows):
-        if r[8] == "static":
-            col_of[(r[1], r[2], r[3])].append(i)
-    for (zone, band, _), idx in col_of.items():
-        f = fill.setdefault((zone, band), rng.uniform(0.72, 0.98))
-        flip.setdefault((zone, band), rng.choice((0.0, 180.0)))
-        m = int(round(len(idx) * min(1.0, f + rng.uniform(-0.12, 0.12))))
-        if rng.random() < 0.04:
-            m = 0
-        if m:
-            put.append(idx[:m])
-    sel = np.concatenate(put)
-    z = G.z(xy[sel, 0], xy[sel, 1]) + 0.08
-    yaw_c = np.array([rows[i][7] + flip[(rows[i][1], rows[i][2])] for i in sel])
-    cols = np.array([T(pick(rng, CAR_COLORS)) for _ in sel])
-    scale = np.c_[rng.uniform(0.94, 1.08, len(sel)), np.ones(len(sel)), rng.uniform(0.95, 1.18, len(sel))]
-    cars.inst(tmpl, np.c_[xy[sel], z], yaw_c, scale, cols)
-    for idx in put:                                                 # 한 열에 붙어 선 차들은 충돌체 하나로 묶는다
-        c0, c1 = xy[idx[0]] - fw[idx[0]] * 2.6, xy[idx[-1]] + fw[idx[-1]] * 2.6
-        s_ = sd[idx[0]] * 1.0
-        zz = G.z(xy[idx, 0], xy[idx, 1])
-        cars.hulls.append(np.array([(*q, h) for q in (c0 - s_, c0 + s_, c1 + s_, c1 - s_) for h in (float(zz.min()) + 0.3, float(zz.max()) + 1.6)]))
-    _handover(cars, G, R, yard, rows, top)
-    cars.into(a.part("yard"))
-    print("    야적장 칸", len(rows), "세워 둔 차", len(sel))
+
+WHITE, YELLOW, GREY = ("t_matte", "e8e8e4"), ("t_matte", "f2c230"), ("t_matte", "a9aaa6")
+
+
+def _numbers(buf, G, yard):
+    """칸 번호. 열마다 통로 쪽 끝에 "구역-열" 을, 칸마다 가운데에 번호의 끝자리를 쓰고, 통로에는 구역 이름을 크게 쓴다.
+    구역이 바뀌는 자리에는 노란 선을 긋는다."""
+    pitch, depth, width = yard["slot"]["pitch"], yard["slot"]["depth"], yard["slot"]["width"]
+    ink = Paint()
+    for z in yard["zones"]:
+        a = math.radians(z["yaw"])
+        u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+        for b in z["bands"]:
+            cols = sorted(b["cols"], key=lambda c: c[0] * u[0] + c[1] * u[1])
+            sides = [(sgn, edge) for sgn, edge, at in ((1.0, b["v0"], b["south"]), (-1.0, b["v1"], b["north"])) if at is not None]
+            seen = {}
+            for i, (x, y, n, part, col) in enumerate(cols):
+                c0 = np.array([x, y])
+                cu, k0 = float(c0 @ u), int(round((float(c0 @ v) - b["v0"] - pitch / 2) / pitch))
+                for sgn, edge in sides:                             # 통로에서 볼 때 바로 읽히게 쓴다
+                    if (sgn > 0 and k0 == 0) or (sgn < 0 and k0 + n == depth):
+                        ink.text(WHITE, f"{z['id']}{part}-{col:03d}", flat(u * cu + v * (edge - sgn * 0.55)), (*(u * sgn), 0.0), (*(v * sgn), 0.0), 0.45)
+                        if cu - seen.get((part, sgn), -1e9) > 45.0:
+                            seen[(part, sgn)] = cu
+                            ink.text(YELLOW, f"{z['id']}{part}", flat(u * (cu + width * 1.5) + v * (edge - sgn * 2.0)), (*(u * sgn), 0.0), (*(v * sgn), 0.0), 1.5)
+                sgn = 1.0 if k0 == 0 and b["south"] is not None else -1.0
+                for j in range(n):                                  # 칸 번호의 끝자리. 남쪽 칸이 1
+                    ink.text(GREY, str(j + 1), flat(c0 + v * pitch * j), (*(u * sgn), 0.0), (*(v * sgn), 0.0), 0.8)
+                if i + 1 < len(cols) and cols[i + 1][3] != part:
+                    m = (cu + float(np.array(cols[i + 1][:2]) @ u)) / 2
+                    ink.line(YELLOW, flat(u * m + v * b["v0"]), flat(u * m + v * b["v1"]), 0.3)
+    ink.into(buf, G, 0.105)
+
+
+def _exit_door(buf, G, data, src):
+    """다른 공장의 완성차 출구. 건물 벽에 문틀과 번호판을 붙이고 도로까지 바닥을 깐다. 모양은 정한 것이다 (추정)"""
+    (dx, dy), yaw = src["wall"]
+    t = np.array([math.cos(math.radians(yaw)), math.sin(math.radians(yaw))])
+    door, best = np.array([dx, dy]), None
+    for b in data["buildings"]:                                     # 출구 뒤쪽으로 가장 가까운 벽
+        poly = np.asarray(b["p"], float)[:, :2]
+        if np.hypot(*(poly - door).T).min() > 400.0:
+            continue
+        for p0, p1 in zip(poly, np.roll(poly, -1, axis=0)):
+            e = p1 - p0
+            den = -t[0] * e[1] + t[1] * e[0]
+            if abs(den) < 1e-9:
+                continue
+            s = ((p0[0] - door[0]) * e[1] - (p0[1] - door[1]) * e[0]) / den
+            f = ((p0[0] - door[0]) * -t[1] - (p0[1] - door[1]) * -t[0]) / den
+            if 0.0 < s < 20.0 and 0.0 <= f <= 1.0 and (best is None or s < best[0]):
+                best = (s, e / np.linalg.norm(e))
+    if best is None:
+        return
+    s, e = best
+    n = np.array([-e[1], e[0]])
+    n = n if float(n @ t) > 0 else -n                               # 벽에서 바깥쪽
+    wall = door - t * s
+    z = float(G.z(wall[0], wall[1]))
+    along = math.degrees(math.atan2(e[1], e[0]))
+    dark, frame = T("15171a"), T("d7d9d6")
+    for off in (-3.3, 3.3):
+        c = wall + e * off + n * 0.35
+        obox(buf, c[0], c[1], along, 0.5, 0.7, z - 0.3, z + 5.0, "t_matte", frame, hull=True)
+    c = wall + n * 0.35
+    obox(buf, c[0], c[1], along, 7.1, 0.7, z + 4.4, z + 5.0, "t_matte", frame, hull=True)
+    c = wall + n * 0.06
+    obox(buf, c[0], c[1], along, 6.1, 0.1, z, z + 4.4, "t_matte", dark)
+    obox(buf, c[0], c[1], along, 3.2, 0.16, z + 5.2, z + 6.8, "t_matte", T("1c3d73"))
+    ink = Paint((*n, 0.0))
+    right = np.cross((0.0, 0.0, 1.0), (*n, 0.0))                    # 밖에서 볼 때 오른쪽
+    ink.text(("t_lit", "f4f4f0"), src["name"][0], (*(wall + n * 0.16), z + 6.0), right, (0.0, 0.0, 1.0), 1.1)
+    ink.into(buf, G, 0.0)
+    reach = s + 4.0                                                 # 벽에서 도로가 시작되는 곳까지의 바닥
+    q = [wall - e * 3.0, wall + e * 3.0, wall + e * 3.0 + n * reach, wall - e * 3.0 + n * reach]
+    zz = G.z(np.array([p[0] for p in q]), np.array([p[1] for p in q])) + 0.07
+    buf.quads([[(*p, h) for p, h in zip(q, zz)]], "g_asphalt", T("5a5b5d"))
 
 
 YARD_LIFT = 0.06                                                    # 야적장 포장면의 높이 (지면에서)
@@ -1260,18 +1424,19 @@ BAY_SIZE, HOME_SIZE = (6.0, 2.9), (4.7, 2.1)                      # 임시 주�
 RISE = 20.0                                                         # 선적 도로가 안벽 윗면으로 올라서는 비탈의 길이
 
 
-def _handover(buf, G, R, yard, rows, quay_top):
-    """야적장 입구의 인계 구역 바닥과 표시, EV 공장용 칸의 초록 테두리. 차와 로봇이 다닐 높이는 yard_ground.json 에 적는다."""
+def _handover(buf, G, R, yard, quay_top):
+    """인계 구역의 바닥과 표시. 차와 로봇이 다닐 높이는 yard_ground.json 에 적는다."""
     import yard as Y
     flow = yard["flow"]
-    pad = flow["pad"]
-    xs = np.linspace(pad["x0"], pad["x1"], int(math.ceil((pad["x1"] - pad["x0"]) / 4.0)) + 1)
-    ys = np.linspace(pad["y0"], pad["y1"], int(math.ceil((pad["y1"] - pad["y0"]) / 4.0)) + 1)
-    gx, gy = np.meshgrid(xs, ys)
-    v = np.c_[gx.ravel(), gy.ravel(), G.z(gx.ravel(), gy.ravel()) + 0.05]
-    idx = np.arange(len(v)).reshape(gx.shape)
-    a0, a1, a2, a3 = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, 1:].ravel(), idx[1:, :-1].ravel()
-    buf.add(v, (0, 0, 1), v[:, :2] / 4.0, np.r_[np.c_[a0, a1, a2], np.c_[a0, a2, a3]], "g_asphalt", T("5a5b5d"))
+    for hub in flow["hubs"]:
+        for x0, y0, x1, y1 in hub["pad"]:
+            xs = np.linspace(x0, x1, int(math.ceil((x1 - x0) / 4.0)) + 1)
+            ys = np.linspace(y0, y1, int(math.ceil((y1 - y0) / 4.0)) + 1)
+            gx, gy = np.meshgrid(xs, ys)
+            v = np.c_[gx.ravel(), gy.ravel(), G.z(gx.ravel(), gy.ravel()) + 0.05]
+            idx = np.arange(len(v)).reshape(gx.shape)
+            a0, a1, a2, a3 = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, 1:].ravel(), idx[1:, :-1].ravel()
+            buf.add(v, (0, 0, 1), v[:, :2] / 4.0, np.r_[np.c_[a0, a1, a2], np.c_[a0, a2, a3]], "g_asphalt", T("5a5b5d"))
 
     def stripe(p0, p1, width, mat, col, lift=0.10):
         p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
@@ -1289,40 +1454,44 @@ def _handover(buf, G, R, yard, rows, quay_top):
         for i in range(4):
             stripe(c[i], c[(i + 1) % 4], width, mat, col)
 
-    for x, y, _ in flow["bays"]:                                    # 차를 임시로 세우는 자리와 로봇 대기 자리: EV 공장용 칸과 같은 초록 테두리
-        frame(x, y, BAY_SIZE[0], BAY_SIZE[1], 0.30, "t_lit", T("19c55a"))
-    for x, y, _ in flow["homes"]:
-        frame(x, y, HOME_SIZE[0], HOME_SIZE[1], 0.22, "t_lit", T("19c55a"))
+    ink = Paint()
+    for hub in flow["hubs"]:                                        # 차를 임시로 세우는 자리와 로봇 대기 자리 (초록 테두리)
+        for i, (x, y, _) in enumerate(hub["bays"]):
+            frame(x, y, BAY_SIZE[0], BAY_SIZE[1], 0.30, "t_lit", T("19c55a"))
+            ink.text(WHITE, f"{hub['id']}{i + 1}", flat((x - BAY_SIZE[0] / 2 - 1.2, y)), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0), 0.7)
+        for x, y, _ in hub["homes"]:
+            frame(x, y, HOME_SIZE[0], HOME_SIZE[1], 0.22, "t_lit", T("19c55a"))
+        ys = [b[1] for b in hub["bays"]] + [h[1] for h in hub["homes"]]
+        y0, y1 = min(min(ys) - 4.0, min(r[1] for r in hub["pad"]) + 1.0), max(r[3] for r in hub["pad"]) - 3.0
+        for x in hub["corridor"]:                                   # 통로로 가는 길의 차로 중심 점선
+            for y in np.arange(y0, y1, 6.0):
+                stripe((x, y), (x, y + 2.0), 0.12, "t_matte", T("e8e8e4"))
+    ink.into(buf, G, 0.105)
     w = np.array(flow["drivers"]["wait"])                           # 셔틀을 기다리는 자리 (흰색)
     frame(*w.mean(axis=0), np.ptp(w[:, 0]) + 1.6, np.ptp(w[:, 1]) + 1.6, 0.12, "t_matte", T("e8e8e4"))
-    for x in flow["corridor"]:                                      # 통로로 가는 길의 차로 중심 점선
-        for y in np.arange(flow["homes"][-1][1] - 12.0, pad["y1"] - 3.0, 6.0):
-            stripe((x, y), (x, y + 2.0), 0.12, "t_matte", T("e8e8e4"))
-
-    # EV 공장용 칸의 바깥 둘레만 초록으로
-    hw, hp = yard["slot"]["width"] / 2, yard["slot"]["pitch"] / 2
-    sim = {(round(r[5], 2), round(r[6], 2)) for r in rows if r[8] == "sim"}
-    edges = 0
-    for x, y in sim:
-        for dx, dy, e0, e1 in ((2 * hw, 0, (x + hw, y - hp), (x + hw, y + hp)), (-2 * hw, 0, (x - hw, y - hp), (x - hw, y + hp)),
-                               (0, 2 * hp, (x - hw, y + hp), (x + hw, y + hp)), (0, -2 * hp, (x - hw, y - hp), (x + hw, y - hp))):
-            if (round(x + dx, 2), round(y + dy, 2)) not in sim:
-                stripe(e0, e1, 0.45, "t_lit", T("19c55a"), lift=0.11)
-                edges += 1
-    print("    초록 테두리", edges, "구간")
 
     def lift3(p):
         p = np.asarray(p, float)
         z = R.surface(p[:, 0], p[:, 1])
-        z = np.where(np.isnan(z), G.z(p[:, 0], p[:, 1]) + np.where(p[:, 0] > 3000.0, YARD_LIFT, 0.0), z)
+        z = np.where(np.isnan(z), G.z(p[:, 0], p[:, 1]) + YARD_LIFT * yard_area(p[:, 0], p[:, 1], 0.0), z)
         z = np.where(in_rect(BLD, p[:, 0], p[:, 1]), 0.0, z)
         return [[round(float(a), 3), round(float(b), 3), round(float(c), 3)] for a, b, c in np.c_[p, z]]
 
+    # 선적 도로와 통로 길의 노면. 격자에서는 가까운 점의 높이를 쓴다
+    load = [(p, z, wd) for p, z, wd in R.surf if abs(wd - next(w["w"] for w in flow["ways"] if w.get("w"))) < 1e-6]
+    lp = np.vstack([np.c_[Y._dense(p, 1.0), np.interp(np.r_[0.0, np.cumsum(np.hypot(*np.diff(Y._dense(p, 1.0), axis=0).T))],
+                                                      np.r_[0.0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))], z)] for p, z, _ in load])
+    load_tree, load_half = cKDTree(lp[:, :2]), load[0][2] / 2
+
     def grid(x0, y0, x1, y1, lift, step=2.0):
         gx, gy = np.meshgrid(np.arange(x0, x1 + 0.01, step), np.arange(y0, y1 + 0.01, step))
-        z = G.z(gx.ravel(), gy.ravel()) + lift
-        z = np.where(in_rect(BLD, gx.ravel(), gy.ravel()), 0.0, z)
-        return dict(x0=x0, y0=y0, step=step, nx=gx.shape[1], ny=gx.shape[0], z=[round(float(h), 3) for h in z])
+        gx, gy = gx.ravel(), gy.ravel()
+        z = G.z(gx, gy) + lift
+        if lift:
+            d, i = load_tree.query(np.c_[gx, gy])
+            z = np.where(d < load_half + 0.3, np.maximum(z, lp[i, 2]), z)
+        z = np.where(in_rect(BLD, gx, gy), 0.0, z)
+        return dict(x0=x0, y0=y0, step=step, nx=int(round((x1 - x0) / step)) + 1, ny=int(round((y1 - y0) / step)) + 1, z=[round(float(h), 3) for h in z])
 
     def lift_load(p, ship, slope=0.0):
         """선적하러 가는 길의 높이. 건너는 도로의 노면, 안벽으로 오르는 비탈, 안벽 윗면, 선미 램프, 배 안 갑판을 차례로 탄다.
@@ -1357,14 +1526,28 @@ def _handover(buf, G, R, yard, rows, quay_top):
         z = np.where(on, up, z)
         return [[round(float(a), 3), round(float(b), 3), round(float(c), 3)] for a, b, c in np.c_[p, z]]
 
+    # 걷고 달리는 바닥의 높이. 주차장과 인계 구역을 덮는 네모들이고, 겹치는 곳은 앞의 것을 쓴다
+    areas = []
+    for z in yard["zones"]:
+        hub = next(h for h in flow["hubs"] if h["id"] == z["hub"])
+        pts = np.array([r[5:7] for r in Y.slots(yard) if r[8] == z["id"]] + ([(r[0], r[1]) for r in hub["pad"]] + [(r[2], r[3]) for r in hub["pad"]]
+                                                                              if z["id"] == hub["lots"][0] else []))
+        lo, hi = np.floor((pts.min(axis=0) - 12.0) / 2) * 2, np.ceil((pts.max(axis=0) + 12.0) / 2) * 2
+        areas.append((z["id"] != flow["road"]["lot"], [float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])]))
+    paths = dict(shuttle=lift3(flow["shuttle"]["path"]))
+    for s in flow["sources"]:
+        for hub, ways in s["drive"].items():
+            for i, p in enumerate(ways):
+                paths[f"drive_{s['id']}_{hub}{i}"] = lift3(p)
+    for s in flow["load"]["ships"]:
+        paths[f"load_{s['id']}_in"] = lift_load(s["in"], s)
+        paths[f"load_{s['id']}_out"] = lift_load(s["out"][::-1], s)[::-1]
     ground = dict(
-        paths=dict(shuttle=lift3(flow["shuttle"]["path"]), **{f"drive{i}": lift3(p) for i, p in enumerate(flow["drive"])},
-                   **{f"load_{s['id']}_in": lift_load(s["in"], s) for s in flow["load"]["ships"]},
-                   **{f"load_{s['id']}_out": lift_load(s["out"][::-1], s)[::-1] for s in flow["load"]["ships"]}),
-        grids=[grid(3336.0, -246.0, 3726.0, -64.0, YARD_LIFT), grid(-64.0, -60.0, 0.0, 112.0, 0.0)],     # 걷고 달리는 바닥의 높이
+        paths=paths,
+        grids=[grid(*r, YARD_LIFT) for _, r in sorted(areas, key=lambda t: not t[0])] + [grid(-64.0, -60.0, 0.0, 112.0, 0.0)],
         lines=R.outline(),
         # 디지털 보기에서 테두리로 그릴 자리
-        boxes=[[x, y, *BAY_SIZE] for x, y, _ in flow["bays"]] + [[x, y, *HOME_SIZE] for x, y, _ in flow["homes"]])
+        boxes=[[x, y, *BAY_SIZE] for h in flow["hubs"] for x, y, _ in h["bays"]] + [[x, y, *HOME_SIZE] for h in flow["hubs"] for x, y, _ in h["homes"]])
     width = next(w["w"] for w in flow["ways"] if w.get("w"))
     for s in flow["load"]["ships"]:                                 # 안벽으로 오르는 비탈의 노면
         lift_load(s["line"], s, width)
@@ -1411,5 +1594,5 @@ def assets():
     built = built_mask(L, data)
     build_green(a, G, R, data, built)
     build_cars(a, G, R, data, built)
-    build_yard(a, G, R)
+    build_yard(a, G, R, data)
     return [a]
