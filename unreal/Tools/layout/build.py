@@ -51,6 +51,6 @@ if __name__ == "__main__":
     print(f"로봇 {len(layout['robots'])}  작업자 {len(layout['workers'])}  설비 {len(layout['props'])}  펜스 {len(layout['fences'])}")
     try:
         import plan
-        plan.draw(layout, os.path.join(ROOT, "Docs", "layout-plan.png"))
+        plan.draw(layout, os.path.join(ROOT, "..", "docs", "layout-plan.png"))
     except ImportError:
         print("Pillow 가 없어 평면도는 건너뜀")

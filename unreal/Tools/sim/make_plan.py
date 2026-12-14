@@ -3,7 +3,7 @@
     python Tools/sim/make_plan.py [대수]
 
 결과는 Content/Data/sim/production_plan.csv. 줄 순서가 라인을 나오는 차례다.
-실제 계획서가 생기면 같은 제목 줄로 이 파일을 바꿔 넣으면 된다 (형식은 Docs/simulation.md).
+실제 계획서가 생기면 같은 제목 줄로 이 파일을 바꿔 넣으면 된다 (형식은 docs/simulation.md).
 """
 import csv
 import random
