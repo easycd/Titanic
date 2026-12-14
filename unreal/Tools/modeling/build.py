@@ -17,7 +17,7 @@ import render
 
 MODULES = ["a_robots", "a_tools", "a_vehicle", "a_carriers", "a_fixtures", "a_props", "a_building", "a_site", "a_people"]
 OUT_GLB = os.path.join(ROOT, "SourceArt", "Models")
-OUT_PREVIEW = os.path.join(ROOT, "Docs", "previews")
+OUT_PREVIEW = os.path.join(ROOT, "..", "docs", "previews")
 OUT_JSON = os.path.join(ROOT, "Content", "Data", "assets.json")
 
 

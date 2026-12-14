@@ -1,0 +1,15 @@
+# 웹 (프론트엔드, 백엔드)
+node_modules/
+dist/
+build/
+.next/
+.vite/
+coverage/
+.env
+.env.*
+!.env.example
+npm-debug.log*
+yarn-error.log*
+__pycache__/
+*.pyc
+.venv/
