@@ -34,7 +34,7 @@ ZONES = [
          polygon=[(3376.5, 182.4), (3694.1, 182.4), (3700.0, 127.1), (3888.2, 118.8), (3882.4, 32.9), (3815.3, -10.6),
                   (3752.9, -57.6), (3705.9, -116.5), (3664.7, -172.9), (3594.1, -216.5), (3564.7, -234.1), (3376.5, -234.1)]),
     dict(id="C", name="강변 야적 구역", yaw=0.0, split=[(None, 6)], skip=(), edge=("north",),
-         polygon=[(2300.0, -150.0), (2955.0, -150.0), (2955.0, -90.0), (2300.0, -90.0)]),
+         polygon=[(2300.0, -150.0), (2927.0, -150.0), (2927.0, -90.0), (2300.0, -90.0)]),     # 동쪽 끝은 건물 모서리와 선적 길을 비켜 줄였다
 ]
 
 QUAY = [(3023.5, -264.7), (3911.8, -452.9)]          # 안벽선 (지도의 해안선)
@@ -67,7 +67,7 @@ HUBS = [
     dict(id="B", lots=("B", "A"), bay_x=3358.0, bays_y=(-148.0, -144.0, -140.0, -136.0), ev=(3,), service_x=3363.5, corridor=(3366.75, 3370.25),
          homes=[(3358.0, -156.0, -2.2, 18), (3374.6, -124.0, 2.2, 10)], pad=[(3343.0, -197.0, 3377.8, -76.6), (3363.0, -76.6, 3377.8, 131.5)]),
     dict(id="C", lots=("C",), bay_x=2278.0, bays_y=(-128.0, -124.0, -120.0, -116.0), ev=(3,), service_x=2283.5, corridor=(2286.75, 2290.25),
-         homes=[(2278.0, -110.0, 2.2, 8)], pad=[(2260.0, -134.0, 2301.4, -92.5)], turn_x=2268.0, leave=(2263.0, -114.0)),
+         homes=[(2278.0, -110.0, 2.2, 8), (2296.6, -128.0, 2.2, 8)], pad=[(2260.0, -134.0, 2301.4, -92.5)], turn_x=2268.0, leave=(2263.0, -114.0)),
 ]
 CORRIDOR = HUBS[0]["corridor"]
 # 차가 나오는 공장 여섯 곳. EV 는 라인까지 만든 공장이고 나머지는 출구에서 차만 나온다.
@@ -79,11 +79,11 @@ FACTORIES = [
          lead=[(1610.28, 295.02), (1622.05, 289.5), (1605.6, 279.1), (1556.9, 170.6), (1459.33, -58.81)], road=5),
     dict(id="F2", name="2공장", model="GV80", wmi="KMU", vds="HB81B", plant="U", takt=170.0,
          lead=[(1702.0, 258.5), (1701.8, 238.9), (1677.7, 247.8), (1641.1, 265.2), (1605.6, 279.1), (1556.9, 170.6), (1459.33, -58.81)], road=5),
-    dict(id="F3", name="3공장", model="아반떼", wmi="KMH", vds="LM41A", plant="U", takt=190.0,
+    dict(id="F3", name="3공장", model="투싼", wmi="KMH", vds="JB81A", plant="U", takt=190.0,
          lead=[(1680.0, -35.5), (1680.0, -85.71)], road=2),
     dict(id="F4", name="4공장", model="팰리세이드", wmi="KMH", vds="R381A", plant="U", takt=160.0,
          lead=[(2163.6, -31.3), (2163.6, -132.05)], road=2),
-    dict(id="F5", name="5공장", model="투싼", wmi="KMH", vds="JB81A", plant="U", takt=180.0,
+    dict(id="F5", name="5공장", model="G80", wmi="KMT", vds="GB41B", plant="U", takt=180.0,
          lead=[(2500.0, -54.6), (2500.0, -63.95), (2419.3, -56.4), (2163.6, -50.96), (2163.6, -132.05)], road=4),
 ]
 HEADWAY = 6.0                                       # 같은 차로를 달리는 차 사이에 두는 간격 (초)
@@ -97,6 +97,9 @@ LOAD_LANE = 1.6                                      # 차로 중심이 도로 �
 LOAD_CLEAR = 3.45                                    # 선적 도로 중심에서 이만큼 안에는 칸을 두지 않는다
 # order: 먼저 싣는 지역부터. 나중에 내릴 차를 먼저 실어 안쪽에 둔다. ship: 생산계획서에 배가 적혀 있지 않은 차를 싣는 배
 LOAD = dict(ship="S2", order=["미국", "유럽", "중동"], approach=14.0)
+# 선적 도로에 바로 닿지 않는 주차장에서 부두 안벽 야적장의 통로 서쪽 끝까지 가는 길. 강변 야적 구역(C)의 차는 이 길로 아산로를 건넌다 (추정)
+#   x: 통로에서 남쪽으로 꺾는 곳. south: 아산로를 건넌 뒤 부두 쪽으로 꺾는 곳 (y). lead, back: 양 끝에서 통로 위를 가는 길이
+LINKS = [dict(lot="C", x=2930.0, south=-188.0, lead=14.0, back=12.0)]
 # 갑판에 차를 세우는 줄. 주갑판은 선미 문 바로 안쪽이 가로 통로이고, 줄은 거기서 뱃머리 쪽으로 뻗는다.
 # lanes: 배 중심선에서 안벽 쪽으로 잰 줄의 자리. 기둥(±6.78)과 기관실 통풍 구획, 안벽 반대쪽 뱃전의 경사로를 피했다
 # 다른 층은 배 가운데(mid)에 가로 통로를 두고 줄이 뱃머리 쪽(fore 대)과 선미 쪽(aft 대)으로 뻗는다.
@@ -336,6 +339,22 @@ def _offset(p, d):
     return p + np.c_[m[:, 1], -m[:, 0]] * (d / cos)[:, None]
 
 
+def _meet(p, q):
+    """꺾인 선 p 와 q 가 만나는 점."""
+    for a, b in zip(p[:-1], p[1:]):
+        near = np.nonzero(np.hypot(*(q - a).T) < np.linalg.norm(b - a) + 40.0)[0]
+        for i in near[near < len(q) - 1]:
+            c, d = q[i], q[i + 1]
+            den = (b - a)[0] * (d - c)[1] - (b - a)[1] * (d - c)[0]
+            if abs(den) < 1e-9:
+                continue
+            t = ((c - a)[0] * (d - c)[1] - (c - a)[1] * (d - c)[0]) / den
+            u = ((c - a)[0] * (b - a)[1] - (c - a)[1] * (b - a)[0]) / den
+            if 0.0 <= t <= 1.0 and 0.0 <= u <= 1.0:
+                return a + (b - a) * t
+    raise RuntimeError("두 길이 만나지 않는다")
+
+
 def _length(p):
     return float(np.linalg.norm(np.diff(np.asarray(p, float), axis=0), axis=1).sum())
 
@@ -543,6 +562,15 @@ def flow(route, zones):
     on = np.concatenate([p[np.abs(p @ va - aisle) < 0.05] @ ua for p in load_ways])       # 선적 도로가 통로 위를 가는 구간
     for u0, u1 in ((ends[0], float(on.min()) + 3.0), (float(on.max()) - 3.0, ends[1])):
         load_ways.append(_dense([ua * u0 + va * aisle, ua * u1 + va * aisle], 6.0))
+    links = []
+    for ln in LINKS:
+        ay = next(b["north"] for z in zones if z["id"] == ln["lot"] for b in z["bands"] if b["north"] is not None)
+        line = _dense(_rounded([(ln["x"] - ln["lead"], ay), (ln["x"], ay), (ln["x"], ln["south"]), ua * (ends[0] - ln["back"]) + va * aisle,
+                                ua * ends[0] + va * aisle], 8.0), 3.0)
+        load_ways.append(line)
+        # 완성차 도로를 건너는 곳. 달리는 차와 셔틀이 지나는 시각을 피해 건넌다 (나가는 차로, 돌아오는 차로)
+        cross = [r2([_meet(line, lane)])[0] for lane in (out_lane, back_lane)]
+        links.append(dict(lot=ln["lot"], line=r2(line), cross=cross, **{"in": r2(_offset(line, LOAD_LANE)), "out": r2(_offset(line[::-1], LOAD_LANE))}))
     return dict(
         lane=LANE, load_lane=LOAD_LANE, headway=HEADWAY, door=list(DOOR), drive_rule=DRIVE, robot=ROBOT,
         # 모든 공장의 차가 지나는 곳. 여기를 지나는 시각으로 차 사이의 간격을 잰다
@@ -558,14 +586,15 @@ def flow(route, zones):
             standby=[[round((-3.2 - 0.9 * (i % 12)) if i % 12 < 7 else (-10.6 - 0.9 * (i % 12 - 7)), 2), 94.6 if i < 12 else 92.2] for i in range(DRIVERS)],
             aisle=[93.7, 93.1],
             board=[DOOR[0] - 0.6, DOOR[1] - 1.5],
-            home_walk=r2([stop_f + (1.5, 0.0), (-16.3, stop_f[1] + 1.5), (-16.3, 93.1)]),
+            # 회차하는 셔틀(x -18.5) 옆에서는 4 m 쯤 떨어져 걷고, 대기 자리 줄 끝(x -14.2)은 서쪽으로 비켜 간다
+            home_walk=r2([stop_f + (1.5, 0.0), (-14.6, stop_f[1] + 1.5), (-14.6, 72.0), (-16.3, 76.0), (-16.3, 93.1)]),
             # 야적장: 차에서 내리는 자리(인계 자리 기준), 걸어가는 길의 꺾이는 x, 셔틀을 기다리는 자리와 타는 자리
             alight=[0.6, 1.5], walk_x=walk_x,
             wait=[[round(float(v), 2) for v in gate(SHUTTLE_STOP - 1.0 + 1.0 * (i % 3), LANE + 3.6 - 1.0 * (i // 3))] for i in range(SEATS)],     # 먼 줄부터 채운다
             ride=[round(float(v), 2) for v in gate(SHUTTLE_STOP, LANE + 1.5)]),
         # 도로로 그릴 길 (중심선, 차로 수)
         ways=[dict(p=r2(road[len(c) - 1:]), l=2), dict(p=r2(turn_f), l=1)] + ways + [dict(p=r2(p), l=2, w=LOAD_WIDTH) for p in load_ways],
-        load=dict(ship=LOAD["ship"], order=LOAD["order"], ships=load_ships),
+        load=dict(ship=LOAD["ship"], order=LOAD["order"], ships=load_ships, links=links),
     )
 
 

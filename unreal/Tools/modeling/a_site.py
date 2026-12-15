@@ -293,6 +293,9 @@ REACH = dict(trunk=1e9, primary=1e9, secondary=1e9, motorway=1e9, tertiary=6000.
              living_street=4000.0, road=4000.0, service=2500.0)
 
 
+CROSSINGS = [(3300.0, -300.0, 3600.0, -180.0), (2900.0, -230.0, 3020.0, -130.0)]     # 선적 길이 지도의 도로를 건너는 곳 (x0, y0, x1, y1)
+
+
 def road_spec(r):
     """(재질, 폭, 우선순위, 닿는 거리). 그리지 않는 길이면 None."""
     c = r["c"]
@@ -396,7 +399,7 @@ class Roads:
             if w["c"] == "transfer":
                 self.surf.append((p, z, width))
                 self.marks.append((p, z, width, w["l"]))
-            elif lift is None and bool(((p[:, 0] > 3300.0) & (p[:, 0] < 3600.0) & (p[:, 1] > -300.0) & (p[:, 1] < -180.0)).any()):
+            elif lift is None and any(bool(in_rect(r, p[:, 0], p[:, 1]).any()) for r in CROSSINGS):
                 self.other.append((p, z, width))
             for run in runs(~in_rect(BLD, p[:, 0], p[:, 1], 0.0 if w["c"] == "transfer" else width / 2 + 0.3)):
                 K.ribbon(buf, p[run], z[run], s[run], width, mat, skirt=1.2 if lift is not None else 0.0)
@@ -1493,13 +1496,17 @@ def _handover(buf, G, R, yard, quay_top):
         z = np.where(in_rect(BLD, gx, gy), 0.0, z)
         return dict(x0=x0, y0=y0, step=step, nx=int(round((x1 - x0) / step)) + 1, ny=int(round((y1 - y0) / step)) + 1, z=[round(float(h), 3) for h in z])
 
+    def cross(p):
+        """길의 높이. 건너는 지도 도로 위에서는 그 노면을 탄다."""
+        z = np.array([q[2] for q in lift3(p)])
+        zo = R.surface(p[:, 0], p[:, 1], R.other)
+        return np.where(np.isnan(zo), z, np.maximum(z, zo + 0.01))
+
     def lift_load(p, ship, slope=0.0):
         """선적하러 가는 길의 높이. 건너는 도로의 노면, 안벽으로 오르는 비탈, 안벽 윗면, 선미 램프, 배 안 갑판을 차례로 탄다.
         slope 가 있으면 그 폭으로 비탈의 노면도 만든다."""
         p = np.asarray(p, float)
-        z = np.array([q[2] for q in lift3(p)])
-        zo = R.surface(p[:, 0], p[:, 1], R.other)
-        z = np.where(np.isnan(zo), z, np.maximum(z, zo + 0.01))
+        z = cross(p)
         on_quay = Y._seg_dist(p[:, 0], p[:, 1], *yard["quay"]["line"]) < yard["quay"]["strip"]
         z = np.where(on_quay, np.maximum(z, quay_top + 0.02), z)
         d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
@@ -1542,6 +1549,10 @@ def _handover(buf, G, R, yard, quay_top):
     for s in flow["load"]["ships"]:
         paths[f"load_{s['id']}_in"] = lift_load(s["in"], s)
         paths[f"load_{s['id']}_out"] = lift_load(s["out"][::-1], s)[::-1]
+    for ln in flow["load"]["links"]:                               # 다른 주차장에서 부두 통로까지 건너가는 길
+        for side in ("in", "out"):
+            q = np.asarray(ln[side], float)
+            paths[f"link_{ln['lot']}_{side}"] = [[round(float(a), 3), round(float(b), 3), round(float(c), 3)] for a, b, c in np.c_[q, cross(q)]]
     ground = dict(
         paths=paths,
         grids=[grid(*r, YARD_LIFT) for _, r in sorted(areas, key=lambda t: not t[0])] + [grid(-64.0, -60.0, 0.0, 112.0, 0.0)],

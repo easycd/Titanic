@@ -208,7 +208,7 @@ public:
 	int NumRehandles() const { return Rehandles; }         // 앞을 막아 다른 칸으로 옮겨 세운 횟수
 	int NumOutOfOrder() const { return OutOfOrder; }       // 옮길 칸이 없어 차례를 어기고 실은 대수
 	int NumFreeSlots() const;                              // 비어 있고 로봇이 닿는 칸
-	int NumLoadSlots() const { return LoadSlots; }         // 선적할 수 있는 주차장의 칸 수
+	int NumLoadSlots() const { return LoadSlots; }         // 선적할 수 있는 주차장의 칸 수 (배까지 가는 길이 있는 주차장)
 	int NumFreeLoadSlots() const;                          // 그 가운데 빈칸
 	bool CanLoadFrom(int Slot) const;                      // 그 칸의 차를 배에 실을 수 있는가
 
@@ -275,6 +275,8 @@ private:
 		FWalk ToCar, ToWait;
 		// 칸에서 꺼내는 일 (Moves). Kind 1 은 배에 싣고, 2 는 Slot 으로 옮겨 세운다
 		int Kind = 0, From = -1, Ship = 0;
+		std::vector<std::pair<double, double>> Cross;      // 완성차 도로 위에 있는 동안 (Keys 의 시각). CrossLot 주차장의 건너가는 길
+		int CrossLot = -1;
 	};
 
 	// 로봇 조의 동선을 시각 0 부터 이어 적는다. 곧게 가는 구간과 제자리 회전만 쓴다.
@@ -325,8 +327,9 @@ private:
 		std::vector<FDeckLevel> Levels;                    // 채우는 순서대로
 		std::vector<FDeckLane> Lanes;
 		double Pitch = 5.6;
-		double RouteLead = 200.0;                          // 일을 시작해서 주갑판 가로 통로에 닿기까지 (가장 짧았던 것)
-		double RouteBusy = 0.0;                            // 다른 층에 간 로봇이 주갑판으로 돌아오는 시각. 경사로에는 한 조만 다닌다
+		std::vector<double> RouteLead;                     // 인계 구역마다, 일을 시작해서 주갑판 가로 통로에 닿기까지 (가장 짧았던 것)
+		std::vector<std::pair<double, double>> RouteUse;   // 다른 층에 간 로봇이 경사로 길을 쓰는 시간대. 경사로에는 한 조만 다닌다
+		double RouteSpan = 60.0;                           // 그 길을 쓴 가장 긴 시간
 		std::vector<int> Filled;                           // 줄마다 세운 대수
 		std::vector<double> LaneBusy;                      // 줄마다 로봇이 통로로 나오는 시각
 		double LastExit = 0.0, LastDrop = 0.0, RankDrop = 0.0, OpenAt = 0.0;
@@ -368,14 +371,25 @@ private:
 		double Leave[2] = {0.0, 0.0};
 		int Cross = -1;                                    // 들어오며 맞은편 차로를 건너는 곳
 		std::vector<double> Recent;                        // 최근에 이 구역으로 보낸 차의 TOff
+		double LoadClock = 0.0, ParkTime = 0.0;            // 선적 일을 다음에 정할 시각, 주차 한 대에 걸린 시간의 합
+		int ParkCount = 0, Queued = 0, Front = 0;          // 이 구역 주차장에서 실을 차의 수와, 그 가운데 지금 차례인 지역의 차
 	};
 
-	// 주차장. bRoad 면 로봇이 선적 도로로 건너가서 통로 하나로 드나든다
+	// 주차장. bRoad 면 로봇이 선적 도로로 건너가서 통로 하나로 드나든다.
+	// LinkIn 이 있으면 그 길로 bRoad 주차장의 통로 끝(LinkU)까지 건너가서 배로 간다
 	struct FLot
 	{
 		std::string Id;
 		int Hub = 0;
-		bool bRoad = false;
+		bool bRoad = false, bLoad = false;                 // bLoad: 이 주차장의 차를 배에 실을 수 있다
+		FRoadPath LinkIn, LinkOut;
+		double LinkU = 0.0;
+		// 그 길이 완성차 도로를 건너는 곳 (나가는 차로와 돌아오는 차로 위의 점). 서로 지나는 시각을 피한다
+		bool bCross = false;
+		double CrossOut[2] = {0.0, 0.0}, CrossBack[2] = {0.0, 0.0};
+		double ShuttleOutT = 0.0, ShuttleBackT = 0.0;      // 셔틀이 야적장 정류장을 떠나서, 공장 정류장을 떠나서 여기를 지나기까지
+		std::vector<double> Pass;                          // 차와 셔틀이 지나는 시각. 오름차순
+		std::vector<std::pair<double, double>> Robots;     // 로봇이 건너는 시간대
 		double Yaw = 0.0, C = 1.0, S = 0.0;
 		void World(double U, double V, double& X, double& Y) const { X = U * C - V * S; Y = U * S + V * C; }
 	};
@@ -385,6 +399,7 @@ private:
 	{
 		int Ship = -1;
 		double InS0 = 0.0, InS1 = 0.0, InU0 = 0.0, InU1 = 0.0, OutS0 = 0.0, OutS1 = 0.0, OutU0 = 0.0, OutU1 = 0.0;
+		double InTurn = 0.0, OutTurn = 0.0;                // 통로를 벗어나 배 쪽으로 곧게 가기 시작하는 곳과, 배에서 나와 통로로 꺾기 직전
 	};
 
 	// 달리는 차가 맞은편 차로를 건너는 곳. 그 차로로는 셔틀이 공장으로 돌아간다
@@ -411,6 +426,7 @@ private:
 
 	const FJob* JobOf(long long Sequence) const;
 	double ClearDeparture(const FSource& Src, int Hub, int Bay, double Depart) const;
+	double CrossTime(const FLot& Lot, const FRoadPath& Path) const;      // 그 길로 달리는 차가 출발해서 건너는 곳을 지나기까지. 지나지 않으면 음수
 	void Forget(double T);                                 // 오래전에 끝난 일의 Prints 를 비운다
 	void TargetOf(const FJob& Job, double T, FYardTarget& Out) const;
 	const FJob& Work(int Ref) const { return Ref >= 0 ? Jobs[static_cast<size_t>(Ref)] : Moves[static_cast<size_t>(-1 - Ref)]; }
@@ -418,12 +434,14 @@ private:
 	bool Reach(int Slot, bool bFromNorth) const;
 	bool PlanRobot(FJob& Job);
 	bool Settle(FJob& Job, const double Cut[2], const double MinShift[3], double TLift, double TDrop, double Duration);
-	int ParkingPairs() const;
-	bool PlanNext(double P, std::vector<FYardEvent>& Events);
+	int ParkingPairs(int Hub) const;
+	bool PlanNext(int Hub, double P, std::vector<FYardEvent>& Events);
+	void RoadToShip(FTrack& R, double U, double Lead, int Ship) const;
+	double ShipToRoad(FTrack& R, int Ship, double U) const;
 	void PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom, int To, int Ship, int Rank, double P, std::vector<FYardEvent>& Events);
 	void CountWaiting();
 	void MoveCarAt(const FJob& Move, double T, FYardCarState& Out) const;
-	bool RouteOpen(int Ship, double P) const;              // 지금 출발하면 경사로가 비어 있을 때 닿는가
+	bool RouteOpen(int Ship, double P, int Hub) const;     // 지금 출발하면 경사로가 비어 있을 때 닿는가
 	int PickLane(int Ship) const;                          // 자리가 남은 줄. 없으면 -1
 	void Sail(int Ship);                                   // 갑판이 다 찬 배를 떠나보낸 것으로 치고 비운다
 	void DeckSpot(const FShip& Ship, int Row, int Index, double& X, double& Y, double& Z) const;
@@ -452,7 +470,7 @@ private:
 	std::vector<char> BayEv;                               // EV 공장 차가 서는 자리
 	FRoadSide RoadSide[2];                                 // 0 동쪽으로, 1 서쪽으로 가는 길
 	double RoadAisle = 0.0, RoadLane = 1.6, RoadSplit = 0.0;
-	int LoadHub = 0, LoadLot = -1, LoadSlots = 0;          // 선적 도로가 시작되는 인계 구역과, 거기서 바로 닿는 주차장
+	int LoadHub = 0, RoadLot = -1, LoadSlots = 0;          // 선적 도로가 시작되는 인계 구역과, 그 도로가 통로 위를 가는 주차장
 	double Headway = 10.0, ShuttleToRef = 0.0;
 	std::vector<double> Passes;                            // 차와 셔틀이 기준점을 지나는 시각. 오름차순
 	std::vector<double> MergeTimes;                        // 셔틀이 공장 앞에서 나가는 차로에 드는 시각
@@ -507,7 +525,7 @@ private:
 	std::vector<double> LiftTimes, AboardTimes;            // 오름차순
 	std::vector<int> Waiting;                              // 열마다 실을 차가 몇 대 남았나
 	std::vector<FLoadCar> Queue;                           // 실을 차. Rank 순
-	double LoadClock = 0.0, LastAboard = 0.0, MoveSpan = 0.0, ParkTime = 0.0;
-	int Loads = 0, Rehandles = 0, OutOfOrder = 0, ParkCount = 0;
+	double LoadNow = 0.0, LastAboard = 0.0, MoveSpan = 0.0;  // LoadNow: 마지막으로 선적 일을 정한 시각. 그보다 앞선 때의 일은 정하지 않는다
+	int Loads = 0, Rehandles = 0, OutOfOrder = 0;
 };
 }
