@@ -1,0 +1,154 @@
+# backend/server
+
+미리 보기 서버 (Spring Boot)가 들어갈 자리다. 비교 요청 (주문)을 받아 대응안마다 작업을 만들고, 계산 프로그램을 불러 결과를 저장한다.
+
+규칙과 설계 결정은 `.claude/CLAUDE.md` 에 있다 (저장소에 올라가지 않는 파일). 이 문서는 만드는 순서와 확인 방법을 적는다.
+
+## 프로젝트 만들기
+
+IntelliJ 의 새 프로젝트 > Spring Boot (또는 start.spring.io) 로 만든다. **만들어진 내용이 이 폴더 (`backend/server/`) 바로 아래에 오게 한다.**
+`backend/server/build.gradle` 처럼 되어야 하고, `backend/server/server/...` 처럼 한 겹 더 들어가면 안 된다.
+
+| 항목            | 값                                                                                               |
+|-----------------|--------------------------------------------------------------------------------------------------|
+| 언어            | Java 21 (JDK 21 로 실행한다.)                                                                    |
+| Spring Boot     | 4.1.3 (목록에 4.1.2가 없어 가장 가까운 것)                                                       |
+| 빌드 도구       | Gradle (Groovy), 래퍼 포함                                                                       |
+| Group           | `titanic`                                                                                        |
+| Artifact / Name | `preview-server`                                                                                 |
+| Package name    | `titanic.preview`                                                                                |
+| Packaging       | Jar                                                                                              |
+
+넣을 의존성 (화면에 보이는 이름):
+
+| 의존성               | 쓰는 곳                                                                         |
+|----------------------|---------------------------------------------------------------------------------|
+| Spring Web           | HTTP 요청 받기                                                                  |
+| Spring Data JPA      | 엔티티와 리포지토리                                                                    |
+| PostgreSQL Driver    | DB 접속                                                                         |
+| Flyway Migration     | 표 만들기                                                                       |
+| Validation           | 입력값 검증                                                                     |
+| Spring Boot Actuator | 서버 상태 확인 주소 (`/actuator/health`). 컨테이너가 살아 있는지 볼 때 쓴다     |
+| Testcontainers       | 테스트할 때 진짜 PostgreSQL 을 띄운다. DB 가 필요한 테스트는 모두 이것으로 한다 |
+
+넣지 않는 것: Spring Security. 의존성 표에 Lombok 줄 추가
+
+## 만든 뒤 놓을 것
+
+```
+backend/server/
+├─ build.gradle, settings.gradle, gradlew, gradlew.bat, gradle/   만들기 도구가 넣어 준다
+├─ .dockerignore                                이미 있다
+├─ Dockerfile                                   직접 쓴다 (2단계)
+└─ src/
+   ├─ main/java/titanic/preview/
+   │  ├─ ServerApplication.java                  만들기 도구가 넣어 준다
+   │  ├─ order/                                  주문: controller, service, repository, dto
+   │  ├─ job/                                    작업: 실행, 상태 바꾸기, 재시작 처리
+   │  ├─ scorer/                                 계산 프로그램을 부르는 쪽 (인터페이스 + 구현)
+   │  └─ common/                                 전역 예외 처리, 공통 오류 응답
+   ├─ main/resources/
+   │  ├─ application.yaml                        아래 "설정" 참고
+   │  └─ db/migration/V1__init.sql               표 정의 (Flyway). 반영한 뒤에는 고치지 않고 V2 를 만든다
+   └─ test/java/titanic/preview/
+```
+
+꾸러미는 기능 (order, job, scorer)으로 먼저 나누고 그 안에 계층 (controller, service, repository, dto)을 둔다. OnTrack 과 같은 방식이다
+(`auth/controller`, `auth/service` ...). 필요 없는 폴더는 만들지 않는다.
+
+## 주소 (초안)
+
+확정한 형식은 `docs/interfaces.md` 에 적는다. 아래는 시작점이다.
+
+| 방법과 주소                                        | 하는 일                                                  | 응답                                                                  |
+|----------------------------------------------------|----------------------------------------------------------|-----------------------------------------------------------------------|
+| `POST /api/orders`                                 | 주문을 받고 대응안마다 작업을 QUEUED 로 만든다           | 202 + 주문 번호. 입력이 잘못되면 400, 기다리는 작업이 너무 많으면 429 |
+| `GET /api/orders/{orderId}`                        | 주문과 그 작업들의 상태, 끝난 작업의 결과                | 200. 없으면 404                                                       |
+| `GET /api/orders/{orderId}/jobs`                   | 작업 목록(시도 번호, 상태, 실패 사유, 걸린 시간)         | 200                                                                   |
+| `POST /api/orders/{orderId}/jobs/{jobId}/attempts` | 끝난 작업을 다시 돌린다. 기존 행은 두고 새 시도를 만든다 | 202. 아직 돌고 있으면 409                                             |
+
+`POST /api/orders` 는 `Idempotency-Key` 헤더를 받는다. 같은 키의 주문이 이미 있으면 새로 만들지 않고 그 주문을 돌려준다.
+
+## 표 (생각할 것)
+
+`V1__init.sql` 은 직접 쓴다. 쓰기 전에 아래 질문에 답해 본다.
+
+- 주문과 작업을 잇는 열은 무엇인가. 작업을 "주문 번호 + 대응안 번호 + 시도 번호"로 하나만 있게 하려면 어떤 제약이 필요한가.
+- 요청 키가 같은 주문이 두 개 생기지 않게 하려면 어떤 제약이 필요한가. 키가 없는 주문은 어떻게 되는가.
+- 작업의 시각은 몇 개가 필요한가 (만든 시각, 시작한 시각, 끝난 시각). 모두 `timestamptz` 로 둔다.
+- 상태와 실패 사유에 정해진 값만 들어가게 하려면 어떻게 하는가.
+- 결과 (계산 프로그램이 돌려준 것)는 어떤 형식으로 저장하는가. 계산 프로그램의 버전은 어디에 적는가.
+- "QUEUED 인 작업 중 가장 오래된 것"과 "RUNNING 인 작업 전부"를 자주 찾게 된다. 어떤 색인이 필요한가.
+
+## 설정
+
+DB 주소와 비밀번호는 코드에 적지 않고 환경 변수로 받는다. 값이 없으면 `:` 뒤의 기본값을 쓴다. IntelliJ 에서 바로 실행할 때는 기본값 (localhost)으로, 컨테이너에서는 compose 가 넣어
+주는 값으로 돈다.
+
+아래는 뼈대다. 속성 이름은 쓰기 전에 Spring Boot 4.1 문서에서 한 번 확인한다.
+
+```yaml
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${POSTGRES_DB:titanic}
+    username: ${POSTGRES_USER:titanic}
+    password: ${POSTGRES_PASSWORD:}
+    hikari:
+      # 커넥션을 이만큼 기다려도 못 받으면 예외. 기본 30초는 길다
+      connection-timeout: 5000
+  lifecycle:
+    # 끌 때 돌던 요청을 이만큼 기다린다
+    timeout-per-shutdown-phase: 30s
+server:
+  port: 8080
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+preview:
+  job:
+    max-concurrency: ${JOB_MAX_CONCURRENCY:2}
+    queue-max: ${JOB_QUEUE_MAX:100}
+  scorer:
+    url: ${SCORER_URL:http://localhost:8000}
+    timeout-seconds: ${SCORER_TIMEOUT_S:300}
+    token: ${SCORER_TOKEN:}
+    revision: ${TITANIC_REVISION:unknown}
+```
+
+환경 변수 이름은 `infra/.env.example` 과 맞춘 것이다. 세 가지를 구분한다.
+
+- `DB_HOST`, `DB_PORT`, `SCORER_URL` 은 `.env` 에 없다. 서버가 **컨테이너 안에서** 쓰는 값이라 compose 파일이 서버 컨테이너에 직접 넣는다 (DB 는 서비스 이름과
+  5432).
+- `DB_HOST_PORT`, `SERVER_PORT` 는 `.env` 에 있다. **노트북 쪽에서** 여는 포트이고, compose 의 포트 연결에만 쓴다. 서버 코드는 이 값을 읽지 않는다.
+- IntelliJ 에서 실행하면서 `DB_HOST_PORT` 를 5432 가 아닌 값으로 바꿨다면, 실행 설정의 환경 변수에 `DB_PORT` 를 같은 값으로 넣는다.
+
+### 직접 넣을 시간 초과 (OnTrack #32 에서 배운 것)
+
+위 뼈대에는 커넥션 대기 시간만 있다. 아래 둘은 직접 정해서 넣고, 일부러 멈춰서 동작을 확인한다.
+
+- **DB 가 응답 없이 멈췄을 때 끊는 시간.** 드라이버의 소켓 읽기 시간 초과나 쿼리 시간 초과 중 무엇을 쓸지 정한다. 가장 오래 걸리는 정상 쿼리보다 길어야 한다.
+- **계산 프로그램 호출의 연결 시간과 읽기 시간.** 읽기 시간은 `SCORER_TIMEOUT_S` 다. 연결 시간은 그보다 훨씬 짧게 둔다.
+
+## 확인
+
+뼈대를 만든 날:
+
+- IntelliJ 에서 실행했을 때 DB 가 떠 있으면 Flyway 가 돌고 `http://localhost:8080/actuator/health` 가 `UP` 을 돌려준다.
+- DB 가 꺼져 있으면 서버가 뜨다가 멈춘다. 어떤 오류가 나는지 한 번 봐 둔다.
+- `.\gradlew.bat test` 가 통과한다.
+
+기능을 만든 뒤 (하나씩 해 보고 결과를 적는다):
+
+| 일부러 만드는 상황                                     | 기대하는 결과                                                             |
+|--------------------------------------------------------|---------------------------------------------------------------------------|
+| 같은 `Idempotency-Key` 로 주문을 두 번 보낸다          | 주문이 하나만 생긴다                                                      |
+| 계산 프로그램을 끄고 주문한다                          | 작업이 FAILED + `SCORER_UNREACHABLE`                                      |
+| 계산이 `SCORER_TIMEOUT_S` 보다 오래 걸리게 한다        | 작업이 FAILED + `TIMEOUT`, 다른 작업은 계속 돈다                          |
+| 작업이 도는 중에 서버를 끈다                           | 다시 뜬 뒤 그 작업이 FAILED + `INTERRUPTED`, QUEUED 였던 작업은 다시 돈다 |
+| 작업이 도는 중에 DB 를 멈춘다(`docker pause`)          | 정한 시간 안에 예외가 나고, DB 가 돌아오면 사람 손 없이 다시 동작한다     |
+| `JOB_MAX_CONCURRENCY` 보다 많은 작업을 한꺼번에 넣는다 | 상한까지만 RUNNING, 나머지는 QUEUED 로 기다린다                           |
+| 끝난 작업을 다시 돌린다                                | 기존 행은 그대로이고 시도 번호가 하나 큰 새 행이 생긴다                   |

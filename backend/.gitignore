@@ -1,0 +1,35 @@
+# backend/ 아래에만 해당한다. 저장소 전체 규칙은 맨 위 .gitignore 에 있다.
+
+# --- 서버 (Spring Boot) 빌드 결과 ---
+server/build/
+server/target/
+server/out/
+server/bin/
+server/.gradle/
+server/HELP.md
+# 래퍼는 올린다. 받은 사람이 Gradle 이나 Maven 을 따로 깔지 않아도 빌드된다
+!server/gradle/wrapper/gradle-wrapper.jar
+!server/.mvn/wrapper/maven-wrapper.jar
+
+# --- 개발 도구가 만드는 파일 ---
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+
+# --- 내 컴퓨터에만 두는 설정과 비밀 값 ---
+.env
+application-local.yml
+application-local.yaml
+application-local.properties
+*.pem
+
+# --- 계산 프로그램(yardsim)을 직접 빌드한 결과 ---
+yardsim/build/
+
+# --- 파이썬 ---
+__pycache__/
+*.pyc
+.venv/
+venv/

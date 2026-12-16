@@ -1,0 +1,20 @@
+# 이미지를 만들 때 컨테이너로 보내지 않을 것. 빌드가 빨라지고, 비밀 값과 내 PC 의 빌드 결과가 이미지에 섞이지 않는다.
+.git
+.gitignore
+.gradle/
+# 이미지 안에서 빌드하는 방식(여러 단계 Dockerfile)을 전제로 한다.
+# 밖에서 만든 jar 를 복사해 넣는 방식으로 쓸 거면 아래 build/ 줄을 지운다
+build/
+out/
+bin/
+target/
+.idea/
+.vscode/
+*.iml
+HELP.md
+
+# 비밀 값과 내 PC 에만 두는 설정
+.env
+.env.*
+*.pem
+src/main/resources/application-local.*

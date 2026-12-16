@@ -1,0 +1,10 @@
+# 비밀 값. 어떤 항목이 있는지는 .env.example 로 알린다
+.env
+.env.*
+!.env.example
+# 클라우드 서버 접속 키
+*.pem
+*.ppk
+# DB 를 떠 놓은 파일
+*.dump
+*.sql.gz
