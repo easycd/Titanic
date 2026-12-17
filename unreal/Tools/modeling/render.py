@@ -36,8 +36,9 @@ def look_at(eye, target, up=(0, 0, 1)):
 
 
 def render(items, eye, target, size=(1280, 800), fov=40.0, ortho=None, bg=(0.93, 0.94, 0.95), ss=2,
-           light=(-0.45, -0.6, 0.75)):
-    """items: (v, n, tri, mat) 목록. v 는 월드 좌표. ortho 를 주면 그 폭(m)의 직교 투영."""
+           light=(-0.45, -0.6, 0.75), env=False):
+    """items: (v, n, tri, mat) 목록. v 는 월드 좌표. ortho 를 주면 그 폭(m)의 직교 투영.
+    env 를 켜면 매끈한 재질(거칠기 0.2 이하)에 스튜디오 천장과 바닥이 비친다. 유광 도장을 볼 때 쓴다."""
     w, h = size[0] * ss, size[1] * ss
     rot, pos = look_at(eye, target)
     opaque_t, opaque_c, blend_t, blend_c = [], [], [], []
@@ -74,6 +75,15 @@ def render(items, eye, target, size=(1280, 800), fov=40.0, ortho=None, bg=(0.93,
         half /= np.linalg.norm(half, axis=1, keepdims=True)
         ndh = np.clip((nrm * half).sum(axis=1), 0, 1)
         shade_v = 0.30 + 0.50 * diff + 0.12 * fill + 0.10 * sky
+        if env:                                            # 비친 방향의 밝기: 바닥은 어둡고 지평선과 천장 조명판은 밝다
+            ndv = np.clip((nrm * view).sum(axis=1), 0, 1)
+            ref = 2.0 * ndv[:, None] * nrm - view
+            rz = ref[:, 2]
+            step = lambda e0, e1, x: np.clip((x - e0) / (e1 - e0), 0, 1) ** 2 * (3 - 2 * np.clip((x - e0) / (e1 - e0), 0, 1))
+            side = np.abs(ref[:, 1]) / np.maximum(rz, 0.2)   # 천장에는 차 길이 방향으로 긴 조명판이 두 줄 있다
+            bars = step(0.15, 0.50, side) - step(0.85, 1.30, side)
+            room = 0.04 + 0.50 * step(-0.30, 0.04, rz) - 0.42 * step(0.06, 0.30, rz) + (0.10 + 1.30 * bars) * step(0.30, 0.55, rz)
+            fres = (1.0 - ndv) ** 5
         names = np.asarray(mat)
         cols = np.zeros((len(tri), 3, 4), np.float32)
         for name in set(mat):
@@ -88,7 +98,12 @@ def render(items, eye, target, size=(1280, 800), fov=40.0, ortho=None, bg=(0.93,
                 cols[sel, :, :3] = base
             else:
                 hl = gloss * (0.25 + 0.5 * spec[1]) * ndh[idx] ** (8.0 + 120.0 * gloss)
-                cols[sel, :, :3] = np.clip(base * shade_v[idx][..., None] + hl[..., None], 0, 1)
+                lit = base * shade_v[idx][..., None] + hl[..., None]
+                if env and spec[2] <= 0.2:
+                    f0 = 0.05 if alpha < 1.0 or name.startswith("glass") else 0.16 + 0.6 * spec[1] ** 3
+                    f = (f0 + (1.0 - f0) * fres[idx])[..., None]
+                    lit = lit * (1.0 - 0.3 * f) + room[idx][..., None] * f
+                cols[sel, :, :3] = np.clip(lit, 0, 1)
             cols[sel, :, 3] = alpha
         t, cols = t[ok], cols[ok]
         op = cols[:, 0, 3] >= 0.999

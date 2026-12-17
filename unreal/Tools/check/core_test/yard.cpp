@@ -180,6 +180,18 @@ int main(int Argc, char** Argv)
 			}
 		}
 		std::sort(Aboard.begin(), Aboard.end());
+		int FromLot[3] = {0, 0, 0};                         // 주차장마다 실은 대수와 마지막으로 꺼낸 시각
+		double LastLot[3] = {0.0, 0.0, 0.0};
+		for (const Twin::FYardEvent& E : Events)
+		{
+			if (E.Type == Twin::EYardEvent::LoadStart && E.Slot >= 0)
+			{
+				const int L = Log.Slots()[static_cast<size_t>(E.Slot)].Lot[0] - 'A';
+				++FromLot[L];
+				LastLot[L] = std::max(LastLot[L], E.T);
+			}
+		}
+		std::printf("loaded from A %d (last %.0f s) B %d (last %.0f s) C %d (last %.0f s)\n", FromLot[0], LastLot[0], FromLot[1], LastLot[1], FromLot[2], LastLot[2]);
 		int Seen[2] = {0, 0};
 		for (const std::pair<double, int>& A : Aboard)
 		{
