@@ -143,8 +143,9 @@ def draw(out_path):
             for p in path:
                 if len(p) > 1:
                     d.line(m.pts(p), fill=(230, 90, 60), width=4 * SS, joint="curve")
-    load = [tuple(p) for p in Y.load_road(Y.LOAD["ship"])["line"]]
-    d.line(m.pts(load), fill=(140, 60, 170), width=5 * SS, joint="curve")
+    load = yard["flow"]["load"]
+    for line in [sh["line"] for sh in load["ships"]] + [k["line"] for k in load["links"]]:
+        d.line(m.pts(line), fill=(140, 60, 170), width=5 * SS, joint="curve")
 
     # 인계 자리와 로봇 대기 자리
     for hub in yard["flow"]["hubs"]:
@@ -176,7 +177,7 @@ def draw(out_path):
     d.rectangle([lx - 16 * SS, ly - 16 * SS, lx + 380 * SS, (H - 24) * SS], fill=(255, 255, 255), outline=(180, 180, 180))
     rows = [("box", LOT_COLOR["A"], "A 주차장 (A1~A6)"), ("box", LOT_COLOR["B"], "B 주차장 (B1~B6)"),
             ("box", LOT_COLOR["C"], "C 주차장 (C1~C6)"), ("line", (230, 90, 60), "완성차 도로 (공장 → 인계 구역)"),
-            ("line", (140, 60, 170), "선적 도로 (→ 운반선 S2 선미 램프)"), ("box", (40, 180, 70), "인계 자리, 회색은 주차 로봇 대기 자리")]
+            ("line", (140, 60, 170), "선적 도로 (→ 운반선 선미 램프, C → A 연결 도로)"), ("box", (40, 180, 70), "인계 자리, 회색은 주차 로봇 대기 자리")]
     for i, (kind, col, text) in enumerate(rows):
         y = ly + i * 34 * SS
         if kind == "box":
@@ -195,7 +196,7 @@ def draw(out_path):
     d.polygon([(nx, ny - 40 * SS), (nx - 16 * SS, ny + 14 * SS), (nx, ny + 2 * SS), (nx + 16 * SS, ny + 14 * SS)], fill=(40, 40, 40))
     _label(d, (nx, ny + 36 * SS), "북", mid, (40, 40, 40))
 
-    _label(d, (40 * SS, 40 * SS), "울산 수출 선적부두 야적장 · 칸 12,220 · 구역 18 · 주차 로봇 36조", big, (30, 30, 30), anchor="lm")
+    _label(d, (40 * SS, 40 * SS), f"울산 수출 선적부두 야적장 · 칸 {sum(p[2] for p in parts.values()):,} · 구역 {len(parts)} · 주차 로봇 {sum(len(h['homes']) for h in yard['flow']['hubs'])}조", big, (30, 30, 30), anchor="lm")
     _label(d, (40 * SS, 78 * SS), "칸 번호는 구역-열-칸 (예 B3-117-5). 같은 주차장 안의 구역은 진하기를 번갈아 칠함", small, (80, 80, 80), anchor="lm")
     _label(d, (W * SS - 20 * SS, H * SS - 14 * SS), "지도 자료 © OpenStreetMap contributors", _font(11), (120, 120, 120), anchor="rb")
 
