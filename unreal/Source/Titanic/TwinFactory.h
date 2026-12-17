@@ -200,6 +200,8 @@ private:
 	// VIN 이 있는 차를 모두 돈다 (공장 좌표 m, 도). Visit 가 false 를 돌려주면 멈춘다.
 	void EachVehicle(TFunctionRef<bool(int64, double, double, double, double)> Visit) const;
 	FLinearColor ColorOf(int64 Sequence) const;
+	int32 KindOf(int64 Sequence) const;                    // 야적장에서 그릴 차종 번호 (FTwinYardView::KindOfModel)
+	void LoadCarModels();                                  // car_models.json: 차종별 모델과 대표 색
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ATwinUnit>> Units;                   // 묶음 번호 순서, 고정물 자리는 비어 있다
@@ -220,6 +222,13 @@ private:
 	Twin::FProductionPlan Plan;
 	Twin::FSlotAssignment Assignment;
 	TSharedPtr<FTwinYardView> YardView;
+	Twin::JValue CarModels;
+	struct FModelColor
+	{
+		FString Hex, Name;
+	};
+	TMap<FString, TArray<FModelColor>> ModelColors;        // 차종 이름으로 찾는 대표 색. 없는 차종은 GV90 의 색을 돌려 쓴다
+	mutable TMap<int64, int32> KindCache;                  // 순번으로 찾아 둔 차종 번호
 	TSharedPtr<FTwinDigitalView> Digital;
 	TArray<Twin::FYardEvent> YardEvents;                   // 시각 순서. YardHead 앞은 이미 기록했다
 	int32 YardHead = 0;

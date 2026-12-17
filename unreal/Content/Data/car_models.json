@@ -1,0 +1,10 @@
+{
+  "models": [
+    {"model": "GV90", "asset": "gv90_yard", "size": [5.29, 2.04, 1.8], "wheelbase": 3.245, "colors": []},
+    {"model": "아이오닉 5", "asset": "ioniq5_yard", "size": [4.657, 1.913, 1.628], "wheelbase": 3.022, "colors": [{"name": "아틀라스 화이트", "hex": "EDEDE8"}, {"name": "그래비티 골드 매트", "hex": "8E8779"}, {"name": "루시드 블루 펄", "hex": "2C4A73"}]},
+    {"model": "GV80", "asset": "gv80_yard", "size": [4.934, 1.965, 1.724], "wheelbase": 2.95, "colors": [{"name": "우유니 화이트", "hex": "EEEDE8"}, {"name": "비크 블랙", "hex": "0D0E10"}, {"name": "카디프 그린", "hex": "2F4A3C"}]},
+    {"model": "투싼", "asset": "tucson_yard", "size": [4.641, 1.865, 1.679], "wheelbase": 2.745, "colors": [{"name": "크리미 화이트 펄", "hex": "ECEAE2"}, {"name": "아마존 그레이 메탈릭", "hex": "4D5552"}, {"name": "팬텀 블랙 펄", "hex": "101113"}]},
+    {"model": "팰리세이드", "asset": "palisade_yard", "size": [5.075, 1.997, 1.82], "wheelbase": 2.972, "colors": [{"name": "크리미 화이트 펄", "hex": "ECEAE2"}, {"name": "어비스 블랙 펄", "hex": "0E0F12"}, {"name": "로버스트 에메랄드 펄", "hex": "23423A"}]},
+    {"model": "G80", "asset": "g80_yard", "size": [5.002, 1.966, 1.522], "wheelbase": 3.001, "colors": [{"name": "우유니 화이트", "hex": "EEEDE8"}, {"name": "마칼루 그레이", "hex": "55585B"}, {"name": "태즈먼 블루", "hex": "1E3350"}]}
+  ]
+}

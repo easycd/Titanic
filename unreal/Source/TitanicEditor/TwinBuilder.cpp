@@ -673,7 +673,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	Settings.bGenerateLightmapUVs = false;                 // 조명은 전부 동적이다
 	Settings.bUseFullPrecisionUVs = true;                  // 색과 m 단위 UV 를 그대로 싣는다
 	Settings.bBuildReversedIndexBuffer = false;
-	if (MeshName.StartsWith(TEXT("gv90_yard")))
+	if (MeshName.EndsWith(TEXT("_yard")))
 	{
 		// 야적장에는 같은 차가 수천 대 선다. 가까운 차만 원래 모델로 그리고 먼 차는 엔진이 줄인 단계로 그린다.
 		static const float Percent[] = {1.0f, 0.3f, 0.08f, 0.02f};

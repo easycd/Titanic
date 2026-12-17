@@ -63,7 +63,7 @@ FTwinYardView::FBody FTwinYardView::Spawn(const FString& Id, int32 Asset, const 
 	return Body;
 }
 
-bool FTwinYardView::Init(UWorld* InWorld, AActor* InOwner, const Twin::FScene& Scene, const Twin::FYardFlow& Flow,
+bool FTwinYardView::Init(UWorld* InWorld, AActor* InOwner, const Twin::FScene& Scene, const Twin::FYardFlow& Flow, const Twin::JValue& Models,
 	TFunctionRef<UStaticMesh*(const FString&)> FindMesh)
 {
 	World = InWorld;
@@ -114,6 +114,38 @@ bool FTwinYardView::Init(UWorld* InWorld, AActor* InOwner, const Twin::FScene& S
 	if (!CarMesh.IsValid())
 	{
 		return false;
+	}
+	// 차종별 모델. 0 번은 GV90 이고, 모델이 없는 차종은 0 번으로 그린다
+	Kinds.Reset();
+	KindByModel.Reset();
+	FCarKind Base;
+	Base.Model = TEXT("GV90");
+	Base.Mesh = CarMesh;
+	Base.HalfSize = FVector(264.5, 102.0, 90.0);
+	Base.AxleHalf = Flow.Axle();
+	Kinds.Add(Base);
+	KindByModel.Add(Base.Model, 0);
+	for (const Twin::JValue& J : Models["models"].Arr)
+	{
+		const FString Model = UTF8_TO_TCHAR(J["model"].AsStr().c_str());
+		const int32 Asset = Scene.AssetIndex(J["asset"].AsStr());
+		if (Model.IsEmpty() || Asset == CarAsset)
+		{
+			continue;
+		}
+		UStaticMesh* Mesh = Asset >= 0 ? FindMesh(UTF8_TO_TCHAR(Scene.Assets()[static_cast<size_t>(Asset)].Parts[0].Mesh.c_str())) : nullptr;
+		if (!Mesh)
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("%s 의 모델(%s)이 없어 GV90 모양으로 그립니다."), *Model, UTF8_TO_TCHAR(J["asset"].AsStr().c_str()));
+			continue;
+		}
+		FCarKind Kind;
+		Kind.Model = Model;
+		Kind.Mesh = Mesh;
+		Kind.HalfSize = FVector(J["size"][static_cast<size_t>(0)].AsNum(5.0) * 50.0, J["size"][static_cast<size_t>(1)].AsNum(2.0) * 50.0,
+			J["size"][static_cast<size_t>(2)].AsNum(1.8) * 50.0);
+		Kind.AxleHalf = J["wheelbase"].AsNum(Flow.Axle() * 2.0) / 2.0;
+		KindByModel.Add(Model, Kinds.Add(Kind));
 	}
 	// 갈 칸의 표시: 반투명한 빨간 차, 초록 차와 유도선
 	UMaterialInterface* Glass = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_TwinGlass.M_TwinGlass"));
@@ -247,7 +279,14 @@ void FTwinYardView::Place(FBody& Body, const Twin::FMat4& Root, const Twin::FMat
 	Body.bPlaced = true;
 }
 
-void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flow, const Twin::FYardFrame& Frame, double Clock, FColorOf ColorOf)
+int32 FTwinYardView::KindOfModel(const FString& Model) const
+{
+	const int32* Found = KindByModel.Find(Model);
+	return Found ? *Found : 0;
+}
+
+void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flow, const Twin::FYardFrame& Frame, double Clock, FColorOf ColorOf,
+	FKindOf KindOf)
 {
 	UWorld* W = World.Get();
 	if (!W || !CarMesh.IsValid())
@@ -296,7 +335,7 @@ void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flo
 					Body.Parts.Add(Unit->AddPart(TEXT("body"), CarMesh.Get()));
 					Body.Local.Init(Twin::FMat4::Identity(), 1);
 					Body.Unit = Unit;
-					Body.HalfSize = FVector(264.5, 102.0, 90.0);
+					Body.HalfSize = Kinds[0].HalfSize;
 				}
 				B = Cars.Add(Body);
 				Used.Add(false);
@@ -305,6 +344,13 @@ void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flo
 			Cars[B].Sequence = Car.Sequence;
 			if (UStaticMeshComponent* Component = Cars[B].Parts.Num() ? Cars[B].Parts[0].Get() : nullptr)
 			{
+				const int32 Kind = FMath::Clamp(KindOf(Car.Sequence), 0, Kinds.Num() - 1);
+				if (Kind != Cars[B].Kind && Kinds[Kind].Mesh.IsValid())
+				{
+					Component->SetStaticMesh(Kinds[Kind].Mesh.Get());
+					Cars[B].Kind = Kind;
+					Cars[B].HalfSize = Kinds[Kind].HalfSize;
+				}
 				const FLinearColor Color = ColorOf(Car.Sequence);
 				Component->SetCustomPrimitiveDataVector4(0, FVector4(Color.R, Color.G, Color.B, 1.0));
 			}
@@ -341,7 +387,28 @@ void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flo
 				Move[static_cast<size_t>(Channel.Part)].Y = Channel.K * State.Arm + Channel.B;
 			}
 		}
-		Twin::FMat4 Root = Twin::Pose(State.X, State.Y, State.Z, State.Yaw);
+		// 로봇은 GV90 의 축 자리에 맞춰 움직인다. 축 사이가 더 짧은 차를 들 때는 그 차의 바퀴 밑으로 당겨 그린다
+		double X = State.X, Y = State.Y;
+		for (const FBody& Car : Cars)
+		{
+			if (Car.Kind == 0 || !Car.bVisible || Car.Sequence == MIN_int64 || !State.bVisible)
+			{
+				continue;
+			}
+			const double CarYaw = FMath::Atan2(Car.Root.M[1][0], Car.Root.M[0][0]);
+			const double C = FMath::Cos(CarYaw), S = FMath::Sin(CarYaw);
+			const double DX = State.X - Car.Root.M[0][3], DY = State.Y - Car.Root.M[1][3];
+			const double Along = DX * C + DY * S, Side = -DX * S + DY * C;
+			const double Off = FMath::Abs(FMath::Abs(Along) - Kinds[0].AxleHalf);
+			if (FMath::Abs(Side) < 0.15 && Off < 0.6)
+			{
+				const double Shift = (Kinds[Car.Kind].AxleHalf - Kinds[0].AxleHalf) * (1.0 - Off / 0.6) * (Along < 0.0 ? -1.0 : 1.0);
+				X += C * Shift;
+				Y += S * Shift;
+				break;
+			}
+		}
+		Twin::FMat4 Root = Twin::Pose(X, Y, State.Z, State.Yaw);
 		if (State.Pitch != 0.0)
 		{
 			Root = Root * Twin::Rotation(1, -State.Pitch);
@@ -378,7 +445,7 @@ void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flo
 	if (Frame.ParkedStamp != ParkedStamp)
 	{
 		ParkedStamp = Frame.ParkedStamp;
-		RebuildParked(Flow, Clock, ColorOf);
+		RebuildParked(Flow, Clock, ColorOf, KindOf);
 	}
 	UpdateMarks(Flow, Frame);
 }
@@ -462,7 +529,7 @@ void FTwinYardView::UpdateMarks(const Twin::FYardFlow& Flow, const Twin::FYardFr
 	}
 }
 
-void FTwinYardView::RebuildParked(const Twin::FYardFlow& Flow, double T, FColorOf ColorOf)
+void FTwinYardView::RebuildParked(const Twin::FYardFlow& Flow, double T, FColorOf ColorOf, FKindOf KindOf)
 {
 	AActor* Holder = ParkedActor.Get();
 	if (!Holder)
@@ -471,31 +538,34 @@ void FTwinYardView::RebuildParked(const Twin::FYardFlow& Flow, double T, FColorO
 	}
 	std::vector<Twin::FYardParked> List;
 	Flow.Parked(T, List);
-	TMap<uint32, TArray<FTransform>> ByColor;
+	TMap<uint64, TArray<FTransform>> ByColor;
 	for (const Twin::FYardParked& P : List)
 	{
 		const FColor Color = ColorOf(P.Sequence).ToFColor(true);
-		ByColor.FindOrAdd(Color.ToPackedRGBA()).Add(TwinData::ToTransform(Twin::Pose(P.X, P.Y, P.Z, P.Yaw)));
+		const uint64 Kind = static_cast<uint64>(FMath::Clamp(KindOf(P.Sequence), 0, Kinds.Num() - 1));
+		ByColor.FindOrAdd((Kind << 32) | Color.ToPackedRGBA()).Add(TwinData::ToTransform(Twin::Pose(P.X, P.Y, P.Z, P.Yaw)));
 	}
-	for (TPair<uint32, TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>>& Pair : ParkedByColor)
+	for (TPair<uint64, TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>>& Pair : ParkedByColor)
 	{
 		if (UHierarchicalInstancedStaticMeshComponent* Component = Pair.Value.Get())
 		{
 			Component->ClearInstances();
 		}
 	}
-	for (TPair<uint32, TArray<FTransform>>& Pair : ByColor)
+	for (TPair<uint64, TArray<FTransform>>& Pair : ByColor)
 	{
 		UHierarchicalInstancedStaticMeshComponent* Component = ParkedByColor.FindRef(Pair.Key).Get();
 		if (!Component)
 		{
 			Component = NewObject<UHierarchicalInstancedStaticMeshComponent>(Holder, NAME_None, RF_Transient);
-			Component->SetStaticMesh(CarMesh.Get());
+			const FCarKind& Kind = Kinds[static_cast<int32>(Pair.Key >> 32)];
+			Component->SetStaticMesh(Kind.Mesh.IsValid() ? Kind.Mesh.Get() : CarMesh.Get());
 			Component->SetMobility(EComponentMobility::Movable);
 			Component->SetupAttachment(Holder->GetRootComponent());
 			Component->RegisterComponent();
 			Holder->AddInstanceComponent(Component);
-			const FLinearColor Color = FLinearColor(FColor(Pair.Key >> 24, (Pair.Key >> 16) & 255, (Pair.Key >> 8) & 255, 255));
+			const uint32 Packed = static_cast<uint32>(Pair.Key & 0xFFFFFFFFu);
+			const FLinearColor Color = FLinearColor(FColor(Packed >> 24, (Packed >> 16) & 255, (Packed >> 8) & 255, 255));
 			Component->SetCustomPrimitiveDataVector4(0, FVector4(Color.R, Color.G, Color.B, 1.0));
 			ParkedByColor.Add(Pair.Key, Component);
 		}

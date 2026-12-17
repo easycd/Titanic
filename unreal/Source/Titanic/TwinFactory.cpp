@@ -575,6 +575,55 @@ double ATwinFactory::SourceTime(int32 Source, int64 Nth) const
 	return SourceStart + (0.37 * Source + static_cast<double>(Nth)) * Flow.Source(Source).Takt;
 }
 
+int32 ATwinFactory::KindOf(int64 Sequence) const
+{
+	if (!YardView.IsValid())
+	{
+		return 0;
+	}
+	if (const int32* Found = KindCache.Find(Sequence))
+	{
+		return *Found;
+	}
+	int32 Kind = 0;
+	if (const Twin::FVehicleRecord* Record = RecordOf(Sequence))
+	{
+		Kind = YardView->KindOfModel(UTF8_TO_TCHAR(Record->Model.c_str()));
+		KindCache.Add(Sequence, Kind);
+	}
+	else if (Flow.IsReady())
+	{
+		const int32 Source = Flow.SourceOf(Sequence);
+		Kind = Source >= 0 && Source < Flow.NumSources() ? YardView->KindOfModel(UTF8_TO_TCHAR(Flow.Source(Source).Model.c_str())) : 0;
+	}
+	return Kind;
+}
+
+void ATwinFactory::LoadCarModels()
+{
+	ModelColors.Reset();
+	CarModels = Twin::JValue();
+	std::string Text, Error;
+	FString ReadError;
+	if (!TwinData::LoadText(TEXT("car_models.json"), Text, ReadError) || !Twin::ParseJson(Text, CarModels, Error))
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("차종 자료(car_models.json)를 읽지 못했습니다. 모든 차를 GV90 으로 그립니다: %s%s"), *ReadError, UTF8_TO_TCHAR(Error.c_str()));
+		return;
+	}
+	for (const Twin::JValue& J : CarModels["models"].Arr)
+	{
+		TArray<FModelColor> Colors;
+		for (const Twin::JValue& JC : J["colors"].Arr)
+		{
+			Colors.Add({FString(UTF8_TO_TCHAR(JC["hex"].AsStr().c_str())).ToUpper(), UTF8_TO_TCHAR(JC["name"].AsStr().c_str())});
+		}
+		if (Colors.Num() > 0)
+		{
+			ModelColors.Add(UTF8_TO_TCHAR(J["model"].AsStr().c_str()), MoveTemp(Colors));
+		}
+	}
+}
+
 FLinearColor ATwinFactory::ColorOf(int64 Sequence) const
 {
 	if (const Twin::FVehicleRecord* Record = RecordOf(Sequence))
@@ -601,8 +650,9 @@ void ATwinFactory::StartVehicleLog()
 	}
 	else
 	{
+		LoadCarModels();
 		YardView = MakeShared<FTwinYardView>();
-		if (!YardView->Init(GetWorld(), this, Scene, Flow, [this](const FString& Name) { return FindMesh(Name); }))
+		if (!YardView->Init(GetWorld(), this, Scene, Flow, CarModels, [this](const FString& Name) { return FindMesh(Name); }))
 		{
 			YardView.Reset();
 		}
@@ -616,6 +666,7 @@ void ATwinFactory::StartVehicleLog()
 void ATwinFactory::BeginRecording(int32 Warm)
 {
 	VehicleLog.Clear();
+	KindCache.Reset();
 	Flow.Reset();
 	YardEvents.Reset();
 	YardHead = 0;
@@ -775,15 +826,32 @@ int32 ATwinFactory::ProduceCar(int32 Source, int64 Sequence, int64 Nth, double T
 	std::string Model = Def && !Def->Model.empty() ? Def->Model : std::string("GV90");
 	std::string Region = Twin::DefaultRegion(Source > 0 ? Nth + Source : Sequence), Vin, Ship;
 	std::string ColorName = TCHAR_TO_UTF8(CarColors[Default].Name), ColorHex = TCHAR_TO_UTF8(CarColors[Default].Hex);
+	if (Row && !Row->Model.empty())
+	{
+		Model = Row->Model;
+	}
+	// 대표 색이 정해진 차종은 그 색들을 돌려 쓴다
+	const TArray<FModelColor>* Own = ModelColors.Find(UTF8_TO_TCHAR(Model.c_str()));
+	if (Own)
+	{
+		const FModelColor& Pick = (*Own)[static_cast<int32>(((Nth + Source) % Own->Num() + Own->Num()) % Own->Num())];
+		ColorName = TCHAR_TO_UTF8(*Pick.Name);
+		ColorHex = TCHAR_TO_UTF8(*Pick.Hex);
+	}
 	if (Row)
 	{
 		Region = Row->Region;
 		Vin = Row->Vin;
 		Ship = Row->Ship;
-		Model = Row->Model.empty() ? Model : Row->Model;
 		const FString Wanted = UTF8_TO_TCHAR(Row->Color.c_str());
-		const int32 Found = FindColor(Wanted);
-		if (Found != INDEX_NONE)
+		const FModelColor* Named = Own ? Own->FindByPredicate([&Wanted](const FModelColor& C) { return Wanted.TrimStartAndEnd().Equals(C.Name, ESearchCase::IgnoreCase); }) : nullptr;
+		const int32 Found = Named ? INDEX_NONE : FindColor(Wanted);
+		if (Named)
+		{
+			ColorName = TCHAR_TO_UTF8(*Named->Name);
+			ColorHex = TCHAR_TO_UTF8(*Named->Hex);
+		}
+		else if (Found != INDEX_NONE)
 		{
 			ColorName = TCHAR_TO_UTF8(CarColors[Found].Name);
 			ColorHex = TCHAR_TO_UTF8(CarColors[Found].Hex);
@@ -962,7 +1030,7 @@ void ATwinFactory::UpdateYard()
 		return;
 	}
 	Flow.Evaluate(SimTime, YardFrame);
-	YardView->Update(Scene, Flow, YardFrame, SimTime, [this](int64 Sequence) { return ColorOf(Sequence); });
+	YardView->Update(Scene, Flow, YardFrame, SimTime, [this](int64 Sequence) { return ColorOf(Sequence); }, [this](int64 Sequence) { return KindOf(Sequence); });
 }
 
 bool ATwinFactory::ExportVehicleLog(const FString& Folder)
@@ -1576,7 +1644,7 @@ int32 ATwinFactory::CheckYard(double Seconds, double Back)
 	for (double T = T0; T <= T1; T += 1.0)
 	{
 		Flow.Evaluate(T, YardFrame);
-		YardView->Update(Scene, Flow, YardFrame, T, [this](int64 Sequence) { return ColorOf(Sequence); });
+		YardView->Update(Scene, Flow, YardFrame, T, [this](int64 Sequence) { return ColorOf(Sequence); }, [this](int64 Sequence) { return KindOf(Sequence); });
 		Bodies.Reset();
 		YardView->Bodies(Bodies);
 		++Samples;

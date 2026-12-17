@@ -37,14 +37,16 @@ def look_at(eye, target, up=(0, 0, 1)):
 
 def render(items, eye, target, size=(1280, 800), fov=40.0, ortho=None, bg=(0.93, 0.94, 0.95), ss=2,
            light=(-0.45, -0.6, 0.75), env=False):
-    """items: (v, n, tri, mat) 목록. v 는 월드 좌표. ortho 를 주면 그 폭(m)의 직교 투영.
+    """items: (v, n, tri, mat) 또는 (v, n, tri, mat, 정점 색) 목록. v 는 월드 좌표. ortho 를 주면 그 폭(m)의 직교 투영.
     env 를 켜면 매끈한 재질(거칠기 0.2 이하)에 스튜디오 천장과 바닥이 비친다. 유광 도장을 볼 때 쓴다."""
     w, h = size[0] * ss, size[1] * ss
     rot, pos = look_at(eye, target)
     opaque_t, opaque_c, blend_t, blend_c = [], [], [], []
     ldir = np.asarray(light, float)
     ldir /= np.linalg.norm(ldir)
-    for v, n, tri, mat in items:
+    for item in items:
+        v, n, tri, mat = item[:4]
+        vcol = item[4] if len(item) > 4 else None           # 정점별 색 배율 (선형)
         if len(tri) == 0:
             continue
         cam = (v - pos) @ rot.T
@@ -98,7 +100,8 @@ def render(items, eye, target, size=(1280, 800), fov=40.0, ortho=None, bg=(0.93,
                 cols[sel, :, :3] = base
             else:
                 hl = gloss * (0.25 + 0.5 * spec[1]) * ndh[idx] ** (8.0 + 120.0 * gloss)
-                lit = base * shade_v[idx][..., None] + hl[..., None]
+                tint = 1.0 if vcol is None else np.clip(vcol[idx], 0, 1) ** (1 / 2.2)
+                lit = base * tint * shade_v[idx][..., None] + hl[..., None]
                 if env and spec[2] <= 0.2:
                     f0 = 0.05 if alpha < 1.0 or name.startswith("glass") else 0.16 + 0.6 * spec[1] ** 3
                     f = (f0 + (1.0 - f0) * fres[idx])[..., None]
@@ -137,7 +140,7 @@ def asset_items(asset, joints=None, at=None):
             m = at @ m
         v = p.mesh.v @ m[:3, :3].T + m[:3, 3]
         n = p.mesh.n @ m[:3, :3].T
-        items.append((v, n, p.mesh.tri, p.mesh.mat))
+        items.append((v, n, p.mesh.tri, p.mesh.mat) if p.mesh.col is None else (v, n, p.mesh.tri, p.mesh.mat, p.mesh.col))
     return items
 
 

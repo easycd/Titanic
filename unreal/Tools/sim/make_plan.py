@@ -7,6 +7,7 @@
 실제 계획서가 생기면 같은 제목 줄로 이 파일을 바꿔 넣으면 된다 (형식은 docs/simulation.md).
 """
 import csv
+import json
 import random
 import sys
 from pathlib import Path
@@ -18,6 +19,9 @@ OUT = ROOT / "Content" / "Data" / "sim" / "production_plan.csv"
 REGIONS = [("미국", 0.5, "S1"), ("유럽", 0.3, "S2"), ("중동", 0.2, "S2")]
 # 공장과 차종, 차 한 대가 나오는 간격(초). Tools/layout/yard.py 의 FACTORIES 와 같은 값이다.
 FACTORIES = [("EV", "GV90", 60.0), ("F1", "아이오닉 5", 150.0), ("F2", "GV80", 170.0), ("F3", "투싼", 190.0), ("F4", "팰리세이드", 160.0), ("F5", "G80", 180.0)]
+# 대표 색이 정해진 차종은 그 색만 쓴다 (Content/Data/car_models.json). 나머지는 GV90 의 색 13종
+MODEL_COLORS = {m["model"]: [c["name"] for c in m["colors"]]
+                for m in json.loads((ROOT / "Content" / "Data" / "car_models.json").read_text(encoding="utf-8"))["models"] if m["colors"]}
 COLORS = ["세이셸 베이지", "소노란 네이비", "우유니 화이트", "바에나 그린", "세빌 실버", "벨라 버건디", "타우포 그레이",
           "카프리 블루", "자이푸르 로즈", "비크 블랙", "코모 블루", "마칼루 그레이", "카디프 그린"]
 
@@ -34,7 +38,7 @@ def main():
             for _ in range(rng.randint(2, 9)):
                 if made == want:
                     break
-                rows.append([len(rows) + 1, factory, "", model, rng.choice(COLORS), region, ship])
+                rows.append([len(rows) + 1, factory, "", model, rng.choice(MODEL_COLORS.get(model, COLORS)), region, ship])
                 made += 1
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with open(OUT, "w", encoding="utf-8-sig", newline="") as f:
