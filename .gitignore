@@ -1,4 +1,4 @@
-# 저장소 전체에 해당하는 것만 둔다. 폴더마다 따로 .gitignore 가 있다 (unreal/, web/).
+# 저장소 전체에 해당하는 것만 둔다. 폴더마다 따로 .gitignore 가 있다 (unreal/, backend/, web/).
 .DS_Store
 Thumbs.db
 *.tmp

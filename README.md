@@ -6,12 +6,13 @@
 
 ## 폴더
 
-저장소는 세 폴더로 나뉜다. 언리얼, 웹, 문서 작업이 서로의 파일을 건드리지 않게 하기 위해서다.
+저장소는 네 폴더로 나뉜다. 언리얼, 백엔드, 웹, 문서 작업이 서로의 파일을 건드리지 않게 하기 위해서다.
 
 | 경로 | 내용 |
 | --- | --- |
 | `unreal/` | 언리얼 프로젝트 전체. `Titanic.uproject`가 여기 있다 |
-| `web/` | 웹 프론트엔드와 백엔드. 아직 비어 있다 |
+| `backend/` | 생산계획서 입력과 야적장 칸 배정 계산, 언리얼에 결과 전송. 아직 비어 있다 |
+| `web/` | 웹 프론트엔드. 아직 비어 있다 |
 | `docs/` | 공장 조사, 배치 설명, 모델 미리보기 |
 
 `unreal/` 안은 아래와 같다. 문서(`docs/`)에 적힌 `Tools/...`, `Content/...`, `Source/...` 같은 경로와 명령은 모두 `unreal/` 폴더 기준이다.
@@ -75,8 +76,8 @@ git config user.email "GitHub에 등록한 메일"
 
 ### 폴더별 규칙
 
-- 언리얼 작업은 `unreal/`, 웹 작업은 `web/`, 문서는 `docs/` 안에서만 한다. 한 PR 이 두 폴더를 함께 바꾸는 일은 되도록 피한다.
-- 무시할 파일은 폴더마다 따로 적는다. 언리얼 빌드 산출물은 `unreal/.gitignore`, 웹의 `node_modules` 같은 것은 `web/.gitignore`, 운영체제 파일처럼 어디서나 생기는 것만 맨 위 `.gitignore`에 둔다.
+- 언리얼 작업은 `unreal/`, 백엔드는 `backend/`, 웹 작업은 `web/`, 문서는 `docs/` 안에서만 한다. 한 PR 이 두 폴더를 함께 바꾸는 일은 되도록 피한다.
+- 무시할 파일은 폴더마다 따로 적는다. 언리얼 빌드 산출물은 `unreal/.gitignore`, 백엔드와 웹의 `node_modules`, `.venv` 같은 것은 각각 `backend/.gitignore`, `web/.gitignore`, 운영체제 파일처럼 어디서나 생기는 것만 맨 위 `.gitignore`에 둔다.
 - Git LFS 설정은 맨 위 `.gitattributes` 하나로 저장소 전체에 적용된다. 확장자 기준이라 어느 폴더에 넣어도 LFS 로 올라간다.
 - 이 문서의 명령과 경로는 따로 적지 않으면 `unreal/` 폴더에서 실행하는 것을 기준으로 한다.
 
@@ -97,7 +98,8 @@ git config user.email "GitHub에 등록한 메일"
 | `model` | 3D 모델 추가·수정 | `model/18-forklift` |
 | `layout` | 배치·로봇 프로그램 변경 | `layout/21-trim-line-gap` |
 | `level` | 레벨 편집, 조명, 연출 | `level/24-evac-signs` |
-| `web` | 웹 프론트엔드, 백엔드 (`web/`) | `web/30-dashboard` |
+| `backend` | 백엔드 (`backend/`) | `backend/33-slot-assign` |
+| `web` | 웹 프론트엔드 (`web/`) | `web/30-dashboard` |
 | `docs` | 문서 | `docs/27-setup-guide` |
 
 - 작업이 하루를 넘기면 `main`을 자주 받아 merge한다. 바이너리 파일이 섞여 있으니 rebase나 강제 push는 하지 않는다.
@@ -202,6 +204,6 @@ git lfs unlock Content/Maps/Factory.umap   # 풀기
 ### 하지 않는 것
 
 - `unreal/` 아래의 `Binaries/`(컴파일된 모듈 세 개는 예외), `Intermediate/`, `Saved/`, `DerivedDataCache/` 커밋 (`unreal/.gitignore`에 있음)
-- `web/`의 `node_modules/`, 빌드 결과, `.env` 커밋 (`web/.gitignore`에 있음)
+- `backend/`, `web/`의 `node_modules/`, 가상환경, 빌드 결과, `.env` 커밋 (각 폴더 `.gitignore`에 있음)
 - `main`에 강제 push, 남의 브랜치에 강제 push
 - 100MB가 넘는 파일을 LFS 밖에서 커밋. 새 바이너리 확장자가 생기면 `.gitattributes`에 먼저 추가한다.
