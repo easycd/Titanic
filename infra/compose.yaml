@@ -33,7 +33,7 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD-SHELL", "curl -f http://localhost:8080/actuator/health" ]
+      test: [ "CMD-SHELL", "curl -f http://localhost:6060/actuator/health" ]
       interval: 5s
       timeout: 3s
       retries: 10

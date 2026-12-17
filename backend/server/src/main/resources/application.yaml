@@ -10,6 +10,8 @@ spring:
       ddl-auto: validate
 
 management:
+  server:
+    port: 6060
   endpoints:
     web:
       exposure:
