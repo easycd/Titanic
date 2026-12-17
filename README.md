@@ -1,6 +1,6 @@
 # Titanic
 
-현대자동차 울산 EV 공장 의장 공정을 언리얼 엔진으로 옮기는 디지털 트윈 프로젝트. 생산 차종은 제네시스 GV90이다.
+현대자동차 울산 EV 공장 의장 공정과 수출 선적부두 야적장을 언리얼 엔진으로 옮기는 디지털 트윈 프로젝트. 라인에서 조립한 제네시스 GV90을 포함해 울산 사업장 공장 여섯 곳의 수출차가 야적장 칸에 서고 운반선에 실리기까지를 보여 준다. 어느 칸에 세워야 선적이 빠른지는 백엔드가 계산하고, 언리얼은 그 결과를 받아 재생한다.
 
 ![배치도](docs/layout-plan.png)
 
@@ -21,14 +21,25 @@
 | --- | --- |
 | `Tools/layout/` | 라인 배치와 로봇 프로그램 정의. 모든 좌표의 기준 |
 | `Tools/modeling/` | 3D 모델 생성 스크립트 (파이썬, GLB 출력) |
-| `Tools/sim/` | 시뮬레이션 모드가 읽는 본보기 생산계획서 생성 |
+| `Tools/sim/` | 시뮬레이션 모드가 읽는 본보기 생산계획서 생성 (`make_plan.py`) |
 | `Tools/check/` | 간섭 검사, 미리보기 렌더, GLB 검증, C++ 코어 대조 |
 | `Tools/geo/` | 공장 주변의 실제 지도·지형 자료(OpenStreetMap, Terrain Tiles)를 공장 좌표로 정리한 것 |
 | `SourceArt/Models/` | 생성된 GLB 모델 (Git LFS) |
-| `Content/Data/` | 언리얼이 읽는 배치(`layout.json`), 에셋 정보(`assets.json`), 야적장 길과 바닥 높이(`yard_ground.json`), 시뮬레이션 입력(`sim/`) |
+| `Content/Data/` | 언리얼이 읽는 배치(`layout.json`, 야적장 칸 포함), 에셋 정보(`assets.json`), 야적장 길과 바닥 높이(`yard_ground.json`), 시뮬레이션 입력(`sim/`: 생산계획서, 배치 결과) |
 | `Source/Titanic/` | 런타임 모듈. `Core/`는 엔진 없이도 빌드되는 장면 계산 코드 |
 | `Source/TitanicEditor/` | 에디터 모듈. GLB 임포트와 레벨 생성 |
 | `Binaries/Win64/` | 컴파일된 모듈 세 개만 저장소에 넣는다 |
+
+## 지금 되는 것
+
+- 의장 라인: 로봇, 컨베이어, 작업자가 택트에 맞춰 GV90을 조립한다. 모든 물체에 충돌체가 있고 간섭 검사를 통과한 배치다.
+- 야적장 물류: 공장 여섯 곳(EV, F1~F5)에서 나온 차가 구내 도로로 인계 구역에 오면 주차 로봇 36조가 A·B·C 주차장 12,220칸(구역 `A1`~`C6`, 칸 번호 `구역-열-칸`)에 세운다. EV 공장 차는 운전 작업자가 몰고 가고 셔틀로 돌아온다.
+- 선적: 세워 둔 차를 수출 지역 순서대로 꺼내 선적 도로와 선미 램프로 운반선 2척(10개 층, 한 척 1,452대)에 싣는다. 앞을 막은 차를 옮긴 횟수를 센다.
+- 차량 기록: 차마다 VIN, 수출 지역, 주차 칸, 배, 라인 투입·완성·주차·선적 시각을 쌓아 CSV로 내보낸다. 차를 누르면 카메라가 따라가며 정보를 띄운다.
+- 시뮬레이션 모드: `unreal/Content/Data/sim/`의 생산계획서와 배치 결과(CSV)를 읽어 그대로 재생하고 칸 상태를 돌려준다.
+- 디지털 보기: 버튼이나 G 키로 물체를 윤곽선만 남긴 화면으로 바꾼다.
+
+조작과 콘솔 명령은 [언리얼 프로젝트](docs/unreal.md), 아직 없는 것(백엔드 실시간 연결, A·C 주차장 선적 길 등)은 [야적장 물류와 시뮬레이션 모드](docs/simulation.md#아직-없는-것)에 적었다.
 
 ## 문서
 
@@ -65,7 +76,7 @@
 
 ```
 git lfs install
-git clone https://github.com/easycd/titanic
+git clone https://github.com/easycd/Titanic
 git config user.name "GitHub 아이디"
 git config user.email "GitHub에 등록한 메일"
 ```
@@ -93,11 +104,11 @@ git config user.email "GitHub에 등록한 메일"
 
 | 종류 | 용도 | 예 |
 | --- | --- | --- |
-| `feat` | 기능 추가 (C++, 블루프린트, UI) | `feat/12-fire-alarm` |
+| `feat` | 기능 추가 (C++, 블루프린트, UI) | `feat/12-yard-reassign` |
 | `fix` | 버그 수정 | `fix/15-door-carrier-collision` |
 | `model` | 3D 모델 추가·수정 | `model/18-forklift` |
 | `layout` | 배치·로봇 프로그램 변경 | `layout/21-trim-line-gap` |
-| `level` | 레벨 편집, 조명, 연출 | `level/24-evac-signs` |
+| `level` | 레벨 편집, 조명, 연출 | `level/24-pier-lighting` |
 | `backend` | 백엔드 (`backend/`) | `backend/33-slot-assign` |
 | `web` | 웹 프론트엔드 (`web/`) | `web/30-dashboard` |
 | `docs` | 문서 | `docs/27-setup-guide` |
@@ -164,7 +175,7 @@ git lfs unlock Content/Maps/Factory.umap   # 풀기
 | `Content/Blueprints/` | 블루프린트 |
 | `Content/UI/` | 위젯 |
 | `Content/Art/` | 직접 만든 메시, 텍스처, 재질 |
-| `Content/Effects/` | 나이아가라 (화재, 연기, 침수 등) |
+| `Content/Effects/` | 나이아가라 효과 |
 | `Content/Audio/` | 사운드 |
 | `Content/Maps/Work/` | 개인 작업용 서브레벨 |
 
