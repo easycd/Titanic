@@ -6,6 +6,11 @@ on:
       - "backend/**"
       - "infra/**"
       - ".github/workflows/**"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "infra/**"
+      - ".github/workflows/**"
 
 jobs:
   test-and-build:
@@ -19,6 +24,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            backend/server/*.gradle
+            backend/server/gradle/wrapper/gradle-wrapper.properties
 
       - name: 테스트
         working-directory: backend/server
