@@ -39,6 +39,8 @@
 - 시뮬레이션 모드: `unreal/Content/Data/sim/`의 생산계획서와 배치 결과(CSV)를 읽어 그대로 재생하고 칸 상태를 돌려준다.
 - 디지털 보기: 버튼이나 G 키로 물체를 윤곽선만 남긴 화면으로 바꾼다.
 
+![선적부두 야적장 지도](docs/yard-map.png)
+
 조작과 콘솔 명령은 [언리얼 프로젝트](docs/unreal.md), 아직 없는 것(백엔드 실시간 연결, A·C 주차장 선적 길 등)은 [야적장 물류와 시뮬레이션 모드](docs/simulation.md#아직-없는-것)에 적었다.
 
 ## 문서
@@ -161,6 +163,7 @@ git lfs unlock Content/Maps/Factory.umap   # 풀기
 | --- | --- | --- |
 | `SourceArt/Models/*.glb`, `Content/Data/assets.json`, `../docs/previews/` | `Tools/modeling/` | `python Tools/modeling/build.py [에셋 이름]` |
 | `Content/Data/layout.json`, `../docs/layout-plan.png` | `Tools/layout/` | `python Tools/layout/build.py` |
+| `../docs/yard-map.png` | `Tools/layout/yard_map.py` | `python Tools/layout/yard_map.py` (`layout.json`을 다시 만든 뒤) |
 | `Content/Meshes/SM_*`, `Content/Materials/` | `TwinBuilder.cpp` | 에디터 콘솔 `Titanic.Build meshes` |
 | `Factory.umap` 안의 `TwinGenerated` 태그 액터 | `TwinBuilder.cpp` | 에디터 콘솔 `Titanic.Build level` |
 
