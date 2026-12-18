@@ -783,6 +783,7 @@ void FDashClient::Parse(const FString& Body)
 	}
 	Root->TryGetStringField(TEXT("order_id"), Order.OrderId);
 	const auto Number = [](const TSharedPtr<FJsonObject>& O, const TCHAR* Name) { double V = 0.0; O->TryGetNumberField(Name, V); return V; };
+	const auto Maybe = [](const TSharedPtr<FJsonObject>& O, const TCHAR* Name) { double V = 0.0; return O->TryGetNumberField(Name, V) ? V : -1.0; };   // null 이나 없으면 -1
 	const TArray<TSharedPtr<FJsonValue>>* Jobs = nullptr;
 	if (Root->TryGetArrayField(TEXT("jobs"), Jobs))
 	{
@@ -811,12 +812,12 @@ void FDashClient::Parse(const FString& Body)
 				Out.OutOfOrder = static_cast<int32>(Number(S, TEXT("out_of_order")));
 				Out.Blocked = static_cast<int32>(Number(S, TEXT("blocked")));
 				Out.LoadTimeS = Number(S, TEXT("load_time_s"));
-				Out.ExitWaitAvgS = Number(S, TEXT("exit_wait_avg_s"));
-				Out.ExitWaitMaxS = Number(S, TEXT("exit_wait_max_s"));
+				Out.ExitWaitAvgS = Maybe(S, TEXT("exit_wait_avg_s"));
+				Out.ExitWaitMaxS = Maybe(S, TEXT("exit_wait_max_s"));
 				Out.Departures = static_cast<int32>(Number(S, TEXT("departures")));
 				Out.Moved = static_cast<int32>(Number(S, TEXT("moved")));
 				Out.AmrWorkS = Number(S, TEXT("amr_work_s"));
-				Out.AmrDistanceM = Number(S, TEXT("amr_distance_m"));
+				Out.AmrDistanceM = Maybe(S, TEXT("amr_distance_m"));
 				Out.Ships.Reset();
 				const TArray<TSharedPtr<FJsonValue>>* Ships = nullptr;
 				if (S->TryGetArrayField(TEXT("ships"), Ships))

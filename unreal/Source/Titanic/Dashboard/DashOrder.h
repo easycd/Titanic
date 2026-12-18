@@ -39,7 +39,7 @@ struct FDashShipEta
 struct FDashSummary
 {
 	int32 Relocations = 0, OutOfOrder = 0, Blocked = 0, Departures = 0, Moved = 0;
-	double LoadTimeS = 0.0, ExitWaitAvgS = 0.0, ExitWaitMaxS = 0.0, AmrWorkS = 0.0, AmrDistanceM = 0.0;
+	double LoadTimeS = 0.0, ExitWaitAvgS = 0.0, ExitWaitMaxS = 0.0, AmrWorkS = 0.0, AmrDistanceM = 0.0;   // 서버가 null 로 준 ExitWait*, AmrDistanceM 은 -1 (값 없음)
 	TArray<FDashShipEta> Ships;
 };
 

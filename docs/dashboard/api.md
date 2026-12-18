@@ -116,6 +116,8 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `amr_work_s` | **제안.** 재배치에 로봇이 쓴 시간의 합 | AMR 작업 시간 |
 | `amr_distance_m` | **제안.** 모든 로봇이 `base_s` 부터 움직인 거리의 합 | AMR 이동 거리 |
 
+계산 서버가 셈하지 못하면 `exit_wait_avg_s`, `exit_wait_max_s`, `amr_distance_m` 은 `null` 로 줘도 된다. Unreal 은 결과 요약 표와 CSV 에 `-` 로 적고, 그 값이 들어간 오차도 `-` 로 적는다. 다른 칸은 숫자여야 한다. M6 실제값은 Unreal 이 재므로 늘 숫자다.
+
 단축 시간은 `NONE` 의 `load_time_s` 에서 그 단계의 `load_time_s` 를 뺀 값으로 Unreal 이 계산한다(명세의 제안과 같다).
 
 ## M6 실제값 `POST /api/orders/{order_id}/actual`
