@@ -1226,6 +1226,18 @@ bool ATwinFactory::RunOps(double T)
 		Flow.SetClosed(std::vector<int>(Op.Slots.GetData(), Op.Slots.GetData() + Op.Slots.Num()), false);
 		UE_LOG(LogTitanic, Display, TEXT("사용 불가가 끝났습니다 (시각 %.0f s, %d칸)"), Op.T, Op.Slots.Num());
 	}
+	else if (Op.Kind == 2)
+	{
+		CloseSlots(Op.Slots, Op.T, Op.Until);
+	}
+	else if (Op.Kind == 3)
+	{
+		SetAmrDown(Op.Slots, Op.T, Op.Until);
+	}
+	else if (Op.Kind == 4)
+	{
+		DelaySource(Op.Ship, Op.Count, Op.DelayS, Op.T);
+	}
 	else if (Op.Kind == 1 && Op.Ship >= 0 && Op.Ship < static_cast<int32>(Sailing.Ships().size()))
 	{
 		StartLoadingShip(Op.Ship, Op.T);
@@ -1619,8 +1631,8 @@ bool ATwinFactory::PumpRelocations(double T)
 	AddYardEvents(Added);
 	if (Flow.NumRelocQueued() == 0)
 	{
-		UE_LOG(LogTitanic, Display, TEXT("재배치 목록을 마쳤습니다 (시각 %.0f s): 옮김 %d대, 건너뜀 %d줄 (칸을 떠남 %d, 옮길 칸이 참 %d, 다른 주차장 %d, 오래 막힘 %d)"),
-			T, Flow.NumRelocated(), Flow.NumRelocSkipped(), Flow.RelocSkipWhy(0), Flow.RelocSkipWhy(1), Flow.RelocSkipWhy(2), Flow.RelocSkipWhy(3));
+		UE_LOG(LogTitanic, Display, TEXT("재배치 목록을 마쳤습니다 (시각 %.0f s): 옮김 %d대, 건너뜀 %d줄 (칸을 떠남 %d, 옮길 칸이 참 %d, 다른 주차장 %d, 오래 막힘 %d, 사용 불가 %d)"),
+			T, Flow.NumRelocated(), Flow.NumRelocSkipped(), Flow.RelocSkipWhy(0), Flow.RelocSkipWhy(1), Flow.RelocSkipWhy(2), Flow.RelocSkipWhy(3), Flow.RelocSkipWhy(4));
 	}
 	return !Added.empty();
 }
@@ -1650,10 +1662,21 @@ bool ATwinFactory::NextSourceCar(int32 Source, int64& OutNth, double& OutT) cons
 	return true;
 }
 
-void ATwinFactory::CloseSlots(const TArray<int32>& Slots, double Until)
+void ATwinFactory::CloseSlots(const TArray<int32>& Slots, double From, double Until)
 {
 	if (!bReady || Slots.IsEmpty())
 	{
+		return;
+	}
+	if (From > SimTime)
+	{
+		FOps Op;                                            // 시작 시각에 막는다. 그 전에는 꺼내 옮길 수 있다
+		Op.Kind = 2;
+		Op.T = From;
+		Op.Slots = Slots;
+		Op.Until = Until;
+		AddOps(Op);
+		UE_LOG(LogTitanic, Display, TEXT("사용 불가 예정: %d칸 (시각 %.0f s 부터)"), Slots.Num(), From);
 		return;
 	}
 	UpdateVehicleLog();
@@ -1669,10 +1692,21 @@ void ATwinFactory::CloseSlots(const TArray<int32>& Slots, double Until)
 	UE_LOG(LogTitanic, Display, TEXT("사용 불가: %d칸 (시각 %.0f s 부터 %s)"), Slots.Num(), SimTime, Until >= 0.0 ? *FString::Printf(TEXT("%.0f s 까지"), Until) : TEXT("끝까지"));
 }
 
-void ATwinFactory::SetAmrDown(const TArray<int32>& Pairs, double Until)
+void ATwinFactory::SetAmrDown(const TArray<int32>& Pairs, double From, double Until)
 {
 	if (!bReady || !Flow.IsReady())
 	{
+		return;
+	}
+	if (From > SimTime)
+	{
+		FOps Op;
+		Op.Kind = 3;
+		Op.T = From;
+		Op.Slots = Pairs;
+		Op.Until = Until;
+		AddOps(Op);
+		UE_LOG(LogTitanic, Display, TEXT("AMR 고장 예정: %d조 (시각 %.0f s 부터)"), Pairs.Num(), From);
 		return;
 	}
 	UpdateVehicleLog();
@@ -1700,11 +1734,23 @@ void ATwinFactory::SetAmrDown(const TArray<int32>& Pairs, double Until)
 	UE_LOG(LogTitanic, Display, TEXT("AMR 고장: %d조 (시각 %.0f s 부터 %.0f s 까지)"), Done, SimTime, End);
 }
 
-bool ATwinFactory::DelaySource(int32 Source, int32 Count, double DelayS)
+bool ATwinFactory::DelaySource(int32 Source, int32 Count, double DelayS, double From)
 {
 	if (!bReady || Source <= 0 || Source >= Flow.NumSources() || !SourceDelays.IsValidIndex(Source) || Count <= 0 || DelayS <= 0.0)
 	{
 		return false;                                       // EV 공장은 라인 모습과 묶여 있어 늦출 수 없다
+	}
+	if (From > SimTime)
+	{
+		FOps Op;                                            // 시작 시각 뒤에 나오는 첫 Count 대
+		Op.Kind = 4;
+		Op.T = From;
+		Op.Ship = Source;
+		Op.Count = Count;
+		Op.DelayS = DelayS;
+		AddOps(Op);
+		UE_LOG(LogTitanic, Display, TEXT("출고 지연 예정: %s 의 %d대 (시각 %.0f s 부터)"), UTF8_TO_TCHAR(Flow.Source(Source).Id.c_str()), Count, From);
+		return true;
 	}
 	UpdateVehicleLog();
 	FSourceDelay& Delay = SourceDelays[Source];

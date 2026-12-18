@@ -269,6 +269,18 @@ TSharedRef<SWidget> Choices(const FOwner& Owner, const TArray<TPair<FString, T>>
 	return Row;
 }
 
+// 시작: 지금 또는 몇 시간 뒤 (start_s = base_s + 고른 값)
+FString StartText(double BaseS, double LeadS)
+{
+	return LeadS <= 0.0 ? FString::Printf(TEXT("%s (지금)"), *TimeOfDay(BaseS)) : FString::Printf(TEXT("%s (%s 뒤)"), *TimeOfDay(BaseS + LeadS), *Dur(LeadS));
+}
+
+TSharedRef<SWidget> LeadChoices(const FOwner& Owner)
+{
+	return Choices<double>(Owner, {{TEXT("지금"), 0.0}, {TEXT("1시간 뒤"), 3600.0}, {TEXT("2시간 뒤"), 7200.0}, {TEXT("3시간 뒤"), 3.0 * 3600.0},
+		{TEXT("6시간 뒤"), 6.0 * 3600.0}}, [](FDashEventInput& E) -> double& { return E.LeadS; });
+}
+
 TSharedRef<SWidget> PeriodChoices(const FOwner& Owner)
 {
 	return Choices<double>(Owner, {{TEXT("1시간"), 3600.0}, {TEXT("3시간"), 3.0 * 3600.0}, {TEXT("6시간"), 6.0 * 3600.0}, {TEXT("12시간"), 12.0 * 3600.0},
@@ -420,6 +432,17 @@ TSharedRef<SWidget> EventFields(const FOwner& Owner)
 					[](FDashEventInput& E) -> double& { return E.DelayS; })
 			]
 		]
+		// 시작
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.0f)[Label(LOCTEXT("Start", "시작"))]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 0.0f, 7.0f)
+			[
+				Text(Of(Owner, [](STwinDashboard& D) { return StartText(D.Snap().T, D.Draft.LeadS); }), 13.0f, FSlateColor(Mark()), true)
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight()[LeadChoices(Owner)]
 		// 기간 (출고 지연은 지연 시간이 기간이다)
 		+ SVerticalBox::Slot().AutoHeight()
 		[
@@ -430,7 +453,7 @@ TSharedRef<SWidget> EventFields(const FOwner& Owner)
 				+ SHorizontalBox::Slot().FillWidth(1.0f)[Label(LOCTEXT("Period", "기간"))]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 0.0f, 7.0f)
 				[
-					Text(Of(Owner, [](STwinDashboard& D) { return FString::Printf(TEXT("시작 현재 %s  ·  %s"), *TimeOfDay(D.Snap().T), *PeriodText(D.Draft, D.Snap().T)); }),
+					Text(Of(Owner, [](STwinDashboard& D) { return PeriodText(D.Draft, D.Snap().T + D.Draft.LeadS); }),
 						13.0f, FSlateColor(Mark()), true)
 				]
 			]
@@ -736,6 +759,11 @@ TSharedRef<SWidget> EventSummary(const FOwner& Owner)
 			]
 			+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("Kind", "종류"), [](STwinDashboard& D) { return FString(KindName(D.GetOrder().Event.Kind)); })]
 			+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("Target2", "대상"), [](STwinDashboard& D) { return TargetText(D.GetOrder().Event); })]
+			+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("Start2", "시작"), [](STwinDashboard& D)
+			{
+				const FDashOrder& O = D.GetOrder();
+				return StartText(O.BaseS, O.Event.StartS - O.BaseS);
+			})]
 			+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("Period2", "기간"), [](STwinDashboard& D)
 			{
 				const FDashEventInput& E = D.GetOrder().Event;
@@ -867,14 +895,26 @@ struct FSlotIndex
 	}
 };
 
-void DrawTag(const FDashPainter& P, const FVector2f& At, const FString& Value, bool bAlert)
+// Placed 에 앞서 그린 꼬리표의 자리를 모은다. 겹치면 줄기를 늘려 위로 올린다
+void DrawTag(const FDashPainter& P, const FVector2f& At, const FString& Value, bool bAlert, TArray<FBox2f>& Placed)
 {
 	const FSlateFontInfo TagFont = Font(13.5f, true);
 	const FLinearColor Line = bAlert ? Fault() : Accent();
 	const FVector2f Extent = FDashPainter::Measure(Value, TagFont);
-	const float Stem = 30.0f;
+	float Stem = 30.0f;
 	const FVector2f BoxSize(Extent.X + 10.0f, Extent.Y + 6.0f);
-	const FVector2f BoxAt(FMath::RoundToFloat(At.X - BoxSize.X * 0.5f), FMath::RoundToFloat(At.Y - Stem - 2.0f - BoxSize.Y));
+	FVector2f BoxAt;
+	for (int32 Try = 0; Try < 12; ++Try)
+	{
+		BoxAt = FVector2f(FMath::RoundToFloat(At.X - BoxSize.X * 0.5f), FMath::RoundToFloat(At.Y - Stem - 2.0f - BoxSize.Y));
+		const FBox2f Mine(BoxAt - FVector2f(4.0f), BoxAt + BoxSize + FVector2f(4.0f, 6.0f));
+		if (!Placed.ContainsByPredicate([&Mine](const FBox2f& Other) { return Other.Intersect(Mine); }))
+		{
+			break;
+		}
+		Stem += BoxSize.Y + 8.0f;
+	}
+	Placed.Add(FBox2f(BoxAt, BoxAt + BoxSize + FVector2f(0.0f, 2.0f)));
 	P.Box(BoxAt, BoxSize, bAlert ? FLinearColor(FColor(60, 18, 20, 230)) : Black(0.65f), 3);
 	P.Text(BoxAt + FVector2f(5.0f, 3.0f), Value, TagFont, bAlert ? Hex(0xFFD0CE) : Ink(), 0.0f, true, 4);
 	P.Box(FVector2f(BoxAt.X, BoxAt.Y + BoxSize.Y), FVector2f(BoxSize.X, 2.0f), Line, 4);
@@ -899,6 +939,7 @@ TSharedRef<SWidget> Arcs(const FOwner& Owner)
 			const auto Ground = [&](int32 Slot, double Up) { return FVector(S.SlotPos[Slot].X, S.SlotPos[Slot].Y, Height(Slot) + Up); };
 
 			// 사용 불가 칸의 가운데에 꼬리표
+			TArray<FBox2f> Placed;
 			const FDashJob* Job = PreviewJob(*D);
 			if (O.Event.Kind == EDashEvent::ZoneClosed)
 			{
@@ -912,7 +953,7 @@ TSharedRef<SWidget> Arcs(const FOwner& Owner)
 				if (!Closed.IsEmpty() && D->Project(FVector(Sum.X / Closed.Num(), Sum.Y / Closed.Num(), Height(Closed[0]) + 6.0), P.Geometry, At))
 				{
 					const int32 Moving = Job ? Job->Moves.Num() + Job->Assignments.Num() : 0;
-					DrawTag(P, At, FString::Printf(TEXT("%s 사용 불가 · 이동 대상 %s대"), *TargetText(O.Event), *Num(Moving)), true);
+					DrawTag(P, At, FString::Printf(TEXT("%s 사용 불가 · 이동 대상 %s대"), *TargetText(O.Event), *Num(Moving)), true, Placed);
 				}
 			}
 			if (!Job)
@@ -976,7 +1017,7 @@ TSharedRef<SWidget> Arcs(const FOwner& Owner)
 				const FVector2f Mid = ZoneSum[Zone.Key] / static_cast<float>(Zone.Value);
 				if (S.Zones.IsValidIndex(Zone.Key) && D->Project(FVector(Mid.X, Mid.Y, S.Zones[Zone.Key].Z + 4.0), P.Geometry, At))
 				{
-					DrawTag(P, At, FString::Printf(TEXT("%s 구역으로 %s대"), *S.Zones[Zone.Key].Id, *Num(Zone.Value)), false);
+					DrawTag(P, At, FString::Printf(TEXT("%s 구역으로 %s대"), *S.Zones[Zone.Key].Id, *Num(Zone.Value)), false, Placed);
 				}
 			}
 		});

@@ -30,6 +30,8 @@ struct FDashZone
 	int32 NextShip = 0;                                    // 서 있는 차 가운데 다음 출항 배에 실을 차
 	bool bClosed = false;                                  // 야적장 사용 불가 칸이 있다
 	int32 Closed = 0;                                      // 그 가운데 사용 불가 칸 수
+	TArray<FVector2f> ClosedHull;                          // 사용 불가 칸을 감싼 볼록 다각형 (지도에 빗금)
+	int32 ClosedHullOf = -1;                               // ClosedHull 을 만든 때의 Closed
 };
 
 struct FDashLot

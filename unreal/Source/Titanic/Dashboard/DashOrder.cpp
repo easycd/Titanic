@@ -479,6 +479,19 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 	// 어림값
 	const FString Hub = Closed.IsEmpty() ? TEXT("B") : (Slots[static_cast<size_t>(Closed[0])].Lot == "C" ? TEXT("C") : TEXT("B"));
 	int32 Pairs = FMath::Max(1, Flow.IsReady() ? OrderHubPairs(Flow, Hub) : 1);
+	// 막힌 칸의 차는 사용 불가가 시작되면(start_s) 꺼내지 못한다. 그 전에 옮길 수 있는 만큼만 넣는다 (먼저 실을 차부터)
+	if (Event.Kind == EDashEvent::ZoneClosed)
+	{
+		const double Lead = FMath::Max(0.0, Event.StartS - T);
+		const int32 Budget = FMath::FloorToInt32(Lead * FMath::Max(1, Pairs / 2) / OrderMoveS);   // 선적·재배치를 맡는 조는 그 구역 조의 절반쯤
+		for (int32 L = 1; L < DashLevels; ++L)
+		{
+			const int32 InClosed = L == 3 ? Parked.Num() : Pick[L].Num();       // 3단계는 앞쪽이 막힌 칸의 차, 뒤쪽이 다른 구역의 차
+			const int32 Keep = FMath::Min(InClosed, Budget);
+			Pick[L].RemoveAt(Keep, InClosed - Keep);
+		}
+		UE_LOG(LogTitanic, Display, TEXT("가짜 응답: 사용 불가 %.0f분 전, 막힌 칸의 차 %d대 가운데 그 전에 옮길 수 있는 %d대까지 넣습니다."), Lead / 60.0, Parked.Num(), FMath::Min(Parked.Num(), Budget));
+	}
 	const int32 FirstIndex = Flow.IsReady() && !FirstShip.IsEmpty() ? Flow.LoadShipIndex(TCHAR_TO_UTF8(*FirstShip)) : -1;
 	const int32 Capacity = First >= 0 ? Sailing.Ships()[static_cast<size_t>(First)].Capacity : 0;
 	const int32 Aboard = FirstIndex >= 0 ? Flow.NumAboardShip(FirstIndex, T) : 0;

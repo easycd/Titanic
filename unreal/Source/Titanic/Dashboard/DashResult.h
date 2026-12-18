@@ -23,6 +23,8 @@ struct FDashRun
 	int32 Ship = INDEX_NONE;                               // 잰 배 (운항 계획 번호). T0 뒤 첫 출항
 	double LoadStart = 0.0;                                // 그 배의 선적을 시작한 시각
 	int32 Rehandles0 = 0, OutOfOrder0 = 0, Relocated0 = 0, Skipped0 = 0, Misses0 = 0;
+	int32 ClosedSkipped0 = 0, ClosedSkipped = 0;            // 막힌 칸이라 꺼내지 못해 건너뛴 재배치 줄
+	double EventStart = 0.0;                               // 이벤트가 시작한 시각 (start_s)
 	int32 Rejected = 0;                                    // 적용할 때 받지 못한 줄 (모르는 VIN·칸, 이미 공장을 나온 차의 칸 배정)
 	int32 Assigned = 0;                                    // 받아들인 칸 배정
 	bool bFinished = false;                                // 그 배에 실을 차를 다 실었다

@@ -132,7 +132,7 @@ TSharedRef<SWidget> ZonePicker(const FOwner& Owner)
 									return FString(TEXT("-"));
 								}
 								const FDashZone& Zone = S.Zones[Z];
-								return Zone.bClosed ? FString(TEXT("불가")) : FString::Printf(TEXT("%d%%"), FMath::RoundToInt32(100.0 * Zone.Parked / FMath::Max(Zone.Slots, 1)));
+								return Zone.bClosed ? (Zone.Closed >= Zone.Slots ? FString(TEXT("불가")) : FString(TEXT("일부 불가"))) : FString::Printf(TEXT("%d%%"), FMath::RoundToInt32(100.0 * Zone.Parked / FMath::Max(Zone.Slots, 1)));
 							}), 11.5f, TAttribute<FSlateColor>::CreateLambda([Owner, ZoneOf]()
 							{
 								const FDashSnapshot* S = SnapOf(Owner);
@@ -218,13 +218,17 @@ TSharedRef<SWidget> LeftColumn(const FOwner& Owner)
 							continue;
 						}
 						const float Fill = Zone.Slots > 0 ? static_cast<float>(Zone.Parked) / Zone.Slots : 0.0f;
-						if (Zone.bClosed)
+						if (Zone.bClosed && Zone.Closed >= Zone.Slots)
 						{
 							P.Hatch(Hull, Hex(0x3A1F24), Fault(), 5.0f, 2.0f, 1);
 						}
 						else
 						{
 							P.Poly(Hull, FLinearColor::LerpUsingHSV(Hex(0x2A3A52), Hex(0x9FB4D9), Fill), 1);
+							if (Zone.bClosed && Zone.ClosedHull.Num() >= 3)
+							{
+								P.Hatch(Screen(Zone.ClosedHull), Hex(0x3A1F24), Fault(), 5.0f, 2.0f, 1);      // 막힌 열만
+							}
 						}
 						const bool bPicked = Z == S->View.Zone;
 						Hull.Add(FVector2f(Hull[0]));

@@ -969,7 +969,7 @@ void FYardFlow::Reset()
 	RelocQueue.clear();
 	RelocNow = RelocProgress = RelocLastDrop = -Never;
 	Relocated = RelocSkipped = 0;
-	RelocWhy[0] = RelocWhy[1] = RelocWhy[2] = RelocWhy[3] = 0;
+	RelocWhy[0] = RelocWhy[1] = RelocWhy[2] = RelocWhy[3] = RelocWhy[4] = 0;
 	if (DeckKeep >= 0)
 	{
 		Prefill(DeckKeep, 0.0);
@@ -3701,7 +3701,7 @@ void FYardFlow::PumpRelocations(double T, std::vector<FYardEvent>& Events)
 			}
 			const bool bOut = Reach(R.From, A.bFromNorth) ? true : Reach(R.From, !A.bFromNorth);
 			const bool bIn = Reach(R.To, true) || Reach(R.To, false);
-			if (bOut && bIn && Held[static_cast<size_t>(R.To)] == Free)
+			if (bOut && bIn && Held[static_cast<size_t>(R.To)] == Free && !IsClosed(R.From) && !IsClosed(R.To))
 			{
 				Pick = static_cast<int>(I);
 				bPickNorth = Reach(R.From, A.bFromNorth) ? A.bFromNorth : !A.bFromNorth;
@@ -3715,19 +3715,21 @@ void FYardFlow::PumpRelocations(double T, std::vector<FYardEvent>& Events)
 			const FStay* Stay = StayOf(R.Sequence);
 			const bool bGone = !Stay || Stay->TOut < Never;
 			const bool bTaken = Held[static_cast<size_t>(R.To)] != Free;
-			bool bOtherLot = false;
+			bool bOtherLot = false, bClosed = false;
 			if (!bGone)
 			{
 				const int Column = Access[static_cast<size_t>(Stay->Slot)].Column;
 				bOtherLot = Column < 0 || Columns[static_cast<size_t>(Column)].Lot != Columns[static_cast<size_t>(Access[static_cast<size_t>(R.To)].Column)].Lot;
+				// 사용 불가가 시작되면 그 칸의 차는 꺼내지 못하고, 그 칸으로 옮겨 세우지도 못한다
+				bClosed = IsClosed(Stay->Slot) || IsClosed(R.To);
 			}
-			if (static_cast<int>(I) != Pick && (bGone || bTaken || bOtherLot))
+			if (static_cast<int>(I) != Pick && (bGone || bTaken || bOtherLot || bClosed))
 			{
 				Reserved[static_cast<size_t>(R.To)] = 0;
 				RelocQueue.erase(RelocQueue.begin() + static_cast<long>(I));
 				Pick -= Pick > static_cast<int>(I) ? 1 : 0;
 				++RelocSkipped;
-				++RelocWhy[bGone ? 0 : bTaken ? 1 : 2];
+				++RelocWhy[bGone ? 0 : bTaken ? 1 : bOtherLot ? 2 : 4];
 			}
 		}
 		if (Pick < 0)

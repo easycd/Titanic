@@ -144,12 +144,14 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
 	const FDashEventInput& E = Order.Event;
 
-	// 이벤트의 효과. 끝나는 시각은 적용한 때부터 잰다
-	const double Until = E.DurationS < 0.0 ? -1.0 : Run.T0 + E.DurationS;
+	// 이벤트의 효과. start_s(접수 시각 + 고른 "몇 시간 뒤")부터, 끝나는 시각은 start_s 부터 잰다
+	const double Begins = FMath::Max(Run.T0, E.StartS);
+	const double Until = E.DurationS < 0.0 ? -1.0 : Begins + E.DurationS;
+	Run.EventStart = Begins;
 	switch (E.Kind)
 	{
 	case EDashEvent::ZoneClosed:
-		Factory.CloseSlots(FDashClient::ClosedSlots(Factory, E), Until);
+		Factory.CloseSlots(FDashClient::ClosedSlots(Factory, E), Begins, Until);
 		break;
 	case EDashEvent::AmrFault:
 	{
@@ -162,7 +164,7 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 				Pairs.Add(P);
 			}
 		}
-		Factory.SetAmrDown(Pairs, Until);
+		Factory.SetAmrDown(Pairs, Begins, Until);
 		break;
 	}
 	default:
@@ -172,7 +174,7 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 		{
 			Source = ResultUtf8(Flow.Source(I).Id) == E.Factory ? I : Source;
 		}
-		if (!Factory.DelaySource(Source, E.Count, E.DelayS))
+		if (!Factory.DelaySource(Source, E.Count, E.DelayS, Begins))
 		{
 			Run.Note = FString::Printf(TEXT("%s 공장의 출고 지연은 적용하지 못했습니다 (EV 공장은 라인과 묶여 있어 늦출 수 없습니다)."), *E.Factory);
 		}
@@ -182,6 +184,7 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 
 	// 재배치 목록과 칸 배정. 목록을 받을 때 건너뛴 줄도 실제값의 blocked 에 넣는다
 	Run.Skipped0 = Flow.NumRelocSkipped();
+	Run.ClosedSkipped0 = Flow.RelocSkipWhy(4);
 	if (Level >= 0 && Level < DashLevels)
 	{
 		const FDashJob& Job = Order.Jobs[Level];
@@ -265,6 +268,13 @@ void DashResult::Measure(const ATwinFactory& Factory, FDashRun& Run)
 	S.OutOfOrder = Flow.NumOutOfOrder() - Run.OutOfOrder0;
 	const int32 Misses = Factory.GetOverrideMisses() - Run.Misses0;
 	S.Blocked = Run.Rejected + (Flow.NumRelocSkipped() - Run.Skipped0) + Misses;
+	Run.ClosedSkipped = Flow.RelocSkipWhy(4) - Run.ClosedSkipped0;   // 막히기 전에 옮기지 못해 건너뛴 재배치 (blocked 에 들어 있다)
+	if (Run.ClosedSkipped > 0)
+	{
+		const FString Line = FString::Printf(TEXT("사용 불가가 시작된 %s 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (막힘에 넣음)."), *TimeOfDay(Run.EventStart), Run.ClosedSkipped);
+		Run.Note = Run.Note.IsEmpty() ? Line : Run.Note + TEXT("\n") + Line;
+		UE_LOG(LogTitanic, Display, TEXT("%s"), *Line);
+	}
 	S.Moved = (Flow.NumRelocated() - Run.Relocated0) + FMath::Max(0, Run.Assigned - Misses - Factory.GetOverridesPending());
 	S.ExitWaitAvgS = FMath::RoundToDouble(Totals.ExitWaitAvgS);
 	S.ExitWaitMaxS = FMath::RoundToDouble(Totals.ExitWaitMaxS);

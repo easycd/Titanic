@@ -312,6 +312,35 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 				++S.Zones[SlotZone[I]].Closed;
 			}
 		}
+		// 막힌 칸만 빗금 칠하게 그 칸들을 감싼다 (막힌 칸 수가 바뀔 때만)
+		for (int32 Z = 0; Z < S.Zones.Num(); ++Z)
+		{
+			FDashZone& Zone = S.Zones[Z];
+			if (Zone.Closed == Zone.ClosedHullOf)
+			{
+				continue;
+			}
+			Zone.ClosedHullOf = Zone.Closed;
+			TArray<FVector2f> Points;
+			for (int32 I = 0; Zone.Closed > 0 && I < SlotZone.Num() && I < S.SlotPos.Num(); ++I)
+			{
+				if (SlotZone[I] == Z && Yard.IsClosed(I))
+				{
+					Points.Add(S.SlotPos[I]);
+				}
+			}
+			Zone.ClosedHull = Hull(Points);
+			FVector2f Mid = FVector2f::ZeroVector;
+			for (const FVector2f& P : Points)
+			{
+				Mid += P;
+			}
+			Mid /= FMath::Max(Points.Num(), 1);
+			for (FVector2f& P : Zone.ClosedHull)
+			{
+				P += (P - Mid).GetSafeNormal() * 3.0f;
+			}
+		}
 	}
 
 	// 다음 출항

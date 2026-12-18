@@ -358,7 +358,7 @@ void STwinDashboard::OpenEventInput(int32 Kind)
 		F->bPaused = true;                                 // 기준 시각에서 멈춘다
 	}
 	Draft.Kind = static_cast<EDashEvent>(FMath::Clamp(Kind, 0, 2));
-	Draft.StartS = F ? F->GetSimTime() : 0.0;
+	Draft.StartS = (F ? F->GetSimTime() : 0.0) + Draft.LeadS;
 	if (Draft.Kind == EDashEvent::AmrFault && Draft.Amrs.IsEmpty() && !Snap().Robots.IsEmpty())
 	{
 		Draft.Amrs.Add(Snap().Robots[0].Id);
@@ -384,7 +384,7 @@ void STwinDashboard::RequestOrder()
 	{
 		return;
 	}
-	Draft.StartS = F->GetSimTime();
+	Draft.StartS = F->GetSimTime() + Draft.LeadS;
 	PreviewLevel = INDEX_NONE;
 	Client->Submit(*F, Draft);
 	SetMode(EDashMode::Compare);
@@ -450,7 +450,7 @@ bool STwinDashboard::SaveRequest(FString& Path, const FString& Name) const
 		return false;
 	}
 	FDashEventInput Event = Draft;
-	Event.StartS = F->GetSimTime();
+	Event.StartS = F->GetSimTime() + Event.LeadS;
 	Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard"), Name.IsEmpty() ? FString(TEXT("order_request.json")) : FString::Printf(TEXT("order_request_%s.json"), *Name)));
 	return FFileHelper::SaveStringToFile(FDashClient::RequestJson(*F, Event), *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
@@ -967,7 +967,7 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 		}
 		else if (Verb == TEXT("event"))
 		{
-			// event zone A4 [비율] [시간] | event amr AMR-B17 [AMR-B18 ...] | event delay F2 [대수] [지연 시간]
+			// event zone A4 [비율] [시간] | event amr AMR-B17 [AMR-B18 ...] | event delay F2 [대수] [지연 시간]. 시작은 lead <시간 뒤>
 			const FString Kind = Args.Num() > 1 ? Args[1].ToLower() : FString(TEXT("zone"));
 			FDashEventInput& D = Dashboard->Draft;
 			if (Kind == TEXT("amr"))
@@ -993,6 +993,12 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 				D.DurationS = Args.Num() > 4 ? FCString::Atof(*Args[4]) * 3600.0 : D.DurationS;
 				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::ZoneClosed));
 			}
+		}
+		else if (Verb == TEXT("lead"))
+		{
+			// lead 2: 이벤트가 2시간 뒤부터 (0 이면 지금)
+			Dashboard->Draft.LeadS = FMath::Max(0.0, Args.Num() > 1 ? FCString::Atof(*Args[1]) * 3600.0 : 0.0);
+			Dashboard->Draft.StartS = (Dashboard->Factory() ? Dashboard->Factory()->GetSimTime() : 0.0) + Dashboard->Draft.LeadS;
 		}
 		else if (Verb == TEXT("request"))
 		{

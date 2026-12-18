@@ -301,7 +301,7 @@ public:
 	int NumRelocated() const { return Relocated; }         // 재배치 목록으로 옮긴 대수
 	int NumRelocSkipped() const { return RelocSkipped; }   // 건너뛴 줄
 	// 건너뛴 까닭별 수: 0 차가 칸을 떠남, 1 옮길 칸을 다른 차가 씀, 2 다른 주차장, 3 오래 옮기지 못함
-	int RelocSkipWhy(int Why) const { return Why >= 0 && Why < 4 ? RelocWhy[Why] : 0; }
+	int RelocSkipWhy(int Why) const { return Why >= 0 && Why < 5 ? RelocWhy[Why] : 0; }   // 0 떠남, 1 칸 참, 2 다른 주차장, 3 오래 막힘, 4 사용 불가
 	double LastRelocDrop() const { return RelocLastDrop; } // 재배치로 마지막 차를 내려놓는 시각
 	void Totals(double T0, double T1, FYardTotals& Out) const;
 	static const long long Free = -(1LL << 62);
@@ -606,6 +606,6 @@ private:
 	std::vector<FYardRelocation> RelocQueue;
 	double RelocNow = 0.0, RelocProgress = 0.0, RelocLastDrop = 0.0;
 	int Relocated = 0, RelocSkipped = 0;
-	int RelocWhy[4] = {0, 0, 0, 0};
+	int RelocWhy[5] = {0, 0, 0, 0, 0};
 };
 }

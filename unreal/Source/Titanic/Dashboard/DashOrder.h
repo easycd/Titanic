@@ -17,6 +17,7 @@ struct FDashEventInput
 	FString Factory = TEXT("F2");                          // 출고 지연
 	int32 Count = 38;
 	double DelayS = 2.0 * 3600.0;
+	double LeadS = 0.0;                                    // 몇 초 뒤부터. start_s = base_s + LeadS
 	double StartS = 0.0;
 	double DurationS = 6.0 * 3600.0;                       // 음수면 끝까지 (null)
 };

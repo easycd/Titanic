@@ -164,10 +164,10 @@ public:
 	// 화면에 적을 차량 정보 (VIN, 차종, 색, 수출 지역, 상태, 주차 칸, 배, 시각)
 	FString DescribeVehicle(int64 Sequence) const;
 
-	// 운영 이벤트 (대시보드에서 적용한 대응안). 지금 시각부터 적용하고, 처음으로 돌아가면(Restart) 모두 사라진다
-	void CloseSlots(const TArray<int32>& Slots, double Until);       // 사용 불가 칸. Until 이 음수면 끝까지
-	void SetAmrDown(const TArray<int32>& Pairs, double Until);      // 고장 난 로봇 조. 인계 구역마다 한 조는 남긴다
-	bool DelaySource(int32 Source, int32 Count, double DelayS);     // 그 공장의 다음 Count 대가 DelayS 초 늦게 나온다. EV 공장(0)은 안 된다
+	// 운영 이벤트 (대시보드에서 적용한 대응안). From 시각부터 적용하고(지금보다 이르면 지금), 처음으로 돌아가면(Restart) 모두 사라진다
+	void CloseSlots(const TArray<int32>& Slots, double From, double Until);  // 사용 불가 칸. 새로 세우지도 꺼내지도 못한다. Until 이 음수면 끝까지
+	void SetAmrDown(const TArray<int32>& Pairs, double From, double Until); // 고장 난 로봇 조. 인계 구역마다 한 조는 남긴다
+	bool DelaySource(int32 Source, int32 Count, double DelayS, double From); // From 뒤 그 공장에서 나오는 첫 Count 대가 DelayS 초 늦게 나온다. EV 공장(0)은 안 된다
 	int32 QueueRelocations(const std::vector<Twin::FYardRelocation>& List);
 	// 아직 공장을 나오지 않은 차가 설 칸 (VIN → 칸 번호). 받아들인 수를 돌려준다
 	int32 AddSlotOverrides(const TMap<FString, int32>& ByVin);
@@ -321,9 +321,12 @@ private:
 	struct FOps
 	{
 		double T = 0.0;
-		int32 Kind = 0;                                    // 0 사용 불가를 푼다, 1 운항 계획의 배를 싣는다
-		int32 Ship = INDEX_NONE;
-		TArray<int32> Slots;
+		int32 Kind = 0;                                    // 0 사용 불가를 푼다, 1 운항 계획의 배를 싣는다, 2 사용 불가, 3 AMR 고장, 4 출고 지연
+		int32 Ship = INDEX_NONE;                           // 4 는 공장 번호
+		TArray<int32> Slots;                               // 3 은 로봇 조
+		double Until = -1.0;                               // 2, 3 이 끝나는 시각
+		int32 Count = 0;                                   // 4
+		double DelayS = 0.0;                               // 4
 	};
 	struct FSourceDelay
 	{
