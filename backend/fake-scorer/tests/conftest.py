@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 SPEC_PATH = "docs/specs/examples"
 ENV_KEYS = ["SCORER_TOKEN", "FAKE_DELAY_S", "FAKE_FAIL_STATUS", "FAKE_FAIL_RATE", "FAKE_FAIL_PATHS",
-            "FAKE_FAIL_LEVELS", "FAKE_LARGE_MAX_EXTRA"]
+            "FAKE_FAIL_LEVELS", "FAKE_LARGE_MAX_EXTRA", "FAKE_LOAD_RATE_PER_H"]
 
 
 def _from_git(name: str) -> dict | None:

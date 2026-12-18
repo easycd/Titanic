@@ -4,6 +4,8 @@
 - POST /evaluate   M3 → M4
 - POST /recommend  M7 → M8
 - GET  /health     200
+
+양식, 오류, 토큰은 계산 서버(backend/scorer, 우린 님 PR #10)와 같다. 서버는 주소만 바꿔 끼우면 된다.
 """
 
 from __future__ import annotations
@@ -34,6 +36,9 @@ app = FastAPI(title="fake-scorer", version=VERSION,
               description="진짜 계산 서버가 나오기 전에 서버와 Unreal 연결을 시험하는 가짜 계산 서버")
 
 _rng = random.Random(os.environ.get("FAKE_SEED") or None)
+
+# 셈하지 않는 칸. 계산 서버(PR #10)처럼 응답에서 빼지 않고 null 로 준다. Unreal 은 '-' 로 보인다
+NULLABLE = ("exit_wait_avg_s", "exit_wait_max_s")
 
 
 @lru_cache(maxsize=1)
@@ -111,15 +116,38 @@ async def health():
     return {"status": "ok", "scorer_version": scorer_version(), "layout_slots": yard.count() if yard else 0}
 
 
-@app.post("/evaluate", response_model=EvaluateResponse, response_model_exclude_none=True)
+def params_from_settings() -> Params:
+    s = settings_mod.load()
+    base = Params()
+    return Params(large_max_extra=s.large_max_extra,
+                  load_rate_per_h=s.load_rate_per_h or base.load_rate_per_h,
+                  load_rate_by_ship=dict(s.load_rate_by_ship))
+
+
+def layout_mismatch(req: EvaluateRequest, yard: Yard | None) -> JSONResponse | None:
+    """요청의 칸 구조 판이 서버의 layout.json 과 다르면 400. 칸 구조가 다르면 계산이 엉뚱해진다 (backend.md)"""
+    lay = req.yard.layout
+    if lay is None or yard is None:
+        return None                                   # 판을 보내지 않았거나, 배치도가 없어 비교할 수 없다
+    if (lay.slots, lay.hash.strip().lower()) == (yard.count(), yard.layout_hash):
+        return None
+    return error(400, "LAYOUT_MISMATCH",
+                 f"칸 구조가 계산 서버와 다릅니다(요청 {lay.slots}칸 {lay.hash}, 계산 서버 {yard.count()}칸 {yard.layout_hash}).",
+                 "yard.layout")
+
+
+@app.post("/evaluate", response_model=EvaluateResponse)
 async def evaluate(req: EvaluateRequest):
     started = time.perf_counter()
+    yard = get_yard()
+    bad = layout_mismatch(req, yard)
+    if bad is not None:
+        return bad
     failed = await maybe_fail("evaluate", req.level.value)
     if failed is not None:
         return failed
-    params = Params(large_max_extra=settings_mod.load().large_max_extra)
-    result = await run_in_threadpool(plan, req, get_yard(), params)
-    return EvaluateResponse(
+    result = await run_in_threadpool(plan, req, yard, params_from_settings())
+    resp = EvaluateResponse(
         level=req.level,
         summary=result.summary,
         assignments=result.assignments,
@@ -127,6 +155,10 @@ async def evaluate(req: EvaluateRequest):
         scorer_version=scorer_version(),
         elapsed_ms=round((time.perf_counter() - started) * 1000),
     )
+    body = resp.model_dump(mode="json", exclude_none=True)
+    for k in NULLABLE:                                  # 셈하지 않은 칸은 빼지 않고 null 로
+        body["summary"].setdefault(k, None)
+    return JSONResponse(content=body)
 
 
 @app.post("/recommend", response_model=RecommendResponse)

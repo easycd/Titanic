@@ -15,6 +15,9 @@ LEVELS = ["NONE", "SMALL", "MEDIUM", "LARGE"]
 M4_EXTRA = {"$.summary": {"ships", "amr_work_s", "amr_distance_m"},
             "$.assignments[]": {"vin"}}          # 6.3: 칸 배정은 `vin` 또는 `seq`
 M4_OPTIONAL = {"$.assignments[]": {"seq"}}
+# 셈하지 않는 칸. 계산 서버(PR #10)처럼 빠지지 않고 null (api.md, 9efae03)
+NULLABLE = {"exit_wait_avg_s", "exit_wait_max_s"}
+M4_NULLABLE = {"$.summary": NULLABLE}
 
 
 def test_health(client):
@@ -30,8 +33,9 @@ def test_evaluate_m3_answers_in_m4_shape(client, m3, m4, level):
     assert r.status_code == 200, r.text
     got = r.json()
     assert got["level"] == level
-    assert same_shape(m4, got, extra=M4_EXTRA, optional=M4_OPTIONAL) == []
+    assert same_shape(m4, got, extra=M4_EXTRA, optional=M4_OPTIONAL, nullable=M4_NULLABLE) == []
     assert got["summary"]["moved"] == len(got["moves"])
+    assert all(k in got["summary"] and got["summary"][k] is None for k in NULLABLE)   # 빠지지 않고 null
     if level == "NONE":
         assert got["moves"] == [] and got["assignments"] == []
 
@@ -47,7 +51,7 @@ def test_evaluate_items_in_m4_shape(client, yard, m4):
     """M3 예시는 닫힌 구역(A4)에 차가 없어 moves 가 빈다. 목록 항목의 모양은 차가 있는 상태로 본다."""
     got = client.post("/evaluate", json=make_m3(yard, "MEDIUM", fill=0.3)).json()
     assert got["moves"] and got["assignments"]
-    assert same_shape(m4, got, extra=M4_EXTRA, optional=M4_OPTIONAL) == []
+    assert same_shape(m4, got, extra=M4_EXTRA, optional=M4_OPTIONAL, nullable=M4_NULLABLE) == []
 
 
 def test_recommend_m7_answers_in_m8_shape(client, m7, m8):

@@ -2,12 +2,16 @@
 
 받는 쪽은 너그럽게: 명세에 없는 칸(`_note`, 제안 칸, 앞으로 생길 칸)이 와도 버리지 않고 받는다.
 보내는 쪽은 명세의 칸 이름 그대로 쓴다.
+
+계산 서버(backend/scorer/app/models.py, 우린 님 PR #10, 커밋 254be48)와 같은 양식이다. api.md 확정(2026-12-18)의
+closed_slots 범위 모양, layout, ships[].load_start_s, vehicles[].plan_off_s, exit_wait null.
+두 서버가 같은 양식으로 답해야 서버가 주소만 바꿔 끼울 수 있으므로, 고칠 때는 양쪽을 함께 고친다.
 """
 
 from __future__ import annotations
 
 from enum import Enum
-from typing import Optional
+from typing import Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -53,14 +57,29 @@ class Vehicle(Loose):
     seq: Optional[int] = None
     region: Optional[str] = None
     ship: Optional[str] = None
+    plan_off_s: Optional[float] = None                          # api.md 확정 (2026-12-18)
     state: str
 
 
 class Ship(Loose):
     ship: str
     departure_s: float
+    load_start_s: Optional[float] = None                        # api.md 확정 (2026-12-18)
     capacity: Optional[int] = None
     loaded: Optional[int] = None
+
+
+class ClosedRange(Loose):
+    """base_s 에 이미 막힌 칸. 구역과 이어진 열 범위(양 끝 포함), 풀리는 시각(끝까지면 null). api.md 확정 (2026-12-18)"""
+    zone: str
+    columns: list[int] = Field(min_length=2, max_length=2)
+    until_s: Optional[float] = None
+
+
+class Layout(Loose):
+    """칸 구조 판. hash 는 yard_slots.csv 의 줄마다 slot,x_m,y_m 과 줄바꿈을 이은 바이트의 FNV-1a 64 (backend.md)"""
+    slots: int
+    hash: str
 
 
 class YardState(Loose):
@@ -69,8 +88,9 @@ class YardState(Loose):
     slots: list[SlotState] = Field(default_factory=list)
     vehicles: list[Vehicle] = Field(default_factory=list)
     robots: dict[str, int] = Field(default_factory=lambda: {"B": 28, "C": 16})
-    closed_slots: list[str] = Field(default_factory=list)       # 제안(재원)
-    ships: Optional[list[Ship]] = None                          # 제안(재원)
+    layout: Optional[Layout] = None                             # api.md 확정 (2026-12-18)
+    closed_slots: list[Union[ClosedRange, str]] = Field(default_factory=list)   # 범위 모양(확정). 예전 칸 이름 글자도 받는다
+    ships: Optional[list[Ship]] = None                          # api.md 확정 (2026-12-18)
 
 
 # ---------------------------------------------------------------- M3 계산 요청
@@ -96,8 +116,8 @@ class Summary(Loose):
     out_of_order: int
     blocked: int
     load_time_s: int
-    exit_wait_avg_s: int
-    exit_wait_max_s: int
+    exit_wait_avg_s: Optional[int] = None                       # 계산 서버가 셈하지 못하면 null (api.md, 9efae03)
+    exit_wait_max_s: Optional[int] = None
     departures: int
     moved: int
     # 아래는 명세 6.4 에서 "제안" 인 칸. 대시보드가 쓴다

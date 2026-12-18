@@ -3,6 +3,7 @@
 Unreal 이 쓰는 규칙을 그대로 옮겼다.
 - 칸 목록: `FVehicleLog::LoadYard` (unreal/Source/Titanic/Core/TwinVehicleLog.cpp)
 - 열마다 들어오는 통로와 안쪽 깊이: `FYardFlow` 의 열 준비 부분 (unreal/Source/Titanic/Core/TwinYard.cpp)
+- 칸 구조 판 hash: `FDashClient::RequestJson` (unreal/Source/Titanic/Dashboard/DashOrder.cpp)
 
 한 열은 남쪽부터 1~8 칸이다. 통로가 남북 두 쪽에 다 닿는 열은 남쪽 절반을 남쪽 통로에서,
 북쪽 절반을 북쪽 통로에서 들어간다. 통로에서 먼 칸이 안쪽이고, 안쪽부터 채워야 한다.
@@ -19,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SLOT_RE = re.compile(r"^([A-Z])(\d+)-(\d+)-(\d+)$")
+FNV_OFFSET, FNV_PRIME, MASK64 = 0xcbf29ce484222325, 0x100000001b3, 0xFFFFFFFFFFFFFFFF
 
 
 def parse_slot(slot_id: str) -> tuple[str, str, int, int] | None:
@@ -86,6 +88,7 @@ class Yard:
     columns: dict[tuple[str, int], Column] = field(default_factory=dict)
     where: dict[str, tuple[Column, int]] = field(default_factory=dict)   # 칸 이름 → (열, 번호)
     source: str = ""
+    layout_hash: str = ""               # 칸 구조 판 hash (아래 load_layout)
 
     def locate(self, slot_id: str) -> tuple[Column, int] | None:
         return self.where.get(canonical(slot_id))
@@ -99,12 +102,18 @@ class Yard:
     def count(self) -> int:
         return len(self.where)
 
+    def range_slots(self, zone: str, first: int, last: int) -> list[str]:
+        """closed_slots 의 범위 모양 {zone, columns: [처음, 끝]} 이 가리키는 칸들. 양 끝 열을 넣는다."""
+        lo, hi = sorted((first, last))
+        return [sid for c in self.zone_columns(zone) if lo <= c.number <= hi for sid in c.slots]
+
 
 def load_layout(path: str | os.PathLike) -> Yard:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     yard_json = data["yard"]
     pitch = float(yard_json.get("slot", {}).get("pitch", 5.6))
     yard = Yard(source=str(path))
+    h = FNV_OFFSET
     for zone_json in yard_json["zones"]:
         lot = zone_json["id"]
         yaw = float(zone_json["yaw"])
@@ -128,6 +137,12 @@ def load_layout(path: str | os.PathLike) -> Yard:
                 yard.columns[(zone, col_no)] = col
                 for i, sid in enumerate(ids):
                     yard.where[sid] = (col, i)
+                    # 칸 구조 판 hash: 칸마다 "slot,x_m,y_m\n"(좌표는 소수 둘째 자리)의 FNV-1a 64. Unreal 과 같은 차례, 같은 좌표다.
+                    # 계산 서버(PR #10)가 yard_slots.csv 로 셈한 값과 같다 (지금 54e623adc5deb644, backend.md)
+                    line = "%s,%.2f,%.2f\n" % (sid, x0 + dx * i, y0 + dy * i)
+                    for b in line.encode("ascii"):
+                        h = ((h ^ b) * FNV_PRIME) & MASK64
+    yard.layout_hash = f"{h:016x}"
     return yard
 
 

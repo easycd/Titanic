@@ -19,7 +19,14 @@ LEVELS = ["NONE", "SMALL", "MEDIUM", "LARGE"]
 
 
 def closed_slots(yard, m3: dict) -> set[str]:
-    out = {canonical(s) for s in m3["yard"].get("closed_slots", [])}
+    """사용 불가 칸. closed_slots 의 범위 모양 {zone, columns, until_s}(base_s 전에 풀린 것은 뺀다)과 칸 이름 글자, ZONE_CLOSED."""
+    out = set()
+    for c in m3["yard"].get("closed_slots", []):
+        if isinstance(c, str):
+            out.add(canonical(c))
+        elif c.get("until_s") is None or c["until_s"] > m3["base_s"]:
+            lo, hi = sorted(c["columns"])
+            out.update(sid for col in yard.zone_columns(c["zone"]) if lo <= col.number <= hi for sid in col.slots)
     for e in m3["events"]:
         if e["type"] == "ZONE_CLOSED":
             cols = yard.zone_columns(e["target"])
@@ -232,9 +239,12 @@ def test_full_yard_is_fast_enough(client, yard):
 # ---------------------------------------------------------------- 검사기 자체
 
 def test_checker_rejects_spec_example_moves(yard, m3, m4):
-    """M4 예시(지어낸 값)의 B3-117-2 는 앞의 B3-117-1 에 차가 있어 먼저 꺼낼 수 없다. 검사기가 이것을 잡아야 한다."""
+    """M4 예시는 앞 차(B3-117-1)를 먼저 옮기고 B3-117-2 를 옮긴다(docs/specs 9bd9425). 앞 차를 옮기는 건을 빼면
+    B3-117-2 는 앞의 B3-117-1 에 차가 있어 꺼낼 수 없다. 검사기가 이것을 잡아야 한다."""
+    inner = [dict(m, order=1) for m in m4["moves"] if canonical(m["from_slot"]) == "B3-117-2"]
+    assert inner, "M4 예시에 B3-117-2 를 옮기는 건이 없다"
     with pytest.raises(AssertionError, match="앞이 막혀"):
-        check(yard, m3, {"moves": m4["moves"], "assignments": []})
+        check(yard, m3, {"moves": inner, "assignments": []})
 
 
 def test_checker_rejects_dashboard_example_small(yard):
