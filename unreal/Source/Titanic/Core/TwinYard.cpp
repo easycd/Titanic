@@ -1884,9 +1884,9 @@ bool FYardFlow::RouteOpen(int Ship, double P, int Hub) const
 		return true;
 	}
 	const double At = P + S.RouteLead[static_cast<size_t>(Hub)];
-	for (const std::pair<double, double>& Use : S.RouteUse)
+	for (const FShip::FRouteUse& Use : S.RouteUse)
 	{
-		if (At < Use.second && Use.first < At + S.RouteSpan + 1.0)
+		if (std::fabs(At - Use.In0) < RouteGap || (At < Use.Out1 + 1.0 && Use.Out0 < At + 1.0))
 		{
 			return false;
 		}
@@ -2358,26 +2358,14 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 	double Earliest = -Never;
 	double TDrop = 0.0, TExitB = 0.0, AisleB = AisleA;
 	int ColumnB = -1, DeckLane = -1, DeckIndex = -1;
-	double TLand = 0.0, TRouteIn = 0.0, TRouteOut = -1.0;
+	double TLand = 0.0, TRouteIn = 0.0, TRouteTop = 0.0, TBackIn = 0.0, TRouteOut = -1.0;
 	if (Kind == 1)
 	{
-		// 자리가 남은 배를 고른다. 모두 찼으면 그 배를 비운다
+		// 그 배의 갑판이 찼으면 그 배의 갑판만 비운다. 다른 배에 실으면 배마다 실린 대수가 어긋난다
+		// (갑판 자리는 화면에 그리는 만큼이고, 배가 실을 수 있는 대수는 운항 계획의 capacity 다)
 		if (PickLane(Ship) < 0)
 		{
-			int Other = -1;
-			for (int I = 0; I < static_cast<int>(LoadShips.size()) && Other < 0; ++I)
-			{
-				Other = PickLane(I) >= 0 ? I : -1;
-			}
-			if (Other < 0)
-			{
-				Sail(Ship);
-			}
-			else
-			{
-				Ship = Other;
-			}
-			Job.Ship = Ship;
+			Sail(Ship);
 		}
 		FShip& S = LoadShips[static_cast<size_t>(Ship)];
 		DeckLane = PickLane(Ship);
@@ -2435,6 +2423,7 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 			Local(Point, WX, WY);
 			R.MoveTo(WX, WY, Point.Z, RobotSpeed);
 		}
+		TRouteTop = R.Now.T;
 		R.MoveTo(AisleX, AisleY, DeckZ, RobotSpeed);        // 가로 통로를 옆으로 간다
 		const double TEnter = R.Now.T;
 		R.Move(SpotX, SpotY, RobotSlot);
@@ -2443,6 +2432,7 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 		R.Hold(GripTime, 0.0, 0.0);
 		R.Move(AisleX, AisleY, RobotSlot * 1.5);
 		TExitB = R.Now.T;
+		TBackIn = R.Now.T;
 		for (size_t I = Level.Route.size(); I-- > 0;)
 		{
 			Local(Level.Route[I], WX, WY);
@@ -2484,16 +2474,35 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 		Earliest = std::max(Earliest, S.RankDrop + 0.5 - TDrop);
 		if (TRouteOut >= 0.0)
 		{
-			// 경사로 길은 먼저 잡힌 시간대를 비켜서 쓴다
+			// 경사로 길: 오르는 줄과 내려오는 줄이 따로다. 같은 빠르기로 같은 길을 가므로 들어선 시각(오를 때)과
+			// 나온 시각(내려올 때)을 앞 조와 RouteGap 초 띄우면 갈라지거나 합쳐지는 곳까지 그 간격이 유지된다
 			Earliest = std::max(Earliest, First);
 			for (bool bMoved = true; bMoved;)
 			{
 				bMoved = false;
-				for (const std::pair<double, double>& Use : S.RouteUse)
+				for (const FShip::FRouteUse& Use : S.RouteUse)
 				{
-					if (TRouteIn + Earliest < Use.second + 1.0 && Use.first < TRouteOut + Earliest + 1.0)
+					const double In0 = TRouteIn + Earliest, In1 = TRouteTop + Earliest, Out0 = TBackIn + Earliest, Out1 = TRouteOut + Earliest;
+					double Need = Earliest;
+					if (std::fabs(In0 - Use.In0) < RouteGap)                         // 앞 조와 줄지어 오른다
 					{
-						Earliest = Use.second + 1.01 - TRouteIn;
+						Need = std::max(Need, Use.In0 + RouteGap + 0.01 - TRouteIn);
+					}
+					if (std::fabs(Out1 - Use.Out1) < RouteGap)                       // 앞 조와 줄지어 내려온다
+					{
+						Need = std::max(Need, Use.Out1 + RouteGap + 0.01 - TRouteOut);
+					}
+					if (In0 < Use.Out1 + 1.0 && Use.Out0 < In1 + 1.0)                 // 내려오는 조가 있으면 오르지 않는다
+					{
+						Need = std::max(Need, Use.Out1 + 1.01 - TRouteIn);
+					}
+					if (Out0 < Use.In1 + 1.0 && Use.In0 < Out1 + 1.0)                 // 오르는 조가 있으면 내려오지 않는다
+					{
+						Need = std::max(Need, Use.In1 + 1.01 - TBackIn);
+					}
+					if (Need > Earliest)
+					{
+						Earliest = Need;
 						bMoved = true;
 					}
 				}
@@ -2647,7 +2656,7 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 			{
 				S.RouteUse.erase(S.RouteUse.begin(), S.RouteUse.begin() + 128);
 			}
-			S.RouteUse.push_back({Job.Shift[1] + TRouteIn, Job.Shift[2] + TRouteOut});
+			S.RouteUse.push_back({Job.Shift[1] + TRouteIn, Job.Shift[1] + TRouteTop, Job.Shift[2] + TBackIn, Job.Shift[2] + TRouteOut});
 		}
 		S.LastDrop = std::max(S.LastDrop, Job.TDrop);
 		Aboard.push_back({Sequence, Ship, DeckLane, DeckIndex, Job.TDrop, Never});
@@ -3582,7 +3591,7 @@ int FYardFlow::NumAboardShip(int Ship, double T) const
 	int N = 0;
 	for (const FDeckStay& Stay : Aboard)
 	{
-		N += Stay.Ship == Ship && Stay.TIn <= T && T < Stay.TOut ? 1 : 0;
+		N += Stay.Ship == Ship && Stay.TIn <= T ? 1 : 0;           // 갑판을 비운 뒤에도 그 배에 실린 차로 센다
 	}
 	return N;
 }

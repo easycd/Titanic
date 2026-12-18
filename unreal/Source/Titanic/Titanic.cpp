@@ -259,6 +259,12 @@ FAutoConsoleCommandWithWorldAndArgs GCmdShips(
 					UTF8_TO_TCHAR(Ships[static_cast<size_t>(I)].Ship.c_str()), F.ShipLoadStart(I), Ships[static_cast<size_t>(I)].Departure,
 					Ships[static_cast<size_t>(I)].Capacity, Queued, Loaded, Last, F.GetSimTime());
 			}
+			const Twin::FYardFlow& Flow = F.GetYardFlow();
+			if (Flow.IsReady())
+			{
+				UE_LOG(LogTitanic, Display, TEXT("갑판 자리 %d (모든 배·층), 갑판을 비운 횟수 %d, 선적 일정 %d대, 옮겨 세움 %d회, 선적 줄 %d대"),
+					Flow.NumDeckSlots(), Flow.NumVoyages(), Flow.NumLoads(), Flow.NumRehandles(), Flow.NumQueued());
+			}
 		});
 	}));
 

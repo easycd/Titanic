@@ -190,11 +190,16 @@ public:
 	const Twin::FPlanRow* GetPlanRow(int32 Vehicle) const;
 	// 공장 출고 계획 시각 (계획서의 plan_off_s, 시작 상태 파일의 plan_off_s). 모르면 false
 	bool GetPlanOff(int32 Vehicle, double& Out) const;
+	// 사용 불가인 칸이 풀리는 시각. 끝까지 막혀 있거나 막히지 않았으면 음수
+	double ClosedUntil(int32 Slot) const;
 	// 아직 공장을 나오지 않은 첫 차의 계획서 seq. 계획서가 없으면 -1
 	int64 GetNextPlanSeq() const;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin|Simulation", meta = (ClampMin = "0.0"))
 	double LoadLeadHours = 8.0;
+
+	// 선적 마감: 출항 이 시간 전까지 야적장에 선 그 배의 차를 싣는다
+	double LoadCutoffHours = 2.0;
 
 	// 실시간 모드로 시작할 때 이미 야적장으로 나가 있던 것으로 치는 차의 수
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin|Vehicles", meta = (ClampMin = "0"))

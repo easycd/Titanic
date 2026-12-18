@@ -224,10 +224,8 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 	Run.Misses0 = Factory.GetOverrideMisses();
 	const Twin::FSailingPlan& Sailing = Factory.GetSailingPlan();
 	Run.Ship = Sailing.Next(Run.T0);
-	if (Run.Ship >= 0)
-	{
-		Run.LoadStart = Factory.ShipLoadStart(Run.Ship);
-	}
+	// load_time_s 는 base_s(이벤트 입력 창을 연 시각)부터 마지막 대상 차가 실린 시각까지 (api.md)
+	Run.LoadStart = Order.BaseS > 0.0 ? Order.BaseS : Run.T0;
 	UE_LOG(LogTitanic, Display, TEXT("대응안 측정 시작: %s, 시각 %.0f s, 잴 배 %s, 받지 못한 줄 %d"), LevelCode(Level), Run.T0,
 		Run.Ship >= 0 ? UTF8_TO_TCHAR(Sailing.Ships()[static_cast<size_t>(Run.Ship)].Ship.c_str()) : TEXT("-"), Run.Rejected);
 }
@@ -395,7 +393,18 @@ bool DashResult::ExportCsv(const FDashRun& Run, FString& Path)
 	Csv += FString::Printf(TEXT("\n# order_id,%s\n# level,%s\n# 측정,%.0f,%.0f\n# actual,\"%s\"\n"), *Run.Order.OrderId, LevelCode(Run.Level), Run.T0, Run.TEnd,
 		*ActualJson(Run).Replace(TEXT("\""), TEXT("\"\"")));
 	Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard"), FString::Printf(TEXT("result_%s.csv"), *Run.Order.OrderId.Left(13))));
-	return FFileHelper::SaveStringToFile(Csv, *Path, FFileHelper::EEncodingOptions::ForceUTF8);
+	// 적용한 단계의 재배치 목록은 api.md 의 moves 모양(order, vin, from_slot, to_slot)으로 옆 파일에
+	FString Moves = TEXT("order,vin,from_slot,to_slot\n");
+	if (Run.Level >= 0 && Run.Level < DashLevels)
+	{
+		for (const FDashMove& M : Run.Order.Jobs[Run.Level].Moves)
+		{
+			Moves += FString::Printf(TEXT("%d,%s,%s,%s\n"), M.Order, *M.Vin, *M.From, *M.To);
+		}
+	}
+	const FString MovesPath = FPaths::Combine(FPaths::GetPath(Path), FString::Printf(TEXT("moves_%s.csv"), *Run.Order.OrderId.Left(13)));
+	return FFileHelper::SaveStringToFile(Csv, *Path, FFileHelper::EEncodingOptions::ForceUTF8)
+		&& FFileHelper::SaveStringToFile(Moves, *MovesPath, FFileHelper::EEncodingOptions::ForceUTF8);
 }
 
 // ---------------------------------------------------------------- 화면

@@ -153,6 +153,24 @@ FString FDashClient::RequestJson(const ATwinFactory& Factory, const FDashEventIn
 	W->WriteValue(TEXT("base_s"), FMath::FloorToInt64(T));
 	W->WriteObjectStart(TEXT("yard"));
 	W->WriteValue(TEXT("plan_ref"), TEXT("production_plan.csv"));
+	{
+		// 칸 구조 판: 칸 수와, 칸마다 "slot,x_m,y_m\n"(좌표는 소수 둘째 자리)을 차례로 이은 글의 FNV-1a 64비트 값.
+		// 계산 서버는 저장소의 yard_slots.csv 로 같은 값을 셈해 다르면 요청을 거절한다
+		uint64 Hash = 0xcbf29ce484222325ull;
+		for (const Twin::FYardSlot& Slot : Log.Slots())
+		{
+			char Line[96];
+			const int N = FCStringAnsi::Snprintf(Line, sizeof(Line), "%s,%.2f,%.2f\n", Slot.Id.c_str(), Slot.X, Slot.Y);
+			for (int K = 0; K < N; ++K)
+			{
+				Hash = (Hash ^ static_cast<uint8>(Line[K])) * 0x100000001b3ull;
+			}
+		}
+		W->WriteObjectStart(TEXT("layout"));
+		W->WriteValue(TEXT("slots"), static_cast<int32>(Log.Slots().size()));
+		W->WriteValue(TEXT("hash"), FString::Printf(TEXT("%016llx"), Hash));
+		W->WriteObjectEnd();
+	}
 	int64 NextSeq = Factory.GetNextPlanSeq(), MaxSeq = -1;
 	for (const Twin::FVehicleRecord& R : Vehicles)
 	{
@@ -227,13 +245,61 @@ FString FDashClient::RequestJson(const ATwinFactory& Factory, const FDashEventIn
 	}
 	W->WriteObjectEnd();
 
-	// 이미 사용 불가인 칸 (앞서 적용한 이벤트)
+	// 이미 사용 불가인 칸 (앞서 적용한 이벤트). 열 단위로 막으므로 구역과 이어진 열 범위, 풀리는 시각으로 묶는다
 	W->WriteArrayStart(TEXT("closed_slots"));
-	for (size_t I = 0; Flow.IsReady() && Flow.NumClosed() > 0 && I < Log.Slots().size(); ++I)
 	{
-		if (Flow.IsClosed(static_cast<int>(I)))
+		struct FRange
 		{
-			W->WriteValue(OrderUtf8(Log.Slots()[I].Id));
+			FString Zone;
+			int32 C0 = 0, C1 = 0;
+			double Until = -1.0;
+		};
+		TMap<FString, TMap<int32, double>> ByZone;                 // 구역 -> 열 -> 풀리는 시각
+		for (size_t I = 0; Flow.IsReady() && Flow.NumClosed() > 0 && I < Log.Slots().size(); ++I)
+		{
+			if (Flow.IsClosed(static_cast<int>(I)))
+			{
+				const Twin::FYardSlot& Slot = Log.Slots()[I];
+				ByZone.FindOrAdd(OrderUtf8(Slot.Zone)).Add(Slot.Column, Factory.ClosedUntil(static_cast<int32>(I)));
+			}
+		}
+		TArray<FString> Zones;
+		ByZone.GetKeys(Zones);
+		Zones.Sort();
+		for (const FString& Zone : Zones)
+		{
+			TMap<int32, double>& Cols = ByZone[Zone];
+			Cols.KeySort(TLess<int32>());
+			TArray<FRange> Ranges;
+			for (const TPair<int32, double>& Col : Cols)
+			{
+				if (Ranges.Num() > 0 && Ranges.Last().C1 + 1 == Col.Key && FMath::IsNearlyEqual(Ranges.Last().Until, Col.Value, 0.5))
+				{
+					Ranges.Last().C1 = Col.Key;
+				}
+				else
+				{
+					Ranges.Add({Zone, Col.Key, Col.Key, Col.Value});
+				}
+			}
+			for (const FRange& R : Ranges)
+			{
+				W->WriteObjectStart();
+				W->WriteValue(TEXT("zone"), R.Zone);
+				W->WriteArrayStart(TEXT("columns"));
+				W->WriteValue(R.C0);
+				W->WriteValue(R.C1);
+				W->WriteArrayEnd();
+				if (R.Until >= 0.0)
+				{
+					W->WriteValue(TEXT("until_s"), FMath::FloorToInt64(R.Until));
+				}
+				else
+				{
+					W->WriteNull(TEXT("until_s"));
+				}
+				W->WriteObjectEnd();
+			}
 		}
 	}
 	W->WriteArrayEnd();
@@ -244,6 +310,7 @@ FString FDashClient::RequestJson(const ATwinFactory& Factory, const FDashEventIn
 		const int Index = Flow.IsReady() ? Flow.LoadShipIndex(Ship.Ship) : -1;
 		W->WriteObjectStart();
 		W->WriteValue(TEXT("ship"), OrderUtf8(Ship.Ship));
+		W->WriteValue(TEXT("load_start_s"), FMath::FloorToInt64(Factory.ShipLoadStart(static_cast<int32>(&Ship - Factory.GetSailingPlan().Ships().data()))));
 		W->WriteValue(TEXT("departure_s"), FMath::FloorToInt64(Ship.Departure));
 		W->WriteValue(TEXT("capacity"), Ship.Capacity);
 		W->WriteValue(TEXT("loaded"), Index >= 0 ? Flow.NumAboardShip(Index, T) : 0);
@@ -557,12 +624,21 @@ void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Eve
 		UseFake();
 		return;
 	}
+	SentBody = RequestJson(Factory, Event);
+	Busy = 0;
+	NextSend = 0.0;
+	Send();
+}
+
+void FDashClient::Send()
+{
+	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(OrderEndpoint(Base, TEXT("api/orders")));
 	Request->SetVerb(TEXT("POST"));
 	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json; charset=utf-8"));
 	Request->SetHeader(TEXT("Idempotency-Key"), IdempotencyKey);
-	Request->SetContentAsString(RequestJson(Factory, Event));
+	Request->SetContentAsString(SentBody);
 	Request->SetTimeout(5.0f);
 	const TWeakPtr<FDashClient> Weak = AsShared();
 	Request->OnProcessRequestComplete().BindLambda([Weak](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
@@ -580,6 +656,17 @@ void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Eve
 			Self->UseFake();
 			return;
 		}
+		if (Code == 429 && Self->Busy + 1 < BusyTries)
+		{
+			// QUEUE_FULL: 서버의 계산 줄이 찼다. 잠시 뒤 같은 키로 다시 보낸다
+			++Self->Busy;
+			const FString After = Response->GetHeader(TEXT("Retry-After"));
+			const double Wait = After.IsNumeric() ? FMath::Clamp(FCString::Atod(*After), 1.0, 30.0) : BusyWait;
+			Self->NextSend = FPlatformTime::Seconds() + Wait;
+			Self->Order.Error = FString::Printf(TEXT("서버가 바쁩니다. 잠시 후 다시 보냅니다 (%d/%d)"), Self->Busy, BusyTries - 1);
+			UE_LOG(LogTitanic, Display, TEXT("429 QUEUE_FULL: %.0f초 뒤 다시 보냅니다 (%d/%d)"), Wait, Self->Busy, BusyTries - 1);
+			return;
+		}
 		if (Code != 200 && Code != 202)
 		{
 			// 400, 409, 429: 오류 본문의 message 를 그대로 보인다
@@ -590,6 +677,7 @@ void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Eve
 			return;
 		}
 		Self->Order.Status = EDashOrder::Running;
+		Self->Order.Error.Reset();
 		Self->Parse(Response->GetContentAsString());
 		Self->NextPoll = FPlatformTime::Seconds() + PollInterval;
 	});
@@ -616,6 +704,12 @@ void FDashClient::UseFake()
 
 void FDashClient::Tick(double RealTime)
 {
+	if (Order.Status == EDashOrder::Sending && !bWaiting && NextSend > 0.0 && RealTime >= NextSend)
+	{
+		NextSend = 0.0;
+		Send();
+		return;
+	}
 	if (Order.Status != EDashOrder::Running)
 	{
 		return;

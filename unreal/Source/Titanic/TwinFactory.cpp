@@ -1229,8 +1229,9 @@ bool ATwinFactory::RunOps(double T)
 	else if (Op.Kind == 1 && Op.Ship >= 0 && Op.Ship < static_cast<int32>(Sailing.Ships().size()))
 	{
 		StartLoadingShip(Op.Ship, Op.T);
-		const double Next = Op.T + 1800.0;                  // 출항 전까지 새로 세운 그 배의 차를 30분마다 더 넣는다
-		if (Next < Sailing.Ships()[static_cast<size_t>(Op.Ship)].Departure)
+		// 선적 마감(출항 LoadCutoffHours 시간 전)까지 새로 세운 그 배의 차를 30분마다 더 넣는다. 마감 뒤에 세운 차는 이번 항차에 싣지 않는다
+		const double Next = Op.T + 1800.0;
+		if (Next <= Sailing.Ships()[static_cast<size_t>(Op.Ship)].Departure - LoadCutoffHours * 3600.0)
 		{
 			FOps Again = Op;
 			Again.T = Next;
@@ -1368,7 +1369,8 @@ void ATwinFactory::PreloadYard()
 	Preloaded = 0;
 	PresetOff.Reset();
 	const FString Path = GetStartStatePath();
-	if (Path.IsEmpty() || !Flow.IsReady())
+	// DefaultGame.ini 의 시작 상태는 시뮬레이션 모드에서만 쓴다. 콘솔로 정한 파일은 실시간 모드에서도 쓴다
+	if (Path.IsEmpty() || !Flow.IsReady() || (!bSimMode && StartStateOverride.IsEmpty()))
 	{
 		return;
 	}
@@ -1444,6 +1446,15 @@ void ATwinFactory::PreloadYard()
 					Car.Nth = Row->Nth;
 				}
 			}
+			// 계획서 밖의 차는 VIN 앞 여덟 자리(제조사와 차종)로 만든 공장을 찾는다
+			for (int32 S = 1; !Row && S < Flow.NumSources(); ++S)
+			{
+				const Twin::FYardSource& Src = Flow.Source(S);
+				if (!Src.Wmi.empty() && Car.Preset.Vin.rfind(Src.Wmi + Src.Vds, 0) == 0)
+				{
+					Car.Source = S;
+				}
+			}
 		}
 		Taken.Add(Car.Slot);
 		List.Add(Car);
@@ -1512,8 +1523,59 @@ void ATwinFactory::PreloadYard()
 		}
 		++Preloaded;
 	}
-	UE_LOG(LogTitanic, Display, TEXT("시작 상태 %s: %d대를 세워 두고 시작합니다 (건너뜀 %d, 오는 중이라 뺀 칸 %d, next_seq %lld)."),
-		*FPaths::GetCleanFilename(Path), Preloaded, Skipped, NotOccupied, NextSeq);
+	// 3. 이미 사용 불가인 칸: {zone, columns:[처음 열, 끝 열], until_s} (until_s 가 null 이면 끝까지)
+	const Twin::JValue& ClosedList = Yard["closed_slots"];
+	const double BaseS = Root["base_s"].AsNum(SimTime);
+	int32 NumClosed = 0;
+	for (size_t I = 0; I < ClosedList.Size(); ++I)
+	{
+		const Twin::JValue& Entry = ClosedList[I];
+		const std::string Zone = Entry["zone"].AsStr();
+		const int32 C0 = static_cast<int32>(Entry["columns"][static_cast<size_t>(0)].AsNum(-1.0));
+		const int32 C1 = static_cast<int32>(Entry["columns"][static_cast<size_t>(1)].AsNum(C0));
+		TArray<int32> Slots;
+		for (int32 S = 0; S < static_cast<int32>(VehicleLog.Slots().size()); ++S)
+		{
+			const Twin::FYardSlot& Slot = VehicleLog.Slots()[static_cast<size_t>(S)];
+			if (Slot.Zone == Zone && Slot.Column >= C0 && Slot.Column <= C1)
+			{
+				Slots.Add(S);
+			}
+		}
+		if (Slots.IsEmpty())
+		{
+			continue;
+		}
+		const double Until = Entry["until_s"].Type == Twin::JValue::Number ? SimTime + Entry["until_s"].Num - BaseS : -1.0;
+		if (Until >= 0.0 && Until <= SimTime)
+		{
+			continue;
+		}
+		Flow.SetClosed(std::vector<int>(Slots.GetData(), Slots.GetData() + Slots.Num()), true);
+		if (Until >= 0.0)
+		{
+			FOps Op;
+			Op.Kind = 0;
+			Op.T = Until;
+			Op.Slots = Slots;
+			AddOps(Op);
+		}
+		NumClosed += Slots.Num();
+	}
+	UE_LOG(LogTitanic, Display, TEXT("시작 상태 %s: %d대를 세워 두고 시작합니다 (건너뜀 %d, 오는 중이라 뺀 칸 %d, 사용 불가 %d칸, next_seq %lld)."),
+		*FPaths::GetCleanFilename(Path), Preloaded, Skipped, NotOccupied, NumClosed, NextSeq);
+}
+
+double ATwinFactory::ClosedUntil(int32 Slot) const
+{
+	for (const FOps& Op : Ops)
+	{
+		if (Op.Kind == 0 && Op.Slots.Contains(Slot))
+		{
+			return Op.T;
+		}
+	}
+	return -1.0;
 }
 
 double ATwinFactory::ShipLoadStart(int32 Ship) const

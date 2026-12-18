@@ -119,15 +119,22 @@ public:
 	const FDashOrder& Get() const { return Order; }
 
 	static constexpr double PollInterval = 1.0, TimeLimit = 30.0;
+	// 429 QUEUE_FULL: 이만큼 기다렸다가(Retry-After 가 있으면 그 초) 같은 Idempotency-Key 로 다시 보낸다. BusyTries 번 넘게 차 있으면 그만둔다
+	static constexpr double BusyWait = 5.0;
+	static constexpr int32 BusyTries = 6;
 
 private:
 	void Poll();
 	void Parse(const FString& Body);
 	void UseFake();
+	void Send();
 
 	FDashOrder Order;
 	FString IdempotencyKey;
 	double NextPoll = 0.0;
 	bool bWaiting = false;                                 // 응답을 기다리는 요청이 있다
+	FString SentBody;                                      // 보낸 요청 본문 (429 뒤에 다시 보낸다)
+	int32 Busy = 0;                                        // 429 를 받은 횟수
+	double NextSend = 0.0;
 	TWeakObjectPtr<const ATwinFactory> FactoryRef;
 };

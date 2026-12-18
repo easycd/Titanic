@@ -393,7 +393,13 @@ private:
 		std::vector<FDeckLane> Lanes;
 		double Pitch = 5.6;
 		std::vector<double> RouteLead;                     // 인계 구역마다, 일을 시작해서 주갑판 가로 통로에 닿기까지 (가장 짧았던 것)
-		std::vector<std::pair<double, double>> RouteUse;   // 다른 층에 간 로봇이 경사로 길을 쓰는 시간대. 경사로에는 한 조만 다닌다
+		struct FRouteUse
+		{
+			double In0 = 0.0, In1 = 0.0, Out0 = 0.0, Out1 = 0.0;   // 경사로 길을 오른 시간대와 내려온 시간대
+		};
+		// 다른 층에 간 로봇이 경사로 길을 쓴 시간대. 길은 한 줄이라 오르는 조와 내려오는 조는 같이 다니지 않고,
+		// 같은 쪽으로 가는 조는 RouteGap 초씩 띄워 줄지어 다닌다
+		std::vector<FRouteUse> RouteUse;
 		double RouteSpan = 60.0;                           // 그 길을 쓴 가장 긴 시간
 		std::vector<int> Filled;                           // 줄마다 세운 대수
 		std::vector<double> LaneBusy;                      // 줄마다 로봇이 통로로 나오는 시각
@@ -542,6 +548,7 @@ private:
 	double LastEvPass = 0.0;
 	bool bEvPass = false;
 	double DriveSpeed = 8.0, DriveAccel = 1.2, BoardTime = 6.0;
+	double RouteGap = 8.0;                                 // 경사로 길에서 같은 쪽으로 줄지어 가는 조 사이의 초
 	double AxleHalf = 1.6, RobotSpeed = 2.5, RobotEmpty = 3.0, RobotSlot = 1.2, RobotUnder = 1.0;
 	double TurnTime = 5.0, TurnEmpty = 3.0, GripTime = 3.0, LiftTime = 2.0, LiftHeight = 0.06;
 	double ClearLoaded[2] = {5.6, 2.3}, ClearEmpty[2] = {4.6, 1.5};
