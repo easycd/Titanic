@@ -324,7 +324,7 @@ TSharedRef<SWidget> Amr(const FOwner& Owner)
 			],
 			White(0.05f), White(0.10f), FMargin(8.0f, 6.0f));
 	};
-	const float IdW = 100.0f, PlaceW = 90.0f, BatteryW = 78.0f;
+	const float IdW = 88.0f, PlaceW = 76.0f, BatteryW = 74.0f;
 	const auto Head = [](const FText& Label) { return Text(Label, 11.5f, FSlateColor(Sub())); };
 	TSharedRef<SScrollBox> Rows = SNew(SScrollBox).ScrollBarThickness(FVector2D(4.0, 4.0));
 	for (int32 I = 0; I < 64; ++I)
@@ -365,9 +365,12 @@ TSharedRef<SWidget> Amr(const FOwner& Owner)
 									Text(Live(Owner, [Item](const FDashSnapshot& S) { const FDashRobot* R = Item(S); return R ? R->Place : FString(); }), 12.5f, FSlateColor(Sub()))
 								]
 							]
-							+ SHorizontalBox::Slot().FillWidth(1.0f)
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 8.0f, 0.0f)
 							[
-								Text(Live(Owner, [Item](const FDashSnapshot& S) { const FDashRobot* R = Item(S); return R ? R->Job : FString(); }), 12.5f, FSlateColor(Ink()))
+								SNew(SBox).Clipping(EWidgetClipping::ClipToBounds)       // 긴 작업 글자가 배터리 칸을 덮지 않게
+								[
+									Text(Live(Owner, [Item](const FDashSnapshot& S) { const FDashRobot* R = Item(S); return R ? R->Job : FString(); }), 12.5f, FSlateColor(Ink()))
+								]
 							]
 							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 							[
@@ -404,7 +407,7 @@ TSharedRef<SWidget> Amr(const FOwner& Owner)
 								D->LookAt(R->Pos, R->Z);
 							}
 						},
-						false, EButton::Ghost, FMargin(0.0f))
+						false, EButton::Ghost, FMargin(0.0f), HAlign_Fill)
 				]
 			];
 	}
@@ -446,7 +449,7 @@ TSharedRef<SWidget> Amr(const FOwner& Owner)
 						Button(Live(Owner, [Owner](const FDashSnapshot& S)
 						{
 							const TSharedPtr<STwinDashboard> D = Owner.Pin();
-							return D.IsValid() && D->bAmrExpanded ? FString(TEXT("접기 ▴")) : FString::Printf(TEXT("%d대 더 보기 ▾"), S.Robots.Num() - 8);
+							return D.IsValid() && D->bAmrExpanded ? FString(TEXT("접기")) : FString::Printf(TEXT("%d대 더 보기"), S.Robots.Num() - 8);
 						}), [Owner]()
 						{
 							if (const TSharedPtr<STwinDashboard> D = Owner.Pin())

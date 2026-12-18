@@ -132,7 +132,7 @@ TSharedRef<STextBlock> Text(const FString& Value, float Px, const FLinearColor& 
 	return Text(TAttribute<FText>(FText::FromString(Value)), Px, TAttribute<FSlateColor>(FSlateColor(Color)), bBold);
 }
 
-TSharedRef<SWidget> Button(const TSharedRef<SWidget>& Content, TFunction<void()> OnClick, const TAttribute<bool>& bOn, EButton Kind, FMargin Pad)
+TSharedRef<SWidget> Button(const TSharedRef<SWidget>& Content, TFunction<void()> OnClick, const TAttribute<bool>& bOn, EButton Kind, FMargin Pad, EHorizontalAlignment Align)
 {
 	TSharedPtr<SButton> Self;
 	TSharedRef<SButton> Widget = SAssignNew(Self, SButton)
@@ -151,7 +151,7 @@ TSharedRef<SWidget> Button(const TSharedRef<SWidget>& Content, TFunction<void()>
 	Widget->SetContent(
 		SNew(SBorder)
 		.Padding(Pad)
-		.HAlign(HAlign_Center)
+		.HAlign(Align)
 		.VAlign(VAlign_Center)
 		.BorderImage_Lambda([Weak, bOn, Kind]()
 		{
@@ -216,11 +216,11 @@ TSharedRef<SWidget> HRule(const FLinearColor& Color, float Thickness)
 
 TSharedRef<SWidget> Swatch(const TAttribute<FSlateColor>& Color, float Size, bool bRound)
 {
-	static const FSlateRoundedBoxBrush Square(FLinearColor::White, 2.0f);
-	static const FSlateRoundedBoxBrush Round(FLinearColor::White, 99.0f);
-	return SNew(SBox).WidthOverride(Size).HeightOverride(Size).VAlign(VAlign_Center)
+	// 모서리 반지름이 크기의 반을 넘으면 아무것도 그리지 않으므로 크기마다 붓을 만든다
+	const TSharedRef<FSlateRoundedBoxBrush> Brush = MakeShared<FSlateRoundedBoxBrush>(FLinearColor::White, bRound ? Size * 0.5f : 2.0f, FVector2f(Size, Size));
+	return SNew(SBox).WidthOverride(Size).HeightOverride(Size).HAlign(HAlign_Fill).VAlign(VAlign_Fill)
 		[
-			SNew(SImage).Image(bRound ? &Round : &Square).ColorAndOpacity(Color)
+			SNew(SImage).Image_Lambda([Brush]() { return &Brush.Get(); }).ColorAndOpacity(Color)
 		];
 }
 
