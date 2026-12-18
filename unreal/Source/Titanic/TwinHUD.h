@@ -6,6 +6,7 @@
 #include "TwinFactory.h"
 #include "TwinHUD.generated.h"
 
+class STwinDashboard;
 class SWidget;
 
 // 화면에 그릴 차량 표시 하나 (화면 픽셀 위치)
@@ -28,7 +29,7 @@ public:
 	virtual void BeginPlay() override;
 };
 
-// 화면 위의 것들: 차량 위의 VIN·수출 지역 표시, 오른쪽 위의 이동·카메라 속도·배속·시뮬레이션 버튼, 누른 차의 정보 (왼쪽 위).
+// 화면 위의 것들: 대시보드 (Dashboard/) 와 차량 위의 VIN·수출 지역 표시.
 UCLASS()
 class TITANIC_API ATwinHUD : public AHUD
 {
@@ -47,12 +48,12 @@ public:
 	int32 MaxLabels = 40;
 
 	const TArray<FTwinDrawnLabel>& GetDrawnLabels() const { return Drawn; }
+	STwinDashboard* GetDashboard() const { return Dashboard.Get(); }
 
 private:
-	TSharedRef<SWidget> BuildPanel();
-	TSharedRef<SWidget> BuildVehicleInfo();                // 따라가는 차의 정보 (왼쪽 위)
 
-	TSharedPtr<SWidget> Panel, LabelLayer, VehicleInfo;
+	TSharedPtr<STwinDashboard> Dashboard;
+	TSharedPtr<SWidget> LabelLayer;
 	TArray<FTwinDrawnLabel> Drawn;
 	TArray<FTwinLabel> Labels;
 };

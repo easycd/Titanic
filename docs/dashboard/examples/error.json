@@ -1,0 +1,1 @@
+{"code": "INVALID_FIELD", "message": "기간은 1시간에서 12시간 사이여야 합니다.", "field": "events[0].duration_s"}

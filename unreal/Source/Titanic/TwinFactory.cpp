@@ -294,6 +294,7 @@ void ATwinFactory::BeginPlay()
 	bReady = true;
 	Apply();
 	StartVehicleLog();
+	LoadSailingPlan();
 	Digital = MakeShared<FTwinDigitalView>();
 	const Twin::JValue& SlotSize = Scene.Layout()["yard"]["slot"];
 	if (!Digital->Init(GetWorld(), VehicleLog, Flow, SlotSize["width"].AsNum(), SlotSize["pitch"].AsNum()))
@@ -1090,6 +1091,52 @@ void ATwinFactory::SetSimTime(double Seconds)
 	for (FSlotView& View : Views)
 	{
 		View.bPainted = false;                              // 시각을 건너뛰면 받을 차가 달라진다
+	}
+}
+
+void ATwinFactory::Restart()
+{
+	if (!bReady)
+	{
+		return;
+	}
+	SetSimTime(StartTime);
+	BeginRecording(bSimMode ? 0 : WarmStartCars);
+}
+
+void ATwinFactory::SeekTo(double Seconds)
+{
+	if (!bReady)
+	{
+		return;
+	}
+	Seconds = FMath::Max(Seconds, StartTime);
+	if (Seconds < SimTime)
+	{
+		Restart();                                          // 기록은 앞으로만 쌓인다
+	}
+	SetSimTime(Seconds);
+}
+
+bool ATwinFactory::SkipToNextDeparture()
+{
+	const int32 Next = Sailing.Next(SimTime);
+	if (!bReady || Next < 0)
+	{
+		return false;
+	}
+	SeekTo(Sailing.Ships()[static_cast<size_t>(Next)].Departure);
+	return true;
+}
+
+void ATwinFactory::LoadSailingPlan()
+{
+	Sailing.Clear();
+	std::string Text, Error;
+	FString ReadError;
+	if (!TwinData::LoadText(FString(SimFolder) / TEXT("sailing_plan.csv"), Text, ReadError) || !Sailing.Parse(Text, Error))
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("운항 계획(sailing_plan.csv)을 읽지 못했습니다: %s%s"), *ReadError, UTF8_TO_TCHAR(Error.c_str()));
 	}
 }
 

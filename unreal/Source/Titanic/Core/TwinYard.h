@@ -157,6 +157,21 @@ struct FYardRect
 	double Z = -1e9;                                       // 바닥 높이. 배 안에서 층이 다르면 겹친 것이 아니다. 기본값은 높이를 보지 않는다
 };
 
+// 로봇 조 하나가 어느 시각에 하는 일. 운영 화면이 쓴다
+enum class EPairWork { Idle, Park, Load, Rehandle, Relocate };
+
+struct FPairWork
+{
+	EPairWork Kind = EPairWork::Idle;
+	int Phase = 0;                                         // 0 차로 가는 중, 1 차를 든 채 가는 중, 2 차를 놓고 돌아오는 중
+	long long Sequence = 0;
+	int Slot = -1;                                         // 차를 놓을 칸. 배로 가면 -1
+	int From = -1;                                         // 차를 꺼낸 칸. 인계 자리에서 받았으면 -1
+	int Ship = -1;
+	double X = 0.0, Y = 0.0;                               // 조의 중심
+	double TStart = 0.0, TFree = 0.0;                      // 이 일을 시작한 때와 대기 자리로 돌아와 끝나는 때
+};
+
 class FYardFlow;
 
 // 세울 칸을 정하는 쪽. 주차 최적화 로직은 이 인터페이스로 끼운다.
@@ -223,6 +238,16 @@ public:
 
 	const std::vector<FYardSlot>& Slots() const { return *SlotList; }
 	int NumPairs() const { return static_cast<int>(Homes.size()); }
+	std::string PairName(int Pair) const;                  // 인계 구역 이름과 그 구역 안의 번호 두 자리 (B01)
+	const std::string& PairHubId(int Pair) const { return Hubs[static_cast<size_t>(PairHub[static_cast<size_t>(Pair)])].Id; }
+	void PairWork(int Pair, double T, FPairWork& Out) const;
+	// T 까지 그 조가 일한 시간대 [시작, 끝] 를 시각 순서로. 끝이 T 를 넘은 것도 넣는다
+	void PairSpans(int Pair, double T, std::vector<std::pair<double, double>>& Out) const;
+	// 그 칸의 차를 꺼낼 때 통로 쪽에서 앞을 막는 차의 수. 로봇이 닿지 않는 칸이면 -1
+	int Blockers(int Slot) const;
+	// 운반선의 가로 통로 기준점과 그 배에 T 에 서 있는 대수
+	void ShipSpot(int Ship, double& X, double& Y, double& Z) const;
+	int NumAboardShip(int Ship, double T) const;
 	int NumBays() const { return static_cast<int>(Bays.size()); }
 	std::string BayName(int Index) const;                  // 인계 구역 이름과 그 안의 번호 (B1)
 	int NumSources() const { return static_cast<int>(Sources.size()); }

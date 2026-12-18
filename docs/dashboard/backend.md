@@ -1,0 +1,140 @@
+# 백엔드 전달 사항
+
+대시보드(Unreal 화면)가 서버에 바라는 것을 서버 담당이 바로 작업할 수 있게 모은 문서다. 주소와 메시지는 팀 명세 `docs/specs/02-interface.md` 가 기준이고, 대시보드가 쓰는 방식은 [api.md](api.md)에 있다. 여기에는 만드는 순서, 값의 범위와 대응표, Unreal 쪽 제약, 확인 방법을 적는다. 예시 JSON 은 [`examples/`](examples/)에 있다.
+
+## 만들 것
+
+| 순서 | API | 할 일 | 응답 |
+| --- | --- | --- | --- |
+| 1 | `POST /api/orders` | 요청을 저장하고 네 단계(`NONE`, `SMALL`, `MEDIUM`, `LARGE`)의 작업을 만든다. 계산은 뒤에서 돌린다 | `202`, M2 |
+| 2 | `GET /api/orders/{order_id}` | 단계마다 상태와, 끝났으면 요약 숫자·재배치·칸 배정, 추천 | `200`, M5 |
+| 3 | `POST /api/orders/{order_id}/actual` | Unreal 이 잰 실제값 기록 | `200` |
+| 4 | `POST /api/orders/{order_id}/jobs/{job_id}/attempts` | 실패한 단계를 다시 계산 | `202` |
+
+1, 2 만 있으면 화면의 대응안 비교가 돈다. 계산 서버가 아직 없으면 2 의 `jobs` 를 고정 값으로 채워 줘도 Unreal 은 그대로 그린다. 3 은 저장만 하면 된다.
+
+- 주소: Unreal 은 `unreal/Config/DefaultGame.ini` 의 `[/Script/Titanic.TwinDashboardSettings] ServerUrl` 로 부른다. 기본 `http://localhost:8080` (infra 의 서버 포트와 같다).
+- 본문: `Content-Type: application/json; charset=utf-8`. 요청 본문이 1~2 MB 이므로 Spring 의 요청 크기 제한을 4 MB 이상으로 둔다.
+- 같은 요청: Unreal 은 이벤트 입력 창마다 `Idempotency-Key` 를 하나 만들어 붙인다. 다시 보내면 같은 키다.
+- 조회: Unreal 은 1초마다 `GET` 하고 30초가 지나면 끝나지 않은 카드를 실패로 표시한다.
+- 오류: 명세의 `{"code", "message", "field"}`. `message` 는 화면에 그대로 나오므로 한국어 한 문장으로 쓴다.
+- 서버가 꺼져 있거나 응답이 오지 않으면 Unreal 은 스스로 만든 가짜 응답을 쓰고 화면 구석에 `가짜 응답` 이라고 표시한다(규칙은 아래).
+
+## 값과 대응표
+
+### 식별자
+
+| 항목 | 형식 | 값 |
+| --- | --- | --- |
+| 시각 | 시뮬레이션 시각, 초 | `138730` = D+1 14:32:10 (일 = 초 ÷ 86400, 나머지가 하루 안 시각) |
+| 주차장 | 한 글자 | `A`(2,156칸), `B`(8,226칸), `C`(1,768칸). 합계 12,150칸 |
+| 구역 | 주차장 + 번호 | `A1`~`A6`, `B1`~`B6`, `C1`~`C6` |
+| 칸 | `구역-열-칸` | `B3-117-5`. 열은 세 자리, 칸은 1~8 (열마다 칸 수가 다르다) |
+| VIN | 17자리 | `KMTGV9EA7TU004821`. 9번째 자리는 검증 숫자 |
+| 공장 | | `EV`(GV90), `F1`(아이오닉 5), `F2`(GV80), `F3`(투싼), `F4`(팰리세이드), `F5`(G80) |
+| AMR | `AMR-` + 인계 구역 + 두 자리 | `AMR-B01`~`AMR-B28` (B 입구, A·B 주차장 담당), `AMR-C01`~`AMR-C16` (C 주차장 담당). AMR 한 대가 시뮬레이션의 로봇 한 조다 |
+| 배 | | `S1`, `S2` |
+| 지역 | | `미국`, `유럽`, `중동` |
+| 단계 | | `NONE` 무대응, `SMALL` 덜 바꿈, `MEDIUM` 중간, `LARGE` 많이 바꿈 |
+
+구역별 칸 수: A1 363, A2 359, A3 356, A4 363, A5 359, A6 356, B1 1,144, B2 1,153, B3 1,113, B4 1,618, B5 1,596, B6 1,602, C1 300, C2 296, C3 288, C4 296, C5 296, C6 292.
+
+### 상태 값
+
+| 칸 | 값 | 뜻 |
+| --- | --- | --- |
+| `yard.slots[].state` | `occupied` | 차가 서 있다 |
+| | `reserved` | 그 칸에 설 차가 오는 중이다 |
+| `yard.vehicles[].state` | `ON_LINE` | 조립 라인 위 (EV 공장만) |
+| | `FINISHED` | 라인을 나와 출구에서 기다린다 |
+| | `IN_TRANSIT` | 구내 도로나 로봇 위에서 칸으로 가는 중 |
+| | `PARKED` | 칸에 서 있다 |
+| | `LOADING` | 로봇이 들고 배로 가는 중 |
+| `events[].type` | `ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY` | 야적장 사용 불가, AMR 고장, 출고 지연 |
+
+배에 이미 실린 차(`LOADED`)는 `vehicles` 에 넣지 않는다.
+
+### 이벤트 입력 범위 (Unreal 화면이 받는 값)
+
+| 종류 | 칸 | 범위 |
+| --- | --- | --- |
+| `ZONE_CLOSED` | `target` | 구역 하나 |
+| | `amount` | 0.25, 0.5, 0.75, 1. 구역의 열을 열 번호 차례로 그 비율만큼 막는다 |
+| `AMR_FAULT` | `targets` | 1~3대 |
+| `DELIVERY_DELAY` | `target`, `count` | `F1`~`F5` 가운데 하나, 1~100대 |
+| | `delay_s` | 1, 2, 3, 6시간 |
+| 공통 | `duration_s` | 1, 3, 6, 12시간 또는 `null`(끝까지). 출고 지연은 쓰지 않는다 |
+
+## 재배치의 조건
+
+[api.md](api.md) 의 조건에 더해, Unreal 의 로봇 동선 때문에 아래를 지켜야 그대로 실행된다. 지키지 않은 항목은 Unreal 이 건너뛰고 `blocked` 에 더한다.
+
+- `to_slot` 은 `from_slot` 과 같은 주차장이어야 한다. 로봇이 주차장 사이(A↔B, B↔C)를 차를 들고 옮기는 길은 아직 없다. 다른 주차장으로 보내야 하면 아직 주차하지 않은 차의 `assignments` 로 준다.
+- `moves` 의 차는 그 순간 칸에 서 있어야 한다. 오는 중(`reserved`)인 차는 `assignments` 로 준다.
+- 한 열은 통로에서 먼 안쪽부터 채운다. 안쪽이 빈 열의 통로 쪽 칸을 `to_slot` 으로 주면 그 뒤로 안쪽 칸을 쓸 수 없다.
+- 앞이 막힌 차는 꺼낼 수 없다. 앞 차를 먼저 옮기는 항목이 `order` 상 앞에 있어야 한다.
+- 사용 불가인 칸(`yard.closed_slots`), 이미 차가 있거나 배정된 칸은 `to_slot` 이 될 수 없다.
+- 고장 난 AMR 은 새 일을 받지 않는다. `yard.robots` 가 그만큼 줄어든다.
+
+칸마다 들어가는 통로와 앞에 지나야 하는 칸 수, 기본 채움 순서는 Unreal 이 내보내는 `yard_access.csv` 에 있다.
+
+```
+slot,aisle_side,aisle_y_m,rows_to_pass,default_order
+B1-037-5,N,-132.00,3,0
+B1-073-4,S,-132.00,3,1
+```
+
+`aisle_side` 는 들어가는 통로(N 북쪽, S 남쪽), `rows_to_pass` 는 통로에서 그 칸까지 지나는 칸 수, `default_order` 는 Unreal 의 기본 규칙이 채우는 순서다. 같은 폴더의 `yard_slots.csv`(칸마다 주차장, 구역, 열, 칸, 좌표)와 함께 Unreal 을 한 번 실행하면 `unreal/Saved/VehicleLog/` 에 생긴다.
+
+## 요약 숫자를 재는 방법 (Unreal 의 실제값)
+
+예상치와 실제값을 같은 기준으로 비교하려면 계산 서버도 이 정의로 계산한다.
+
+| 칸 | Unreal 의 측정 |
+| --- | --- |
+| `relocations` | 선적 중 앞을 막은 차를 다른 칸으로 옮겨 세운 횟수. 재배치(`moves`)는 넣지 않는다 |
+| `out_of_order` | 옮길 칸이 없어 지역 차례를 어기고 실은 차 |
+| `blocked` | 배정한 칸이나 `to_slot` 에 세울 수 없어 기본 규칙으로 넘기거나 건너뛴 차 |
+| `load_time_s` | 선적을 시작한 시각부터 선적 대상 차가 모두 배 갑판에 내려진 시각까지 |
+| `exit_wait_avg_s`, `exit_wait_max_s` | 차가 공장 출구에 선 때부터 출발한 때까지 |
+| `departures` | `base_s` 뒤로 배가 출항한 횟수 |
+| `moved` | `moves` 에서 실제로 옮긴 차의 수 |
+| `ships[].expected_s` (제안) | 그 배에 실을 차가 모두 실린 시각과 계획 출항 시각 가운데 늦은 쪽 |
+| `ships[].on_time` (제안) | 실을 차가 계획 출항 시각까지 모두 실렸는가 |
+| `amr_work_s` (제안) | 재배치에 로봇이 쓴 시간의 합 (출발부터 대기 자리로 돌아오기까지) |
+| `amr_distance_m` (제안) | 모든 로봇이 `base_s` 부터 움직인 거리의 합 |
+
+단축 시간은 `NONE` 의 `load_time_s` 에서 그 단계의 `load_time_s` 를 뺀 값이다.
+
+## 서버가 없을 때 Unreal 의 가짜 응답
+
+서버 응답을 기다리지 않고 화면을 확인할 수 있게 Unreal 이 만든다. 서버가 같은 입력에 대해 이보다 나은 답을 주면 된다.
+
+| 단계 | 옮기는 차 |
+| --- | --- |
+| `NONE` | 없음 |
+| `SMALL` | 사용 불가 구역의 차 가운데 가장 먼저 출항하는 배에 실을 차 |
+| `MEDIUM` | 그 구역의 모든 차와 그 구역에 배정된 입고 예정 차 (`assignments`) |
+| `LARGE` | `MEDIUM` 에 더해 같은 주차장 다른 구역의 차를 선적 차례대로 |
+
+옮겨 갈 칸은 같은 주차장에서 Unreal 의 기본 채움 순서로 고른다. 요약 숫자는 대수에 평균 작업 시간을 곱한 어림값이다. AMR 고장과 출고 지연에는 옮기는 차가 없고, 무대응과 같은 숫자의 카드를 준다. 추천은 두 배가 모두 정시인 단계 가운데 `moved` 가 가장 적은 것이다.
+
+## 확인 방법
+
+- 실제 요청 본문: Unreal 에서 `Titanic.Dashboard dump` 를 실행하면 그 순간의 `POST /api/orders` 본문이 `unreal/Saved/Dashboard/order_request.json` 에 저장된다(4단계에서 만든다). 이 파일을 서버 테스트 입력으로 쓴다.
+- 서버만 띄워 볼 때:
+
+```
+curl -s -X POST http://localhost:8080/api/orders -H "Content-Type: application/json" -H "Idempotency-Key: test-1" --data-binary @docs/dashboard/examples/order_request.json
+curl -s http://localhost:8080/api/orders/{order_id}
+curl -s -X POST http://localhost:8080/api/orders/{order_id}/actual -H "Content-Type: application/json" --data-binary @docs/dashboard/examples/actual.json
+```
+
+## 정해야 할 것
+
+| 항목 | Unreal 쪽 임시 값 |
+| --- | --- |
+| 이벤트 세 종류(`ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY`)를 명세에 넣을지 | 넣자고 제안 ([api.md](api.md) 의 "명세와 다른 것") |
+| `yard.ships`, `yard.closed_slots`, 요약 숫자의 `ships`, `amr_work_s`, `amr_distance_m` | 넣자고 제안 |
+| 다른 주차장으로 옮기는 재배치를 허용할지 | 허용하지 않음 (위 조건) |
+| 계산 제한 시간 | 30초가 지나면 화면에 실패로 표시 |

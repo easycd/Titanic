@@ -1,0 +1,688 @@
+#include "Dashboard/TwinDashboard.h"
+
+#include "Containers/Ticker.h"
+#include "Dashboard/DashCanvas.h"
+#include "Dashboard/DashModel.h"
+#include "Dashboard/DashPanels.h"
+#include "Dashboard/DashSettings.h"
+#include "Dashboard/DashTheme.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/Paths.h"
+#include "Titanic.h"
+#include "TwinFactory.h"
+#include "TwinHUD.h"
+#include "TwinData.h"
+#include "TwinPawn.h"
+#include "UnrealClient.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SConstraintCanvas.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Text/STextBlock.h"
+
+#include <initializer_list>
+
+#define LOCTEXT_NAMESPACE "TwinDashboard"
+
+using namespace Dash;
+
+namespace
+{
+enum class EIcon : uint8 { Restart, Play, Pause, End };
+
+TSharedRef<SWidget> Icon(EIcon Kind)
+{
+	return SNew(SDashCanvas)
+		.Size(FVector2D(30.0, 28.0))
+		.OnPaint([Kind](const FDashPainter& P)
+		{
+			const FLinearColor C = Ink();
+			const FVector2f M(15.0f, 14.0f);
+			switch (Kind)
+			{
+			case EIcon::Pause:
+				P.Box(FVector2f(M.X - 5.0f, M.Y - 6.0f), FVector2f(3.5f, 12.0f), C);
+				P.Box(FVector2f(M.X + 1.5f, M.Y - 6.0f), FVector2f(3.5f, 12.0f), C);
+				break;
+			case EIcon::Play:
+				P.Poly({FVector2f(M.X - 4.0f, M.Y - 6.5f), FVector2f(M.X + 6.0f, M.Y), FVector2f(M.X - 4.0f, M.Y + 6.5f)}, C);
+				break;
+			case EIcon::Restart:
+				P.Box(FVector2f(M.X - 6.0f, M.Y - 4.5f), FVector2f(1.5f, 9.0f), C);
+				P.Poly({FVector2f(M.X + 0.5f, M.Y - 4.5f), FVector2f(M.X - 4.0f, M.Y), FVector2f(M.X + 0.5f, M.Y + 4.5f)}, C);
+				P.Poly({FVector2f(M.X + 5.0f, M.Y - 4.5f), FVector2f(M.X + 0.5f, M.Y), FVector2f(M.X + 5.0f, M.Y + 4.5f)}, C);
+				break;
+			case EIcon::End:
+				P.Poly({FVector2f(M.X - 5.0f, M.Y - 4.5f), FVector2f(M.X - 0.5f, M.Y), FVector2f(M.X - 5.0f, M.Y + 4.5f)}, C);
+				P.Poly({FVector2f(M.X - 0.5f, M.Y - 4.5f), FVector2f(M.X + 4.0f, M.Y), FVector2f(M.X - 0.5f, M.Y + 4.5f)}, C);
+				P.Box(FVector2f(M.X + 4.5f, M.Y - 4.5f), FVector2f(1.5f, 9.0f), C);
+				break;
+			}
+		});
+}
+
+// 시각에 맞춰 고른 눈금 간격 (시간)
+double TickHours(double Span)
+{
+	static const double Steps[] = {1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 24.0};
+	for (const double Step : Steps)
+	{
+		if (Span / (Step * 3600.0) <= 9.0)
+		{
+			return Step;
+		}
+	}
+	return 24.0;
+}
+}
+
+void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
+{
+	Hud = InHud;
+	Model = MakeShared<FDashModel>();
+	SetVisibility(EVisibility::SelfHitTestInvisible);
+
+	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
+	const auto ModeIs = [Weak](std::initializer_list<EDashMode> Modes)
+	{
+		return TAttribute<EVisibility>::CreateLambda([Weak, List = TArray<EDashMode>(Modes)]()
+		{
+			const TSharedPtr<STwinDashboard> Self = Weak.Pin();
+			return Self.IsValid() && List.Contains(Self->GetMode()) ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+		});
+	};
+
+	ChildSlot
+	[
+		SNew(SOverlay)
+		.Visibility(EVisibility::SelfHitTestInvisible)
+		+ SOverlay::Slot()[BuildEdges()]
+		+ SOverlay::Slot()[BuildPlayPanels()]
+		+ SOverlay::Slot()
+		[
+			// 입력 창과 결과 요약이 떠 있는 동안 3D 를 어둡게
+			SNew(SBorder)
+			.BorderImage(WhiteBrush())
+			.BorderBackgroundColor(Black(0.45f))
+			.Visibility_Lambda([Weak]()
+			{
+				const TSharedPtr<STwinDashboard> Self = Weak.Pin();
+				return Self.IsValid() && (Self->GetMode() == EDashMode::EventInput || Self->GetMode() == EDashMode::Summary) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+			})
+		]
+		+ SOverlay::Slot()
+		[
+			SNew(SConstraintCanvas)
+			.Visibility(EVisibility::SelfHitTestInvisible)
+			+ SConstraintCanvas::Slot().Alignment(FVector2D::ZeroVector).Anchors(FAnchors(0.0f, 0.0f, 1.0f, 0.0f)).Offset(FMargin(0.0f, 0.0f, 0.0f, 52.0f))
+			[
+				BuildTopBar()
+			]
+			// 상태 막대: 기본 화면에서는 가운데, 다른 화면에서는 가로 전체
+			+ SConstraintCanvas::Slot().Alignment(FVector2D::ZeroVector).Anchors(FAnchors(0.0f, 0.0f)).Offset(FMargin(602.0f, 60.0f, 902.0f, 36.0f))
+			[
+				SNew(SBox).Visibility(ModeIs({EDashMode::Play}))[BuildStatusBar()]
+			]
+			+ SConstraintCanvas::Slot().Alignment(FVector2D::ZeroVector).Anchors(FAnchors(0.0f, 0.0f, 1.0f, 0.0f)).Offset(FMargin(14.0f, 60.0f, 14.0f, 36.0f))
+			[
+				SNew(SBox).Visibility(ModeIs({EDashMode::EventInput, EDashMode::Compare, EDashMode::Summary}))[BuildStatusBar()]
+			]
+		]
+	];
+}
+
+void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, const float DeltaTime)
+{
+	SCompoundWidget::Tick(Geometry, CurrentTime, DeltaTime);
+	if (const ATwinHUD* Owner = Hud.Get())
+	{
+		Model->Refresh(Owner->GetWorld(), CurrentTime);
+	}
+}
+
+void STwinDashboard::Refresh()
+{
+	if (const ATwinHUD* Owner = Hud.Get())
+	{
+		Model->Refresh(Owner->GetWorld(), FPlatformTime::Seconds(), true);
+	}
+}
+
+void STwinDashboard::SetMode(EDashMode InMode)
+{
+	Mode = InMode;
+}
+
+void STwinDashboard::ToggleMap()
+{
+	SetMode(Mode == EDashMode::Map ? EDashMode::Play : EDashMode::Map);
+}
+
+void STwinDashboard::OpenMap(int32 Zone)
+{
+	MapZone = Zone;
+	SetMode(EDashMode::Map);
+}
+
+void STwinDashboard::OpenEventInput(int32 Kind)
+{
+	EventKind = Kind;
+	UE_LOG(LogTitanic, Display, TEXT("이벤트 입력 (종류 %d) 은 4단계에서 붙인다"), Kind);
+}
+
+bool STwinDashboard::Project(const FVector& World, const FGeometry& Geometry, FVector2f& Out) const
+{
+	const ATwinHUD* Owner = Hud.Get();
+	const APlayerController* Player = Owner ? Owner->GetOwningPlayerController() : nullptr;
+	FVector2D Screen;
+	if (!Player || !Player->ProjectWorldLocationToScreen(TwinData::ToPoint(World.X, World.Y, World.Z), Screen, false))
+	{
+		return false;
+	}
+	const float ToLocal = Geometry.Scale > 0.0f ? 1.0f / Geometry.Scale : 1.0f;      // 화면 픽셀을 위젯 단위로
+	Out = FVector2f(Screen) * ToLocal;
+	return true;
+}
+
+void STwinDashboard::LookAt(const FVector2f& At, double Z)
+{
+	if (ATwinPawn* P = Pawn())
+	{
+		P->LookAtGround(At.X, At.Y, Z, 40.0);
+	}
+}
+
+TSharedRef<SWidget> STwinDashboard::BuildPlayPanels()
+{
+	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
+#define DASH_CORNER(AX, AY, X, Y) SConstraintCanvas::Slot().Anchors(FAnchors(AX, AY)).Alignment(FVector2D(AX, AY)).Offset(FMargin(X, Y, 0.0f, 0.0f)).AutoSize(true)
+	return SNew(SOverlay)
+		.Visibility_Lambda([Weak]()
+		{
+			const TSharedPtr<STwinDashboard> D = Weak.Pin();
+			return D.IsValid() && D->GetMode() == EDashMode::Play && !D->ArePanelsHidden() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+		})
+		+ SOverlay::Slot()[DashPanels::Tags(Weak)]
+		+ SOverlay::Slot()
+		[
+			SNew(SConstraintCanvas)
+			.Visibility(EVisibility::SelfHitTestInvisible)
+			+ DASH_CORNER(0.0f, 0.0f, 14.0f, 66.0f)[DashPanels::Events(Weak)]
+			+ DASH_CORNER(1.0f, 0.0f, -14.0f, 66.0f)[DashPanels::Amr(Weak)]
+			+ DASH_CORNER(0.0f, 1.0f, 14.0f, -14.0f)[DashPanels::Minimap(Weak)]
+			+ DASH_CORNER(0.0f, 1.0f, 602.0f, -14.0f)[DashPanels::YardStatus(Weak)]
+			+ DASH_CORNER(1.0f, 1.0f, -14.0f, -14.0f)[DashPanels::Vehicle(Weak)]
+		];
+#undef DASH_CORNER
+}
+
+ATwinFactory* STwinDashboard::Factory() const
+{
+	const ATwinHUD* Owner = Hud.Get();
+	return Owner ? ATwinFactory::Find(Owner->GetWorld()) : nullptr;
+}
+
+ATwinPawn* STwinDashboard::Pawn() const
+{
+	const ATwinHUD* Owner = Hud.Get();
+	const APlayerController* Player = Owner ? Owner->GetOwningPlayerController() : nullptr;
+	return Player ? Cast<ATwinPawn>(Player->GetPawnOrSpectator()) : nullptr;
+}
+
+const FDashSnapshot& STwinDashboard::Snap() const
+{
+	return Model->Get();
+}
+
+TSharedRef<SWidget> STwinDashboard::BuildEdges()
+{
+	// 화면 가장자리를 어둡게 해서 배경 없는 글자가 읽히게 한다
+	return SNew(SDashCanvas)
+		.OnPaint([](const FDashPainter& P)
+		{
+			const FVector2f Size = P.Size();
+			using FStop = TPair<float, FLinearColor>;
+			P.Gradient(FVector2f::ZeroVector, Size, {FStop(0.0f, Black(0.72f)), FStop(0.32f, Black(0.0f)), FStop(0.72f, Black(0.0f)), FStop(1.0f, Black(0.72f))}, true);
+			P.Gradient(FVector2f::ZeroVector, Size, {FStop(0.0f, Black(0.6f)), FStop(0.14f, Black(0.0f)), FStop(0.74f, Black(0.0f)), FStop(1.0f, Black(0.78f))}, false, 1);
+		});
+}
+
+TSharedRef<SWidget> STwinDashboard::BuildTopBar()
+{
+	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
+	const auto Self = [Weak]() { return Weak.Pin(); };
+	const auto WithFactory = [Self](TFunction<void(ATwinFactory&)> Fn)
+	{
+		return [Self, Fn]()
+		{
+			const TSharedPtr<STwinDashboard> D = Self();
+			if (ATwinFactory* F = D.IsValid() ? D->Factory() : nullptr)
+			{
+				Fn(*F);
+				D->Refresh();
+			}
+		};
+	};
+	const auto Speed = [Self, WithFactory](float Value)
+	{
+		return Button(FText::FromString(FString::Printf(TEXT("%g×"), Value)), WithFactory([Value](ATwinFactory& F) { F.TimeScale = Value; }),
+			TAttribute<bool>::CreateLambda([Self, Value]()
+			{
+				const TSharedPtr<STwinDashboard> D = Self();
+				return D.IsValid() && D->Snap().bReady && FMath::IsNearlyEqual(D->Snap().TimeScale, Value, 0.01f);
+			}), EButton::Normal, 12.0f, FMargin(9.0f, 6.0f));
+	};
+	const auto Place = [Self](ETwinPlace Where, const FText& Label)
+	{
+		return Button(Label, [Self, Where]()
+		{
+			const TSharedPtr<STwinDashboard> D = Self();
+			if (ATwinPawn* P = D.IsValid() ? D->Pawn() : nullptr)
+			{
+				P->GoToPlace(Where);
+				D->Refresh();
+			}
+		}, TAttribute<bool>::CreateLambda([Self, Where]()
+		{
+			const TSharedPtr<STwinDashboard> D = Self();
+			return D.IsValid() && D->Snap().Place == static_cast<int32>(Where);
+		}), EButton::Normal, 12.0f, FMargin(9.0f, 4.0f));
+	};
+	const FMargin Gap(0.0f, 0.0f, 16.0f, 0.0f);
+
+	return SNew(SBorder)
+		.BorderImage(WhiteBrush())
+		.BorderBackgroundColor(FLinearColor::Transparent)
+		.Padding(0.0f)
+		.Visibility(EVisibility::SelfHitTestInvisible)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().FillHeight(1.0f).Padding(FMargin(20.0f, 0.0f))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					SNew(STextBlock)
+					.Text(LOCTEXT("Title", "야적장 주차 최적화 시뮬레이션"))
+					.Font([]() { FSlateFontInfo F = Font(15.5f, true); F.LetterSpacing = 100; return F; }())
+					.ColorAndOpacity(Accent())
+					.ShadowOffset(FVector2D(0.0, 1.0))
+					.ShadowColorAndOpacity(Black(0.9f))
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					Button(
+						TSharedRef<SWidget>(SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth()[Text(LOCTEXT("Scenario", "시나리오 "), 12.5f, FSlateColor(Hex(0xCBD3DF)))]
+						+ SHorizontalBox::Slot().AutoWidth()
+						[
+							Text(GetDefault<UTwinDashboardSettings>()->ScenarioId + TEXT(" ") + GetDefault<UTwinDashboardSettings>()->ScenarioName, 12.5f, FLinearColor::White, true)
+						]),
+						nullptr, false, EButton::Normal, FMargin(12.0f, 6.0f))
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					SNew(SBox).MinDesiredWidth(134.0f)
+					[
+						Text(TAttribute<FText>::CreateLambda([Self]()
+						{
+							const TSharedPtr<STwinDashboard> D = Self();
+							return FText::FromString(D.IsValid() && D->Snap().bReady ? Clock(D->Snap().T) : FString());
+						}), 19.0f, FSlateColor(Ink()), true)
+					]
+				]
+				// 입력 창이 떠 있으면 일시정지, 결과 요약이면 종료
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					SNew(SBox)
+					.Visibility_Lambda([Self]()
+					{
+						const TSharedPtr<STwinDashboard> D = Self();
+						return D.IsValid() && D->GetMode() != EDashMode::Play && D->GetMode() != EDashMode::Map ? EVisibility::Visible : EVisibility::Collapsed;
+					})
+					[
+						Button(TAttribute<FText>::CreateLambda([Self]()
+						{
+							const TSharedPtr<STwinDashboard> D = Self();
+							return D.IsValid() && D->GetMode() == EDashMode::Summary ? LOCTEXT("Finished", "종료") : LOCTEXT("Paused", "일시정지");
+						}), nullptr, true, EButton::Normal, 12.5f, FMargin(10.0f, 4.0f))
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)
+					[
+						Button(Icon(EIcon::Restart), WithFactory([](ATwinFactory& F) { F.Restart(); }), false, EButton::Normal, FMargin(1.0f))
+					]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)
+					[
+						SNew(SOverlay)
+						+ SOverlay::Slot()
+						[
+							SNew(SBox).Visibility_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->Snap().bPaused ? EVisibility::Visible : EVisibility::Collapsed; })
+							[
+								Button(Icon(EIcon::Play), WithFactory([](ATwinFactory& F) { F.bPaused = false; }), true, EButton::Normal, FMargin(1.0f))
+							]
+						]
+						+ SOverlay::Slot()
+						[
+							SNew(SBox).Visibility_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && !D->Snap().bPaused ? EVisibility::Visible : EVisibility::Collapsed; })
+							[
+								Button(Icon(EIcon::Pause), WithFactory([](ATwinFactory& F) { F.bPaused = true; }), true, EButton::Normal, FMargin(1.0f))
+							]
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						Button(Icon(EIcon::End), WithFactory([](ATwinFactory& F) { F.SkipToNextDeparture(); }), false, EButton::Normal, FMargin(1.0f))
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)[Speed(1.0f)]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)[Speed(4.0f)]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)[Speed(16.0f)]
+					+ SHorizontalBox::Slot().AutoWidth()[Speed(60.0f)]
+				]
+				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Top).Padding(FMargin(0.0f, 11.0f, 16.0f, 0.0f))
+				[
+					BuildTimeline()
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+				[
+					Text(LOCTEXT("Camera", "카메라"), 12.0f, FSlateColor(Sub()))
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[Place(ETwinPlace::Factory, LOCTEXT("GoFactory", "공장 내부"))]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[Place(ETwinPlace::LineOff, LOCTEXT("GoDoor", "완성차 출구"))]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[Place(ETwinPlace::Yard, LOCTEXT("GoYard", "야적장"))]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)[Place(ETwinPlace::Pier, LOCTEXT("GoPier", "선적부두"))]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					Button(LOCTEXT("Digital", "디지털 보기"), WithFactory([](ATwinFactory& F) { F.SetDigitalView(!F.IsDigitalView()); }),
+						TAttribute<bool>::CreateLambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->Snap().bDigital; }),
+						EButton::Normal, 12.0f, FMargin(9.0f, 4.0f))
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					Button(
+						TSharedRef<SWidget>(SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+						[
+							Text(TAttribute<FText>::CreateLambda([Self]()
+							{
+								const TSharedPtr<STwinDashboard> D = Self();
+								return D.IsValid() && D->GetMode() == EDashMode::Map ? LOCTEXT("CloseMap", "지도 닫기") : LOCTEXT("HidePanels", "패널 숨기기");
+							}), 12.0f)
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SNew(SOverlay)
+							+ SOverlay::Slot()[SNew(SBox).Visibility_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->GetMode() == EDashMode::Map ? EVisibility::Collapsed : EVisibility::Visible; })[KeyCap(TEXT("Tab"))]]
+							+ SOverlay::Slot()[SNew(SBox).Visibility_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->GetMode() == EDashMode::Map ? EVisibility::Visible : EVisibility::Collapsed; })[KeyCap(TEXT("M"))]]
+						]),
+						[Self]()
+						{
+							if (const TSharedPtr<STwinDashboard> D = Self())
+							{
+								if (D->GetMode() == EDashMode::Map)
+								{
+									D->SetMode(EDashMode::Play);
+								}
+								else
+								{
+									D->TogglePanels();
+								}
+							}
+						},
+						TAttribute<bool>::CreateLambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->ArePanelsHidden(); }),
+						EButton::Normal, FMargin(9.0f, 4.0f))
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight()[HRule(White(0.25f))]
+		];
+}
+
+TSharedRef<SWidget> STwinDashboard::BuildTimeline()
+{
+	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
+	const TSharedRef<float> Width = MakeShared<float>(1.0f);           // 지난번에 그린 너비. 누른 자리를 시각으로 바꿀 때 쓴다
+	return SNew(SDashCanvas)
+		.Size(FVector2D(200.0, 30.0))
+		.OnPaint([Weak, Width](const FDashPainter& P)
+		{
+			const TSharedPtr<STwinDashboard> D = Weak.Pin();
+			if (!D.IsValid() || !D->Snap().bReady)
+			{
+				return;
+			}
+			const FDashSnapshot& S = D->Snap();
+			const float W = P.Size().X;
+			*Width = FMath::Max(W, 1.0f);
+			const double Span = FMath::Max(S.TimelineEnd - S.TimelineStart, 1.0);
+			const auto X = [&](double T) { return static_cast<float>(FMath::Clamp((T - S.TimelineStart) / Span, 0.0, 1.0)) * W; };
+			P.Box(FVector2f(0.0f, 13.0f), FVector2f(W, 4.0f), White(0.22f));
+			P.Box(FVector2f(0.0f, 13.0f), FVector2f(X(S.T), 4.0f), Accent());
+			for (const FDashMarker& M : S.Markers)
+			{
+				P.Box(FVector2f(X(M.T) - 1.5f, 6.0f), FVector2f(3.0f, 18.0f), M.Color, 1);
+			}
+			const double Step = TickHours(Span) * 3600.0;
+			const FSlateFontInfo Small = Font(10.0f);
+			for (double T = FMath::CeilToDouble(S.TimelineStart / Step) * Step; T <= S.TimelineEnd + 1.0; T += Step)
+			{
+				P.Text(FVector2f(X(T), 24.0f), TimeOfDay(T), Small, Hex(0x8F9AAB), 0.5f);
+			}
+			const FVector2f Knob(X(S.T), 14.0f);
+			P.Circle(Knob, 7.0f, RegionUS(), 2);
+			P.Circle(Knob, 4.0f, FLinearColor::White, 3);
+		})
+		.OnClick([Weak, Width](const FVector2f& At)
+		{
+			const TSharedPtr<STwinDashboard> D = Weak.Pin();
+			ATwinFactory* F = D.IsValid() ? D->Factory() : nullptr;
+			if (!F || !D->Snap().bReady || At.Y > 24.0f)
+			{
+				return false;
+			}
+			const FDashSnapshot& S = D->Snap();
+			F->SeekTo(FMath::Lerp(S.TimelineStart, S.TimelineEnd, FMath::Clamp(static_cast<double>(At.X / *Width), 0.0, 1.0)));
+			D->Refresh();
+			return true;
+		});
+}
+
+TSharedRef<SWidget> STwinDashboard::BuildStatusBar()
+{
+	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
+	const auto Snapshot = [Weak]() -> const FDashSnapshot*
+	{
+		const TSharedPtr<STwinDashboard> D = Weak.Pin();
+		return D.IsValid() && D->Snap().bReady ? &D->Snap() : nullptr;
+	};
+	return SNew(SVerticalBox)
+		.Visibility(EVisibility::SelfHitTestInvisible)
+		+ SVerticalBox::Slot().FillHeight(1.0f).Padding(FMargin(4.0f, 0.0f))
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)[Text(LOCTEXT("Now", "현재 시각"), 13.0f, FSlateColor(Sub()))]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 26.0f, 0.0f)
+			[
+				Text(TAttribute<FText>::CreateLambda([Snapshot]() { const FDashSnapshot* S = Snapshot(); return FText::FromString(S ? Clock(S->T, false) : FString()); }), 16.0f, FSlateColor(Ink()), true)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)[Text(LOCTEXT("Occupancy", "야적장 점유율"), 13.0f, FSlateColor(Sub()))]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
+			[
+				SNew(SDashCanvas)
+				.Size(FVector2D(170.0, 8.0))
+				.OnPaint([Snapshot](const FDashPainter& P)
+				{
+					const FDashSnapshot* S = Snapshot();
+					P.Box(FVector2f::ZeroVector, P.Size(), White(0.22f));
+					if (S && S->Slots > 0)
+					{
+						P.Box(FVector2f::ZeroVector, FVector2f(P.Size().X * S->Parked / S->Slots, P.Size().Y), Accent(), 1);
+					}
+				})
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
+			[
+				Text(TAttribute<FText>::CreateLambda([Snapshot]()
+				{
+					const FDashSnapshot* S = Snapshot();
+					return FText::FromString(S && S->Slots > 0 ? FString::Printf(TEXT("%d%%"), FMath::RoundToInt32(100.0 * S->Parked / S->Slots)) : FString());
+				}), 16.0f, FSlateColor(Ink()), true)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				Text(TAttribute<FText>::CreateLambda([Snapshot]()
+				{
+					const FDashSnapshot* S = Snapshot();
+					return FText::FromString(S ? Num(S->Parked) + TEXT(" / ") + Num(S->Slots) : FString());
+				}), 13.0f, FSlateColor(Sub()))
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.0f)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)[Text(LOCTEXT("NextSail", "다음 출항"), 13.0f, FSlateColor(Sub()))]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				Text(TAttribute<FText>::CreateLambda([Snapshot]()
+				{
+					const FDashSnapshot* S = Snapshot();
+					if (!S || S->NextDeparture < 0.0)
+					{
+						return FText::FromString(TEXT("-"));
+					}
+					return FText::FromString(FString::Printf(TEXT("%s 출항 %s 전"), *S->NextShip, *Duration(S->NextDeparture - S->T)));
+				}), 16.0f, FSlateColor(Ink()), true)
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight()[HRule(White(0.25f))];
+}
+
+namespace
+{
+STwinDashboard* DashboardOf(UWorld* World)
+{
+	const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+	ATwinHUD* Hud = Player ? Cast<ATwinHUD>(Player->GetHUD()) : nullptr;
+	return Hud ? Hud->GetDashboard() : nullptr;
+}
+
+// 콘솔 명령을 차례로 돌린다. 화면을 직접 누르지 않고 확인하려고 쓴다.
+// 예: Titanic.Dashboard run Titanic.Camera yard; wait 3; shot play; quit
+struct FDashScript
+{
+	TWeakObjectPtr<UWorld> World;
+	TArray<FString> Steps;
+	int32 Next = 0;
+	double WaitUntil = 0.0;
+
+	bool Tick(float)
+	{
+		UWorld* W = World.Get();
+		if (!W)
+		{
+			return false;
+		}
+		const ATwinFactory* Factory = ATwinFactory::Find(W);
+		if (!Factory || !Factory->IsReady() || !DashboardOf(W))
+		{
+			return true;                                    // 공장과 화면이 준비될 때까지 기다린다
+		}
+		const double Now = FPlatformTime::Seconds();
+		while (Next < Steps.Num() && Now >= WaitUntil)
+		{
+			const FString Step = Steps[Next++].TrimStartAndEnd();
+			if (Step.StartsWith(TEXT("wait ")))
+			{
+				WaitUntil = Now + FCString::Atod(*Step.Mid(5));
+				break;
+			}
+			if (Step.StartsWith(TEXT("shot ")))
+			{
+				const FString Path = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), TEXT("Dashboard"), Step.Mid(5).TrimStartAndEnd() + TEXT(".png"));
+				FScreenshotRequest::RequestScreenshot(Path, true, false);
+				UE_LOG(LogTitanic, Display, TEXT("대시보드 화면 저장: %s"), *Path);
+				WaitUntil = Now + 1.0;                      // 저장될 때까지 다음 명령을 미룬다
+				break;
+			}
+			if (Step == TEXT("quit"))
+			{
+				FPlatformMisc::RequestExit(false);
+				return false;
+			}
+			if (!Step.IsEmpty() && GEngine)
+			{
+				GEngine->Exec(W, *Step);
+			}
+		}
+		return Next < Steps.Num() || Now < WaitUntil;
+	}
+};
+
+FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
+	TEXT("Titanic.Dashboard"),
+	TEXT("대시보드. show | hide | toggle | map | play | run <명령; wait 초; shot 이름; quit>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
+		if (Verb == TEXT("run"))
+		{
+			TSharedRef<FDashScript> Script = MakeShared<FDashScript>();
+			Script->World = World;
+			FString Joined;
+			for (int32 I = 1; I < Args.Num(); ++I)
+			{
+				Joined += (I > 1 ? TEXT(" ") : TEXT("")) + Args[I];
+			}
+			Joined.ParseIntoArray(Script->Steps, TEXT(";"), true);
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Script](float Delta) { return Script->Tick(Delta); }));
+			return;
+		}
+		STwinDashboard* Dashboard = DashboardOf(World);
+		if (!Dashboard)
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("대시보드가 없습니다 (게임 실행 중에 쓰세요)."));
+			return;
+		}
+		if (Verb == TEXT("show"))
+		{
+			Dashboard->SetPanelsHidden(false);
+		}
+		else if (Verb == TEXT("hide"))
+		{
+			Dashboard->SetPanelsHidden(true);
+		}
+		else if (Verb == TEXT("toggle"))
+		{
+			Dashboard->TogglePanels();
+		}
+		else if (Verb == TEXT("map"))
+		{
+			Dashboard->SetMode(EDashMode::Map);
+		}
+		else if (Verb == TEXT("play"))
+		{
+			Dashboard->SetMode(EDashMode::Play);
+		}
+		Dashboard->Refresh();
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdLabels(
+	TEXT("Titanic.Labels"),
+	TEXT("차량 위의 VIN·수출 지역 표시. on | off, 인자가 없으면 바꾼다."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (ATwinFactory* Factory = ATwinFactory::Find(World))
+		{
+			Factory->bShowLabels = Args.Num() > 0 ? Args[0].ToLower() != TEXT("off") : !Factory->bShowLabels;
+		}
+	}));
+}
+
+#undef LOCTEXT_NAMESPACE

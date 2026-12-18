@@ -7,6 +7,8 @@
 #include "InputCoreTypes.h"
 #include "TwinData.h"
 #include "TwinFactory.h"
+#include "TwinHUD.h"
+#include "Dashboard/TwinDashboard.h"
 
 namespace
 {
@@ -156,6 +158,8 @@ void ATwinPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 	PlayerInputComponent->BindKey(EKeys::Two, IE_Pressed, this, &ATwinPawn::GoLineOff);
 	PlayerInputComponent->BindKey(EKeys::Three, IE_Pressed, this, &ATwinPawn::GoYard);
 	PlayerInputComponent->BindKey(EKeys::Four, IE_Pressed, this, &ATwinPawn::GoPier);
+	PlayerInputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ATwinPawn::TogglePanels);
+	PlayerInputComponent->BindKey(EKeys::M, IE_Pressed, this, &ATwinPawn::ToggleMap);
 }
 
 void ATwinPawn::SetCameraSpeed(float MetersPerSecond)
@@ -179,6 +183,7 @@ float ATwinPawn::GetCameraSpeed() const
 void ATwinPawn::GoToPlace(ETwinPlace Place)
 {
 	StopFollowing();
+	LastPlace = static_cast<int32>(Place);
 	const FPlaceView& View = Places[FMath::Clamp(static_cast<int32>(Place), 0, static_cast<int32>(UE_ARRAY_COUNT(Places)) - 1)];
 	const FVector Eye = TwinData::ToPoint(View.Eye.X, View.Eye.Y, View.Eye.Z);
 	const FVector Target = TwinData::ToPoint(View.Target.X, View.Target.Y, View.Target.Z);
@@ -192,6 +197,22 @@ void ATwinPawn::GoToPlace(ETwinPlace Place)
 		Player->SetControlRotation((Target - Eye).Rotation());
 	}
 	SetCameraSpeed(View.Speed);
+}
+
+void ATwinPawn::LookAtGround(double X, double Y, double Z, double Distance)
+{
+	StopFollowing();
+	const FVector Target = TwinData::ToPoint(X, Y, Z);
+	const FVector Eye = TwinData::ToPoint(X, Y - Distance * 0.75, Z + Distance * 0.65);
+	SetActorLocation(Eye, false, nullptr, ETeleportType::TeleportPhysics);
+	if (UPawnMovementComponent* Movement = GetMovementComponent())
+	{
+		Movement->StopMovementImmediately();
+	}
+	if (AController* Player = GetController())
+	{
+		Player->SetControlRotation((Target - Eye).Rotation());
+	}
 }
 
 void ATwinPawn::SpeedUp()
@@ -219,6 +240,33 @@ void ATwinPawn::ToggleDigital()
 	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
 	{
 		Factory->SetDigitalView(!Factory->IsDigitalView());
+	}
+}
+
+void ATwinPawn::TogglePanels()
+{
+	const APlayerController* Player = Cast<APlayerController>(GetController());
+	const ATwinHUD* Hud = Player ? Cast<ATwinHUD>(Player->GetHUD()) : nullptr;
+	if (STwinDashboard* Dashboard = Hud ? Hud->GetDashboard() : nullptr)
+	{
+		if (Dashboard->GetMode() == EDashMode::Map)
+		{
+			Dashboard->SetMode(EDashMode::Play);           // 지도 화면에서는 Tab 도 지도를 닫는다
+		}
+		else
+		{
+			Dashboard->TogglePanels();
+		}
+	}
+}
+
+void ATwinPawn::ToggleMap()
+{
+	const APlayerController* Player = Cast<APlayerController>(GetController());
+	const ATwinHUD* Hud = Player ? Cast<ATwinHUD>(Player->GetHUD()) : nullptr;
+	if (STwinDashboard* Dashboard = Hud ? Hud->GetDashboard() : nullptr)
+	{
+		Dashboard->ToggleMap();
 	}
 }
 
