@@ -1,0 +1,992 @@
+#include "Dashboard/DashOrder.h"
+
+#include "Dashboard/DashSettings.h"
+#include "Dashboard/DashTheme.h"
+#include "Dom/JsonObject.h"
+#include "HttpModule.h"
+#include "Interfaces/IHttpRequest.h"
+#include "Interfaces/IHttpResponse.h"
+#include "Misc/Guid.h"
+#include "Policies/CondensedJsonPrintPolicy.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+#include "Titanic.h"
+#include "TwinFactory.h"
+#include "TwinOps.h"
+
+namespace
+{
+using FOrderWriter = TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>;
+
+const TCHAR* OrderEventType(EDashEvent Kind)
+{
+	switch (Kind)
+	{
+	case EDashEvent::ZoneClosed: return TEXT("ZONE_CLOSED");
+	case EDashEvent::AmrFault: return TEXT("AMR_FAULT");
+	default: return TEXT("DELIVERY_DELAY");
+	}
+}
+
+FString OrderUtf8(const std::string& Text)
+{
+	return Dash::Utf8(Text);
+}
+
+// 가짜 응답의 어림값에 쓰는 평균 (가정)
+constexpr double OrderMoveS = 360.0;                            // 재배치 한 대에 로봇이 쓰는 시간 (출발부터 대기 자리까지)
+constexpr double OrderLoadS = 420.0;                            // 선적 한 대에 로봇이 쓰는 시간
+constexpr double OrderMoveM = 180.0;                            // 재배치 한 대의 이동 거리
+
+// 생산계획서의 seq. 계획서 밖의 차(실시간 모드)는 일련번호로 대신한다
+int64 OrderSeq(const ATwinFactory& Factory, const Twin::FVehicleRecord& R)
+{
+	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
+	const int32 Index = static_cast<int32>(&R - Log.Vehicles().data());
+	const int64 Plan = Factory.GetPlanSeq(Index);
+	return Plan != MIN_int64 ? Plan : R.Serial - Log.Rule.FirstSerial;
+}
+
+// 공장 출고 계획 시각. 계획서에 plan_off_s 가 없으면 실제로 나온 시각
+double OrderPlanOff(const ATwinFactory& Factory, const Twin::FVehicleRecord& R)
+{
+	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
+	double Off = 0.0;
+	return Factory.GetPlanOff(static_cast<int32>(&R - Log.Vehicles().data()), Off) ? Off : R.TLineOff;
+}
+
+FString OrderShip(const Twin::FVehicleRecord& R)
+{
+	return OrderUtf8(R.Ship.empty() ? R.PlanShip : R.Ship);
+}
+
+int32 OrderHubPairs(const Twin::FYardFlow& Flow, const FString& Hub)
+{
+	int32 N = 0;
+	for (int32 P = 0; P < Flow.NumPairs(); ++P)
+	{
+		N += OrderUtf8(Flow.PairHubId(P)) == Hub ? 1 : 0;
+	}
+	return N;
+}
+}
+
+// 서버 주소와 경로를 이어 붙인다. 주소 끝의 / 는 하나로 줄인다
+static FString OrderEndpoint(FString Base, const FString& Path)
+{
+	while (Base.EndsWith(TEXT("/")))
+	{
+		Base.LeftChopInline(1);
+	}
+	return Base + TEXT("/") + Path;
+}
+
+const TCHAR* LevelCode(int32 Level)
+{
+	static const TCHAR* Codes[] = {TEXT("NONE"), TEXT("SMALL"), TEXT("MEDIUM"), TEXT("LARGE")};
+	return Level >= 0 && Level < DashLevels ? Codes[Level] : TEXT("");
+}
+
+const TCHAR* LevelName(int32 Level)
+{
+	static const TCHAR* Names[] = {TEXT("무대응"), TEXT("덜 바꿈"), TEXT("중간"), TEXT("많이 바꿈")};
+	return Level >= 0 && Level < DashLevels ? Names[Level] : TEXT("");
+}
+
+int32 LevelOf(const FString& Code)
+{
+	for (int32 L = 0; L < DashLevels; ++L)
+	{
+		if (Code == LevelCode(L))
+		{
+			return L;
+		}
+	}
+	return INDEX_NONE;
+}
+
+TArray<int32> FDashClient::ClosedSlots(const ATwinFactory& Factory, const FDashEventInput& Event)
+{
+	TArray<int32> Out;
+	if (Event.Kind != EDashEvent::ZoneClosed)
+	{
+		return Out;
+	}
+	// 구역의 열을 열 번호 차례로 Amount 만큼
+	const std::vector<Twin::FYardSlot>& Slots = Factory.GetVehicleLog().Slots();
+	TArray<int32> Columns;
+	for (const Twin::FYardSlot& S : Slots)
+	{
+		if (OrderUtf8(S.Zone) == Event.Zone)
+		{
+			Columns.AddUnique(S.Column);
+		}
+	}
+	Columns.Sort();
+	const int32 Keep = FMath::Clamp(FMath::CeilToInt32(Columns.Num() * FMath::Clamp(Event.Amount, 0.0f, 1.0f) - 1e-3f), 0, Columns.Num());
+	if (Keep == 0)
+	{
+		return Out;
+	}
+	const int32 Last = Columns[Keep - 1];
+	for (int32 I = 0; I < static_cast<int32>(Slots.size()); ++I)
+	{
+		if (OrderUtf8(Slots[static_cast<size_t>(I)].Zone) == Event.Zone && Slots[static_cast<size_t>(I)].Column <= Last)
+		{
+			Out.Add(I);
+		}
+	}
+	return Out;
+}
+
+FString FDashClient::RequestJson(const ATwinFactory& Factory, const FDashEventInput& Event)
+{
+	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
+	const Twin::FYardFlow& Flow = Factory.GetYardFlow();
+	const std::vector<Twin::FVehicleRecord>& Vehicles = Log.Vehicles();
+	const double T = Factory.GetSimTime();
+
+	FString Body;
+	const TSharedRef<FOrderWriter> W = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Body);
+	W->WriteObjectStart();
+	W->WriteValue(TEXT("base_s"), FMath::FloorToInt64(T));
+	W->WriteObjectStart(TEXT("yard"));
+	W->WriteValue(TEXT("plan_ref"), TEXT("production_plan.csv"));
+	{
+		// 칸 구조 판: 칸 수와, 칸마다 "slot,x_m,y_m\n"(좌표는 소수 둘째 자리)을 차례로 이은 글의 FNV-1a 64비트 값.
+		// 계산 서버는 저장소의 yard_slots.csv 로 같은 값을 셈해 다르면 요청을 거절한다
+		uint64 Hash = 0xcbf29ce484222325ull;
+		for (const Twin::FYardSlot& Slot : Log.Slots())
+		{
+			char Line[96];
+			const int N = FCStringAnsi::Snprintf(Line, sizeof(Line), "%s,%.2f,%.2f\n", Slot.Id.c_str(), Slot.X, Slot.Y);
+			for (int K = 0; K < N; ++K)
+			{
+				Hash = (Hash ^ static_cast<uint8>(Line[K])) * 0x100000001b3ull;
+			}
+		}
+		W->WriteObjectStart(TEXT("layout"));
+		W->WriteValue(TEXT("slots"), static_cast<int32>(Log.Slots().size()));
+		W->WriteValue(TEXT("hash"), FString::Printf(TEXT("%016llx"), Hash));
+		W->WriteObjectEnd();
+	}
+	int64 NextSeq = Factory.GetNextPlanSeq(), MaxSeq = -1;
+	for (const Twin::FVehicleRecord& R : Vehicles)
+	{
+		const int64 Seq = OrderSeq(Factory, R);
+		MaxSeq = FMath::Max(MaxSeq, Seq);
+		if (Factory.GetNextPlanSeq() < 0 && R.State == Twin::EVehicleState::OnLine && (NextSeq < 0 || Seq < NextSeq))
+		{
+			NextSeq = Seq;
+		}
+	}
+	W->WriteValue(TEXT("next_seq"), NextSeq >= 0 ? NextSeq : MaxSeq + 1);
+
+	// 빈칸이 아닌 칸. 차가 오는 중인 칸은 reserved
+	W->WriteArrayStart(TEXT("slots"));
+	TSet<int32> Taken;
+	for (size_t I = 0; I < Log.Slots().size(); ++I)
+	{
+		const Twin::FYardSlot& S = Log.Slots()[I];
+		if (S.Vehicle >= 0)
+		{
+			Taken.Add(static_cast<int32>(I));
+			W->WriteObjectStart();
+			W->WriteValue(TEXT("slot"), OrderUtf8(S.Id));
+			W->WriteValue(TEXT("state"), TEXT("occupied"));
+			W->WriteValue(TEXT("vin"), OrderUtf8(Vehicles[static_cast<size_t>(S.Vehicle)].Vin));
+			W->WriteObjectEnd();
+		}
+	}
+	for (const Twin::FYardTarget& Target : Factory.GetYardFrame().Targets)
+	{
+		const Twin::FVehicleRecord* R = Factory.GetRecord(Target.Sequence);
+		if (R && Target.Slot >= 0 && Target.Slot < static_cast<int>(Log.Slots().size()) && !Taken.Contains(Target.Slot))
+		{
+			Taken.Add(Target.Slot);
+			W->WriteObjectStart();
+			W->WriteValue(TEXT("slot"), OrderUtf8(Log.Slots()[static_cast<size_t>(Target.Slot)].Id));
+			W->WriteValue(TEXT("state"), TEXT("reserved"));
+			W->WriteValue(TEXT("vin"), OrderUtf8(R->Vin));
+			W->WriteObjectEnd();
+		}
+	}
+	W->WriteArrayEnd();
+
+	// 공장을 나왔고 아직 실리지 않은 차
+	W->WriteArrayStart(TEXT("vehicles"));
+	for (const Twin::FVehicleRecord& R : Vehicles)
+	{
+		if (R.State == Twin::EVehicleState::OnLine || R.State == Twin::EVehicleState::Loaded)
+		{
+			continue;
+		}
+		W->WriteObjectStart();
+		W->WriteValue(TEXT("vin"), OrderUtf8(R.Vin));
+		W->WriteValue(TEXT("seq"), OrderSeq(Factory, R));
+		W->WriteValue(TEXT("region"), Dash::RegionCode(OrderUtf8(R.Region)));
+		W->WriteValue(TEXT("ship"), OrderShip(R));
+		W->WriteValue(TEXT("plan_off_s"), FMath::FloorToInt64(OrderPlanOff(Factory, R)));
+		W->WriteValue(TEXT("state"), FString(UTF8_TO_TCHAR(Twin::ToString(R.State))));
+		W->WriteObjectEnd();
+	}
+	W->WriteArrayEnd();
+
+	W->WriteObjectStart(TEXT("robots"));
+	TMap<FString, int32> Hubs;
+	for (int32 P = 0; Flow.IsReady() && P < Flow.NumPairs(); ++P)
+	{
+		Hubs.FindOrAdd(OrderUtf8(Flow.PairHubId(P))) += Flow.IsPairDown(P, T) ? 0 : 1;     // 고장 난 조는 뺀다
+	}
+	for (const TPair<FString, int32>& Hub : Hubs)
+	{
+		W->WriteValue(Hub.Key, Hub.Value);
+	}
+	W->WriteObjectEnd();
+
+	// 이미 사용 불가인 칸 (앞서 적용한 이벤트). 열 단위로 막으므로 구역과 이어진 열 범위, 풀리는 시각으로 묶는다
+	W->WriteArrayStart(TEXT("closed_slots"));
+	{
+		struct FRange
+		{
+			FString Zone;
+			int32 C0 = 0, C1 = 0;
+			double Until = -1.0;
+		};
+		TMap<FString, TMap<int32, double>> ByZone;                 // 구역 -> 열 -> 풀리는 시각
+		for (size_t I = 0; Flow.IsReady() && Flow.NumClosed() > 0 && I < Log.Slots().size(); ++I)
+		{
+			if (Flow.IsClosed(static_cast<int>(I)))
+			{
+				const Twin::FYardSlot& Slot = Log.Slots()[I];
+				ByZone.FindOrAdd(OrderUtf8(Slot.Zone)).Add(Slot.Column, Factory.ClosedUntil(static_cast<int32>(I)));
+			}
+		}
+		TArray<FString> Zones;
+		ByZone.GetKeys(Zones);
+		Zones.Sort();
+		for (const FString& Zone : Zones)
+		{
+			TMap<int32, double>& Cols = ByZone[Zone];
+			Cols.KeySort(TLess<int32>());
+			TArray<FRange> Ranges;
+			for (const TPair<int32, double>& Col : Cols)
+			{
+				if (Ranges.Num() > 0 && Ranges.Last().C1 + 1 == Col.Key && FMath::IsNearlyEqual(Ranges.Last().Until, Col.Value, 0.5))
+				{
+					Ranges.Last().C1 = Col.Key;
+				}
+				else
+				{
+					Ranges.Add({Zone, Col.Key, Col.Key, Col.Value});
+				}
+			}
+			for (const FRange& R : Ranges)
+			{
+				W->WriteObjectStart();
+				W->WriteValue(TEXT("zone"), R.Zone);
+				W->WriteArrayStart(TEXT("columns"));
+				W->WriteValue(R.C0);
+				W->WriteValue(R.C1);
+				W->WriteArrayEnd();
+				if (R.Until >= 0.0)
+				{
+					W->WriteValue(TEXT("until_s"), FMath::FloorToInt64(R.Until));
+				}
+				else
+				{
+					W->WriteNull(TEXT("until_s"));
+				}
+				W->WriteObjectEnd();
+			}
+		}
+	}
+	W->WriteArrayEnd();
+
+	W->WriteArrayStart(TEXT("ships"));
+	for (const Twin::FSailing& Ship : Factory.GetSailingPlan().Ships())
+	{
+		const int Index = Flow.IsReady() ? Flow.LoadShipIndex(Ship.Ship) : -1;
+		W->WriteObjectStart();
+		W->WriteValue(TEXT("ship"), OrderUtf8(Ship.Ship));
+		W->WriteValue(TEXT("load_start_s"), FMath::FloorToInt64(Factory.ShipLoadStart(static_cast<int32>(&Ship - Factory.GetSailingPlan().Ships().data()))));
+		W->WriteValue(TEXT("departure_s"), FMath::FloorToInt64(Ship.Departure));
+		W->WriteValue(TEXT("capacity"), Ship.Capacity);
+		W->WriteValue(TEXT("loaded"), Index >= 0 ? Flow.NumAboardShip(Index, T) : 0);
+		W->WriteObjectEnd();
+	}
+	W->WriteArrayEnd();
+	W->WriteObjectEnd();
+
+	W->WriteArrayStart(TEXT("events"));
+	W->WriteObjectStart();
+	W->WriteValue(TEXT("type"), OrderEventType(Event.Kind));
+	switch (Event.Kind)
+	{
+	case EDashEvent::ZoneClosed:
+		W->WriteValue(TEXT("target"), Event.Zone);
+		W->WriteValue(TEXT("amount"), Event.Amount);
+		break;
+	case EDashEvent::AmrFault:
+		W->WriteArrayStart(TEXT("targets"));
+		for (const FString& Amr : Event.Amrs)
+		{
+			W->WriteValue(Amr);
+		}
+		W->WriteArrayEnd();
+		break;
+	default:
+		W->WriteValue(TEXT("target"), Event.Factory);
+		W->WriteValue(TEXT("count"), Event.Count);
+		W->WriteValue(TEXT("delay_s"), FMath::FloorToInt64(Event.DelayS));
+		break;
+	}
+	W->WriteValue(TEXT("start_s"), FMath::FloorToInt64(Event.StartS));
+	if (Event.Kind != EDashEvent::DeliveryDelay)
+	{
+		if (Event.DurationS < 0.0)
+		{
+			W->WriteNull(TEXT("duration_s"));
+		}
+		else
+		{
+			W->WriteValue(TEXT("duration_s"), FMath::FloorToInt64(Event.DurationS));
+		}
+	}
+	W->WriteObjectEnd();
+	W->WriteArrayEnd();
+	W->WriteObjectEnd();
+	W->Close();
+	return Body;
+}
+
+void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& Event, FDashOrder& Out)
+{
+	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
+	const Twin::FYardFlow& Flow = Factory.GetYardFlow();
+	const Twin::FSailingPlan& Sailing = Factory.GetSailingPlan();
+	const std::vector<Twin::FYardSlot>& Slots = Log.Slots();
+	const std::vector<Twin::FVehicleRecord>& Vehicles = Log.Vehicles();
+	const double T = Factory.GetSimTime();
+
+	Out.bFake = true;
+	Out.OrderId = TEXT("fake-") + FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphensLower).Left(8);
+	Out.BaseS = T;
+	Out.Event = Event;
+
+	// 먼저 떠나는 배
+	const int32 First = Sailing.Next(T);
+	const FString FirstShip = First >= 0 ? OrderUtf8(Sailing.Ships()[static_cast<size_t>(First)].Ship) : FString();
+	const auto Departure = [&Sailing](const FString& Ship)
+	{
+		const int I = Sailing.Find(TCHAR_TO_UTF8(*Ship));
+		return I >= 0 ? Sailing.Ships()[static_cast<size_t>(I)].Departure : -1.0;
+	};
+	const auto Rank = [&](const Twin::FVehicleRecord& R)
+	{
+		const FString Ship = OrderShip(R);
+		const double D = Ship.IsEmpty() ? 1e12 : Departure(Ship);
+		return D * 10.0 + (Flow.IsReady() ? Flow.LoadRank(R.Region) : 0);
+	};
+
+	// 사용 불가 칸의 차와 오는 중인 차
+	const TArray<int32> Closed = ClosedSlots(Factory, Event);
+	const TSet<int32> ClosedSet(Closed);
+	TArray<int32> Parked;                                  // 칸 번호
+	TArray<TPair<int32, const Twin::FVehicleRecord*>> Incoming;
+	for (const int32 Slot : Closed)
+	{
+		if (Slots[static_cast<size_t>(Slot)].Vehicle >= 0)
+		{
+			Parked.Add(Slot);
+		}
+	}
+	for (const Twin::FYardTarget& Target : Factory.GetYardFrame().Targets)
+	{
+		if (ClosedSet.Contains(Target.Slot))
+		{
+			if (const Twin::FVehicleRecord* R = Factory.GetRecord(Target.Sequence))
+			{
+				Incoming.Add({Target.Slot, R});
+			}
+		}
+	}
+	const auto RecordAt = [&](int32 Slot) -> const Twin::FVehicleRecord& { return Vehicles[static_cast<size_t>(Slots[static_cast<size_t>(Slot)].Vehicle)]; };
+	Parked.Sort([&](int32 A, int32 B) { return Rank(RecordAt(A)) < Rank(RecordAt(B)); });
+
+	// 단계마다 옮길 칸
+	TArray<int32> Pick[DashLevels];
+	const FString FirstRegion = Flow.IsReady() && !Flow.LoadOrder().empty() ? OrderUtf8(Flow.LoadOrder().front()) : FString();
+	for (const int32 Slot : Parked)
+	{
+		const Twin::FVehicleRecord& R = RecordAt(Slot);
+		const FString Ship = OrderShip(R);
+		// 배가 정해진 차는 먼저 떠나는 배의 차, 정해지지 않았으면 먼저 싣는 지역의 차
+		if (Ship.IsEmpty() ? OrderUtf8(R.Region) == FirstRegion : Ship == FirstShip)
+		{
+			Pick[1].Add(Slot);
+		}
+	}
+	Pick[2] = Parked;
+	Pick[3] = Parked;
+	if (!Closed.IsEmpty())
+	{
+		// 같은 주차장 다른 구역에서 앞이 막힌 먼저 실을 차를 선적 차례대로 (2단계 대수까지)
+		const std::string Lot = Slots[static_cast<size_t>(Closed[0])].Lot;
+		TArray<int32> Extra;
+		for (int32 I = 0; I < static_cast<int32>(Slots.size()); ++I)
+		{
+			const Twin::FYardSlot& S = Slots[static_cast<size_t>(I)];
+			if (S.Lot == Lot && S.Vehicle >= 0 && !ClosedSet.Contains(I) && Flow.IsReady() && Flow.Blockers(I) > 0)
+			{
+				const Twin::FVehicleRecord& R = Vehicles[static_cast<size_t>(S.Vehicle)];
+				if (OrderShip(R) == FirstShip || (OrderShip(R).IsEmpty() && OrderUtf8(R.Region) == FirstRegion))
+				{
+					Extra.Add(I);
+				}
+			}
+		}
+		Extra.Sort([&](int32 A, int32 B) { return Rank(RecordAt(A)) < Rank(RecordAt(B)); });
+		Extra.SetNum(FMath::Min(Extra.Num(), Pick[2].Num()));
+		Pick[3].Append(Extra);
+	}
+
+	// 옮겨 갈 칸: 같은 주차장에서 기본 채움 차례로, 막히지 않은 빈칸
+	const auto Destinations = [&](const std::string& Lot, int32 Need, TSet<int32>& Used)
+	{
+		TArray<int32> To;
+		if (!Flow.IsReady())
+		{
+			return To;
+		}
+		for (const int Slot : Flow.FillOrder())
+		{
+			if (To.Num() >= Need)
+			{
+				break;
+			}
+			const Twin::FYardSlot& S = Slots[static_cast<size_t>(Slot)];
+			if (S.Lot == Lot && !ClosedSet.Contains(Slot) && !Used.Contains(Slot) && S.Vehicle < 0 && Flow.CanPark(Slot))
+			{
+				Used.Add(Slot);
+				To.Add(Slot);
+			}
+		}
+		return To;
+	};
+
+	// 어림값
+	const FString Hub = Closed.IsEmpty() ? TEXT("B") : (Slots[static_cast<size_t>(Closed[0])].Lot == "C" ? TEXT("C") : TEXT("B"));
+	int32 Pairs = FMath::Max(1, Flow.IsReady() ? OrderHubPairs(Flow, Hub) : 1);
+	// 막힌 칸의 차는 사용 불가가 시작되면(start_s) 꺼내지 못한다. 그 전에 옮길 수 있는 만큼만 넣는다 (먼저 실을 차부터)
+	if (Event.Kind == EDashEvent::ZoneClosed)
+	{
+		const double Lead = FMath::Max(0.0, Event.StartS - T);
+		const int32 Budget = FMath::FloorToInt32(Lead * FMath::Max(1, Pairs / 2) / OrderMoveS);   // 선적·재배치를 맡는 조는 그 구역 조의 절반쯤
+		for (int32 L = 1; L < DashLevels; ++L)
+		{
+			const int32 InClosed = L == 3 ? Parked.Num() : Pick[L].Num();       // 3단계는 앞쪽이 막힌 칸의 차, 뒤쪽이 다른 구역의 차
+			const int32 Keep = FMath::Min(InClosed, Budget);
+			Pick[L].RemoveAt(Keep, InClosed - Keep);
+		}
+		UE_LOG(LogTitanic, Display, TEXT("가짜 응답: 사용 불가 %.0f분 전, 막힌 칸의 차 %d대 가운데 그 전에 옮길 수 있는 %d대까지 넣습니다."), Lead / 60.0, Parked.Num(), FMath::Min(Parked.Num(), Budget));
+	}
+	const int32 FirstIndex = Flow.IsReady() && !FirstShip.IsEmpty() ? Flow.LoadShipIndex(TCHAR_TO_UTF8(*FirstShip)) : -1;
+	const int32 Capacity = First >= 0 ? Sailing.Ships()[static_cast<size_t>(First)].Capacity : 0;
+	const int32 Aboard = FirstIndex >= 0 ? Flow.NumAboardShip(FirstIndex, T) : 0;
+	double BaseLoad = FMath::Max(3600.0, FMath::Max(0, Capacity - Aboard) * OrderLoadS / Pairs);
+	double Extra = 0.0;                                    // 이벤트 때문에 늘어나는 선적 시간 (무대응)
+	const int32 Affected = Parked.Num() + Incoming.Num();
+	if (Event.Kind == EDashEvent::ZoneClosed)
+	{
+		Extra = Affected * OrderMoveS / Pairs;
+	}
+	else if (Event.Kind == EDashEvent::AmrFault)
+	{
+		const int32 Down = FMath::Min(Event.Amrs.Num(), Pairs - 1);
+		Extra = BaseLoad * Pairs / FMath::Max(1, Pairs - Down) - BaseLoad;
+	}
+	else
+	{
+		Extra = FMath::Min(Event.DelayS, Event.Count * OrderLoadS / Pairs);
+	}
+
+	// 로봇이 지금까지 움직인 빠르기 (지난 4시간). 이벤트와 상관없이 주차·선적으로 움직일 거리를 어림한다
+	double MetersPerS = 0.0;
+	if (Flow.IsReady() && T > Factory.StartTime)
+	{
+		const double From = FMath::Max(Factory.StartTime, T - 4.0 * 3600.0);
+		Twin::FYardTotals Recent;
+		Flow.Totals(From, T, Recent);
+		MetersPerS = Recent.RobotDistanceM / FMath::Max(600.0, T - From);
+	}
+	const double FirstDeparture = First >= 0 ? Sailing.Ships()[static_cast<size_t>(First)].Departure : T;
+
+	int32 Order = 0;
+	TSet<int32> Used;
+	for (int32 L = 0; L < DashLevels; ++L)
+	{
+		FDashJob& Job = Out.Jobs[L];
+		Job.JobId = FString::Printf(TEXT("%s-%d"), *Out.OrderId, L);
+		Job.Level = L;
+		Job.Status = EDashJob::Done;
+		Job.bSummary = true;
+		if (L > 0 && Event.Kind == EDashEvent::ZoneClosed)
+		{
+			Used.Reset();
+			Order = 0;
+			const std::string Lot = Closed.IsEmpty() ? std::string() : Slots[static_cast<size_t>(Closed[0])].Lot;
+			const TArray<int32> To = Destinations(Lot, Pick[L].Num() + (L >= 2 ? Incoming.Num() : 0), Used);
+			int32 Next = 0;
+			for (const int32 Slot : Pick[L])
+			{
+				if (!To.IsValidIndex(Next))
+				{
+					break;
+				}
+				FDashMove& Move = Job.Moves.AddDefaulted_GetRef();
+				Move.Order = ++Order;
+				Move.Vin = OrderUtf8(RecordAt(Slot).Vin);
+				Move.From = OrderUtf8(Slots[static_cast<size_t>(Slot)].Id);
+				Move.To = OrderUtf8(Slots[static_cast<size_t>(To[Next++])].Id);
+			}
+			for (int32 I = 0; L >= 2 && I < Incoming.Num() && To.IsValidIndex(Next); ++I)
+			{
+				FDashAssign& Assign = Job.Assignments.AddDefaulted_GetRef();
+				Assign.Vin = OrderUtf8(Incoming[I].Value->Vin);
+				Assign.Seq = OrderSeq(Factory, *Incoming[I].Value);
+				Assign.Slot = OrderUtf8(Slots[static_cast<size_t>(To[Next++])].Id);
+			}
+		}
+		FDashSummary& S = Job.Summary;
+		S.Moved = Job.Moves.Num() + Job.Assignments.Num();
+		const double Cover = Affected > 0 ? FMath::Min(1.0, static_cast<double>(S.Moved) / Affected) : 0.0;
+		const double Bonus = L == 3 ? (Pick[3].Num() - Pick[2].Num()) * 0.4 * OrderMoveS / Pairs : 0.0;     // 앞이 막힌 차를 미리 옮겨 줄어드는 시간
+		S.LoadTimeS = FMath::RoundToDouble(BaseLoad + Extra * (1.0 - Cover) - Bonus + S.Moved * OrderMoveS / Pairs * 0.15);
+		// 옮겨 세움과 순서 위반은 지금부터 늘어날 수 (실제값도 적용한 때부터 잰다)
+		S.Relocations = FMath::Max(0, FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.8) - (L == 3 ? (Pick[3].Num() - Pick[2].Num()) / 2 : 0));
+		S.OutOfOrder = FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.02);
+		S.Blocked = 0;
+		S.Departures = 1;
+		S.AmrWorkS = S.Moved * OrderMoveS;
+		// 모든 로봇이 base_s 부터 그 배를 다 실을 때까지 움직인 거리 (실제값과 같은 뜻)
+		S.AmrDistanceM = FMath::RoundToDouble(MetersPerS * (FMath::Max(FirstDeparture, T + S.LoadTimeS) - T) + S.Moved * OrderMoveM + S.Relocations * 120.0);
+		for (int32 I = 0; I < static_cast<int32>(Sailing.Ships().size()); ++I)
+		{
+			const Twin::FSailing& Plan = Sailing.Ships()[static_cast<size_t>(I)];
+			if (Plan.Departure <= T)
+			{
+				continue;
+			}
+			FDashShipEta& Eta = S.Ships.AddDefaulted_GetRef();
+			Eta.Ship = OrderUtf8(Plan.Ship);
+			Eta.PlannedS = Plan.Departure;
+			const double Late = I == First ? FMath::Max(0.0, T + S.LoadTimeS - Plan.Departure) : 0.0;
+			Eta.ExpectedS = Plan.Departure + FMath::RoundToDouble(Late);
+			Eta.bOnTime = Late <= 0.0;
+		}
+	}
+	// 추천: 두 배 모두 정시인 단계 가운데 재배치 차량이 가장 적은 것. 없으면 선적 시간이 가장 짧은 것
+	int32 Best = INDEX_NONE;
+	for (int32 L = 0; L < DashLevels; ++L)
+	{
+		bool bOnTime = true;
+		for (const FDashShipEta& Eta : Out.Jobs[L].Summary.Ships)
+		{
+			bOnTime &= Eta.bOnTime;
+		}
+		if (bOnTime && (Best == INDEX_NONE || Out.Jobs[L].Summary.Moved < Out.Jobs[Best].Summary.Moved))
+		{
+			Best = L;
+		}
+	}
+	if (Best != INDEX_NONE)
+	{
+		Out.Reason = Best == 0 ? TEXT("재배치하지 않아도 두 선박 모두 정시 출항이 가능합니다.") : TEXT("두 선박 모두 정시 출항이 가능한 대응안 중 재배치 차량이 가장 적습니다.");
+	}
+	else
+	{
+		Best = 0;
+		for (int32 L = 1; L < DashLevels; ++L)
+		{
+			Best = Out.Jobs[L].Summary.LoadTimeS < Out.Jobs[Best].Summary.LoadTimeS ? L : Best;
+		}
+		Out.Reason = TEXT("정시 출항이 가능한 대응안이 없어 선적 소요 시간이 가장 짧은 대응안을 권합니다.");
+	}
+	Out.Recommended = Best;
+	Out.Status = EDashOrder::Done;
+}
+
+void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Event)
+{
+	Order = FDashOrder();
+	Order.Status = EDashOrder::Sending;
+	Order.Event = Event;
+	Order.BaseS = Factory.GetSimTime();
+	Order.SentReal = FPlatformTime::Seconds();
+	for (int32 L = 0; L < DashLevels; ++L)
+	{
+		Order.Jobs[L].Level = L;
+	}
+	FactoryRef = &Factory;
+	IdempotencyKey = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphensLower);
+	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	if (Base.IsEmpty())
+	{
+		UseFake();
+		return;
+	}
+	SentBody = RequestJson(Factory, Event);
+	Busy = 0;
+	NextSend = 0.0;
+	Send();
+}
+
+void FDashClient::Send()
+{
+	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(OrderEndpoint(Base, TEXT("api/orders")));
+	Request->SetVerb(TEXT("POST"));
+	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json; charset=utf-8"));
+	Request->SetHeader(TEXT("Idempotency-Key"), IdempotencyKey);
+	Request->SetContentAsString(SentBody);
+	Request->SetTimeout(5.0f);
+	const TWeakPtr<FDashClient> Weak = AsShared();
+	Request->OnProcessRequestComplete().BindLambda([Weak](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
+	{
+		const TSharedPtr<FDashClient> Self = Weak.Pin();
+		if (!Self.IsValid() || Self->Order.Status != EDashOrder::Sending)
+		{
+			return;
+		}
+		Self->bWaiting = false;
+		const int32 Code = Response.IsValid() ? Response->GetResponseCode() : 0;
+		if (!bOk || Code == 0 || Code == 404 || Code >= 500)
+		{
+			UE_LOG(LogTitanic, Display, TEXT("서버에 닿지 않아 가짜 응답을 씁니다 (응답 %d)"), Code);
+			Self->UseFake();
+			return;
+		}
+		if (Code == 429 && Self->Busy + 1 < BusyTries)
+		{
+			// QUEUE_FULL: 서버의 계산 줄이 찼다. 잠시 뒤 같은 키로 다시 보낸다
+			++Self->Busy;
+			const FString After = Response->GetHeader(TEXT("Retry-After"));
+			const double Wait = After.IsNumeric() ? FMath::Clamp(FCString::Atod(*After), 1.0, 30.0) : BusyWait;
+			Self->NextSend = FPlatformTime::Seconds() + Wait;
+			Self->Order.Error = FString::Printf(TEXT("서버가 바쁩니다. 잠시 후 다시 보냅니다 (%d/%d)"), Self->Busy, BusyTries - 1);
+			UE_LOG(LogTitanic, Display, TEXT("429 QUEUE_FULL: %.0f초 뒤 다시 보냅니다 (%d/%d)"), Wait, Self->Busy, BusyTries - 1);
+			return;
+		}
+		if (Code != 200 && Code != 202)
+		{
+			// 400, 409, 429: 오류 본문의 message 를 그대로 보인다
+			TSharedPtr<FJsonObject> Error;
+			FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Error);
+			Self->Order.Status = EDashOrder::Failed;
+			Self->Order.Error = Error.IsValid() ? Error->GetStringField(TEXT("message")) : FString::Printf(TEXT("요청이 거절되었습니다 (%d)"), Code);
+			return;
+		}
+		Self->Order.Status = EDashOrder::Running;
+		Self->Order.Error.Reset();
+		Self->Parse(Response->GetContentAsString());
+		Self->NextPoll = FPlatformTime::Seconds() + PollInterval;
+	});
+	bWaiting = true;
+	Request->ProcessRequest();
+}
+
+void FDashClient::UseFake()
+{
+	const ATwinFactory* Factory = FactoryRef.Get();
+	if (!Factory)
+	{
+		Order.Status = EDashOrder::Failed;
+		Order.Error = TEXT("시뮬레이션이 없습니다");
+		return;
+	}
+	const double Sent = Order.SentReal;
+	const FDashEventInput Event = Order.Event;
+	Order = FDashOrder();
+	FakeOrder(*Factory, Event, Order);
+	Order.SentReal = Sent;
+	Order.ElapsedS = FPlatformTime::Seconds() - Sent;
+}
+
+void FDashClient::Tick(double RealTime)
+{
+	if (Order.Status == EDashOrder::Sending && !bWaiting && NextSend > 0.0 && RealTime >= NextSend)
+	{
+		NextSend = 0.0;
+		Send();
+		return;
+	}
+	if (Order.Status != EDashOrder::Running)
+	{
+		return;
+	}
+	if (RealTime - Order.SentReal > TimeLimit)
+	{
+		// 제한 시간: 끝나지 않은 단계를 실패로
+		for (FDashJob& Job : Order.Jobs)
+		{
+			if (Job.Status == EDashJob::Queued || Job.Status == EDashJob::Running)
+			{
+				Job.Status = EDashJob::Failed;
+				Job.Failure = TEXT("TIMEOUT");
+			}
+		}
+		Order.Status = EDashOrder::Done;
+		Order.ElapsedS = RealTime - Order.SentReal;
+		return;
+	}
+	if (!bWaiting && RealTime >= NextPoll)
+	{
+		Poll();
+	}
+}
+
+void FDashClient::Poll()
+{
+	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(OrderEndpoint(Base, TEXT("api/orders/") + Order.OrderId));
+	Request->SetVerb(TEXT("GET"));
+	Request->SetTimeout(5.0f);
+	const TWeakPtr<FDashClient> Weak = AsShared();
+	Request->OnProcessRequestComplete().BindLambda([Weak](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
+	{
+		const TSharedPtr<FDashClient> Self = Weak.Pin();
+		if (!Self.IsValid())
+		{
+			return;
+		}
+		Self->bWaiting = false;
+		Self->NextPoll = FPlatformTime::Seconds() + PollInterval;
+		if (bOk && Response.IsValid() && Response->GetResponseCode() == 200 && Self->Order.Status == EDashOrder::Running)
+		{
+			Self->Parse(Response->GetContentAsString());
+		}
+	});
+	bWaiting = true;
+	Request->ProcessRequest();
+}
+
+void FDashClient::Parse(const FString& Body)
+{
+	TSharedPtr<FJsonObject> Root;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Body), Root) || !Root.IsValid())
+	{
+		return;
+	}
+	Root->TryGetStringField(TEXT("order_id"), Order.OrderId);
+	const auto Number = [](const TSharedPtr<FJsonObject>& O, const TCHAR* Name) { double V = 0.0; O->TryGetNumberField(Name, V); return V; };
+	const TArray<TSharedPtr<FJsonValue>>* Jobs = nullptr;
+	if (Root->TryGetArrayField(TEXT("jobs"), Jobs))
+	{
+		for (const TSharedPtr<FJsonValue>& Value : *Jobs)
+		{
+			const TSharedPtr<FJsonObject> J = Value->AsObject();
+			const int32 L = J.IsValid() ? LevelOf(J->GetStringField(TEXT("level"))) : INDEX_NONE;
+			if (L == INDEX_NONE)
+			{
+				continue;
+			}
+			FDashJob& Job = Order.Jobs[L];
+			Job.Level = L;
+			J->TryGetStringField(TEXT("job_id"), Job.JobId);
+			FString Status;
+			J->TryGetStringField(TEXT("status"), Status);
+			Job.Status = Status == TEXT("DONE") ? EDashJob::Done : Status == TEXT("FAILED") ? EDashJob::Failed : Status == TEXT("RUNNING") ? EDashJob::Running : EDashJob::Queued;
+			J->TryGetStringField(TEXT("failure_reason"), Job.Failure);
+			const TSharedPtr<FJsonObject>* Summary = nullptr;
+			if (J->TryGetObjectField(TEXT("summary"), Summary))
+			{
+				const TSharedPtr<FJsonObject>& S = *Summary;
+				FDashSummary& Out = Job.Summary;
+				Job.bSummary = true;
+				Out.Relocations = static_cast<int32>(Number(S, TEXT("relocations")));
+				Out.OutOfOrder = static_cast<int32>(Number(S, TEXT("out_of_order")));
+				Out.Blocked = static_cast<int32>(Number(S, TEXT("blocked")));
+				Out.LoadTimeS = Number(S, TEXT("load_time_s"));
+				Out.ExitWaitAvgS = Number(S, TEXT("exit_wait_avg_s"));
+				Out.ExitWaitMaxS = Number(S, TEXT("exit_wait_max_s"));
+				Out.Departures = static_cast<int32>(Number(S, TEXT("departures")));
+				Out.Moved = static_cast<int32>(Number(S, TEXT("moved")));
+				Out.AmrWorkS = Number(S, TEXT("amr_work_s"));
+				Out.AmrDistanceM = Number(S, TEXT("amr_distance_m"));
+				Out.Ships.Reset();
+				const TArray<TSharedPtr<FJsonValue>>* Ships = nullptr;
+				if (S->TryGetArrayField(TEXT("ships"), Ships))
+				{
+					for (const TSharedPtr<FJsonValue>& ShipValue : *Ships)
+					{
+						const TSharedPtr<FJsonObject> Ship = ShipValue->AsObject();
+						FDashShipEta& Eta = Out.Ships.AddDefaulted_GetRef();
+						Ship->TryGetStringField(TEXT("ship"), Eta.Ship);
+						Eta.PlannedS = Number(Ship, TEXT("planned_s"));
+						Eta.ExpectedS = Number(Ship, TEXT("expected_s"));
+						Ship->TryGetBoolField(TEXT("on_time"), Eta.bOnTime);
+					}
+				}
+			}
+			const TArray<TSharedPtr<FJsonValue>>* Moves = nullptr;
+			if (J->TryGetArrayField(TEXT("moves"), Moves))
+			{
+				Job.Moves.Reset();
+				for (const TSharedPtr<FJsonValue>& MoveValue : *Moves)
+				{
+					const TSharedPtr<FJsonObject> M = MoveValue->AsObject();
+					FDashMove& Move = Job.Moves.AddDefaulted_GetRef();
+					Move.Order = static_cast<int32>(Number(M, TEXT("order")));
+					M->TryGetStringField(TEXT("vin"), Move.Vin);
+					M->TryGetStringField(TEXT("from_slot"), Move.From);
+					M->TryGetStringField(TEXT("to_slot"), Move.To);
+				}
+				Job.Moves.Sort([](const FDashMove& A, const FDashMove& B) { return A.Order < B.Order; });
+			}
+			const TArray<TSharedPtr<FJsonValue>>* Assigns = nullptr;
+			if (J->TryGetArrayField(TEXT("assignments"), Assigns))
+			{
+				Job.Assignments.Reset();
+				for (const TSharedPtr<FJsonValue>& AssignValue : *Assigns)
+				{
+					const TSharedPtr<FJsonObject> A = AssignValue->AsObject();
+					FDashAssign& Assign = Job.Assignments.AddDefaulted_GetRef();
+					A->TryGetStringField(TEXT("vin"), Assign.Vin);
+					double Seq = -1.0;
+					A->TryGetNumberField(TEXT("seq"), Seq);
+					Assign.Seq = static_cast<int64>(Seq);
+					A->TryGetStringField(TEXT("slot"), Assign.Slot);
+				}
+			}
+		}
+	}
+	const TSharedPtr<FJsonObject>* Rec = nullptr;
+	if (Root->TryGetObjectField(TEXT("recommendation"), Rec) && Rec->IsValid())
+	{
+		Order.Recommended = LevelOf((*Rec)->GetStringField(TEXT("level")));
+		(*Rec)->TryGetStringField(TEXT("reason"), Order.Reason);
+	}
+	FString Status;
+	Root->TryGetStringField(TEXT("status"), Status);
+	bool bAllEnded = true;
+	for (const FDashJob& Job : Order.Jobs)
+	{
+		bAllEnded &= Job.Status == EDashJob::Done || Job.Status == EDashJob::Failed;
+	}
+	if (Status == TEXT("DONE") || (bAllEnded && Order.Recommended != INDEX_NONE))
+	{
+		Order.Status = EDashOrder::Done;
+		Order.ElapsedS = FPlatformTime::Seconds() - Order.SentReal;
+	}
+}
+
+void FDashClient::Retry(int32 Level)
+{
+	if (Level < 0 || Level >= DashLevels || Order.Jobs[Level].Status != EDashJob::Failed)
+	{
+		return;
+	}
+	if (Order.bFake)
+	{
+		// 가짜 응답은 처음부터 다시 만든다
+		if (const ATwinFactory* Factory = FactoryRef.Get())
+		{
+			FDashOrder Fresh;
+			FakeOrder(*Factory, Order.Event, Fresh);
+			Order.Jobs[Level] = Fresh.Jobs[Level];
+		}
+		return;
+	}
+	FDashJob& Job = Order.Jobs[Level];
+	Job.Status = EDashJob::Queued;
+	Job.Failure.Reset();
+	Order.Status = EDashOrder::Running;
+	Order.SentReal = FPlatformTime::Seconds();
+	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(OrderEndpoint(Base, FString::Printf(TEXT("api/orders/%s/jobs/%s/attempts"), *Order.OrderId, *Job.JobId)));
+	Request->SetVerb(TEXT("POST"));
+	Request->SetTimeout(5.0f);
+	Request->ProcessRequest();
+	NextPoll = FPlatformTime::Seconds() + PollInterval;
+}
+
+FDashImpact FDashClient::Impact(const ATwinFactory& Factory, const FDashEventInput& Event)
+{
+	FDashImpact Out;
+	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
+	const Twin::FYardFlow& Flow = Factory.GetYardFlow();
+	const Twin::FSailingPlan& Sailing = Factory.GetSailingPlan();
+	const double T = Factory.GetSimTime();
+	const int Next = Sailing.Next(T);
+	const std::string ShipId = Next >= 0 ? Sailing.Ships()[static_cast<size_t>(Next)].Ship : std::string();
+	if (Next >= 0)
+	{
+		Out.Ship = OrderUtf8(ShipId);
+		Out.ToDeparture = Sailing.Ships()[static_cast<size_t>(Next)].Departure - T;
+	}
+	for (int32 I = 0; Flow.IsReady() && I < Flow.NumSources(); ++I)
+	{
+		Out.Factories.Add(OrderUtf8(Flow.Source(I).Id));
+	}
+	const auto OnShip = [&ShipId](const Twin::FVehicleRecord& R) { return !ShipId.empty() && (R.Ship.empty() ? R.PlanShip : R.Ship) == ShipId; };
+	switch (Event.Kind)
+	{
+	case EDashEvent::ZoneClosed:
+	{
+		const TArray<int32> Closed = ClosedSlots(Factory, Event);
+		const TSet<int32> Set(Closed);
+		Out.Slots = Closed.Num();
+		for (const int32 Slot : Closed)
+		{
+			const int64 V = Log.Slots()[static_cast<size_t>(Slot)].Vehicle;
+			if (V >= 0)
+			{
+				++Out.Parked;
+				Out.ShipCars += OnShip(Log.Vehicles()[static_cast<size_t>(V)]) ? 1 : 0;
+			}
+		}
+		for (const Twin::FYardTarget& Target : Factory.GetYardFrame().Targets)
+		{
+			if (Set.Contains(Target.Slot))
+			{
+				++Out.Incoming;
+				const Twin::FVehicleRecord* R = Factory.GetRecord(Target.Sequence);
+				Out.ShipCars += R && OnShip(*R) ? 1 : 0;
+			}
+		}
+		break;
+	}
+	case EDashEvent::AmrFault:
+	{
+		// 고른 AMR 의 인계 구역 (AMR-B17 → B)
+		Out.Hub = Event.Amrs.IsEmpty() ? FString(TEXT("B")) : Event.Amrs[0].Mid(4, 1);
+		Out.HubRobots = Flow.IsReady() ? OrderHubPairs(Flow, Out.Hub) : 0;
+		int32 Down = 0;
+		for (const FString& Amr : Event.Amrs)
+		{
+			Down += Amr.Mid(4, 1) == Out.Hub ? 1 : 0;
+		}
+		Out.HubLeft = FMath::Max(0, Out.HubRobots - Down);
+		break;
+	}
+	default:
+	{
+		const std::string Source = TCHAR_TO_UTF8(*Event.Factory);
+		for (const Twin::FVehicleRecord& R : Log.Vehicles())
+		{
+			if (R.State == Twin::EVehicleState::OnLine && R.Factory == Source)
+			{
+				++Out.FactoryCars;
+				Out.ShipCars += OnShip(R) ? 1 : 0;
+			}
+		}
+		break;
+	}
+	}
+	return Out;
+}

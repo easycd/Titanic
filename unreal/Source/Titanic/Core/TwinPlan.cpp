@@ -165,7 +165,7 @@ bool FProductionPlan::Parse(const std::string& Csv, std::string& Error)
 		return false;
 	}
 	const int CVin = Table.Column("vin"), CModel = Table.Column("model"), CColor = Table.Column("color"), CShip = Table.Column("ship");
-	const int CSeq = Table.Column("seq"), CFactory = Table.Column("factory");
+	const int CSeq = Table.Column("seq"), CFactory = Table.Column("factory"), COff = Table.Column("plan_off_s");
 	std::vector<std::pair<long long, FPlanRow>> Sorted;
 	for (size_t R = 0; R < Table.Rows.size(); ++R)
 	{
@@ -187,6 +187,8 @@ bool FProductionPlan::Parse(const std::string& Csv, std::string& Error)
 			Error = "생산계획서 " + std::to_string(R + 2) + "번째 줄: VIN 이 규격에 맞지 않는다 '" + Row.Vin + "'";
 			return false;
 		}
+		const std::string& Off = Table.Cell(R, COff);
+		Row.OffS = Off.empty() ? -1.0 : std::atof(Off.c_str());
 		const std::string& Seq = Table.Cell(R, CSeq);
 		Row.Seq = Seq.empty() ? static_cast<long long>(R) + 1 : std::atoll(Seq.c_str());
 		Sorted.emplace_back(Row.Seq, std::move(Row));
@@ -194,7 +196,10 @@ bool FProductionPlan::Parse(const std::string& Csv, std::string& Error)
 	std::stable_sort(Sorted.begin(), Sorted.end(), [](const std::pair<long long, FPlanRow>& A, const std::pair<long long, FPlanRow>& B) { return A.first < B.first; });
 	for (std::pair<long long, FPlanRow>& Pair : Sorted)
 	{
-		ByFactory[Pair.second.Factory].push_back(static_cast<int>(RowList.size()));
+		std::vector<int>& Mine = ByFactory[Pair.second.Factory];
+		Pair.second.Nth = static_cast<long long>(Mine.size());
+		Mine.push_back(static_cast<int>(RowList.size()));
+		BySeq.emplace(Pair.second.Seq, static_cast<int>(RowList.size()));
 		RowList.push_back(std::move(Pair.second));
 	}
 	if (RowList.empty())
@@ -202,7 +207,27 @@ bool FProductionPlan::Parse(const std::string& Csv, std::string& Error)
 		Error = "생산계획서에 차량이 없다";
 		return false;
 	}
+	// 같은 공장의 차는 줄 순서대로 나오므로 나오는 시각이 거꾸로 가지 않게 한다
+	for (std::pair<const std::string, std::vector<int>>& Factory : ByFactory)
+	{
+		double Last = -1.0;
+		for (const int Index : Factory.second)
+		{
+			FPlanRow& Row = RowList[static_cast<size_t>(Index)];
+			if (Row.OffS >= 0.0)
+			{
+				Row.OffS = std::max(Row.OffS, Last);
+				Last = Row.OffS;
+			}
+		}
+	}
 	return true;
+}
+
+const FPlanRow* FProductionPlan::FindSeq(long long Seq) const
+{
+	const std::unordered_map<long long, int>::const_iterator It = BySeq.find(Seq);
+	return It == BySeq.end() ? nullptr : &RowList[static_cast<size_t>(It->second)];
 }
 
 size_t FProductionPlan::Size(const std::string& Factory) const

@@ -7,7 +7,7 @@ namespace Twin
 {
 namespace
 {
-const double Pi = 3.14159265358979323846;
+const double LogPi = 3.14159265358979323846;
 const double EarthRadius = 6378137.0;
 
 // VIN 글자의 값. 쓸 수 없는 글자(I, O, Q 등)는 -1
@@ -142,7 +142,7 @@ bool FVehicleLog::LoadYard(const JValue& Yard)
 	{
 		const JValue& Zone = Zones[Z];
 		const double Yaw = Zone["yaw"].AsNum() + 90.0;      // 차는 띠를 가로질러 선다
-		const double Dx = std::cos(Yaw * Pi / 180.0) * Pitch, Dy = std::sin(Yaw * Pi / 180.0) * Pitch;
+		const double Dx = std::cos(Yaw * LogPi / 180.0) * Pitch, Dy = std::sin(Yaw * LogPi / 180.0) * Pitch;
 		const JValue& Bands = Zone["bands"];
 		for (size_t B = 0; B < Bands.Size(); ++B)
 		{
@@ -368,10 +368,10 @@ int FVehicleLog::NextFreeSlot(int From) const
 void FVehicleLog::LatLon(double X, double Y, double& Lat, double& Lon) const
 {
 	// +X 가 방위각 Azimuth, +Y 가 그 왼쪽인 공장 좌표를 위경도로 (Tools/geo/build.py 와 같은 식)
-	const double A = Azimuth * Pi / 180.0;
+	const double A = Azimuth * LogPi / 180.0;
 	const double East = X * std::sin(A) - Y * std::cos(A), North = X * std::cos(A) + Y * std::sin(A);
-	Lat = Lat0 + North / EarthRadius * 180.0 / Pi;
-	Lon = Lon0 + East / (EarthRadius * std::cos(Lat0 * Pi / 180.0)) * 180.0 / Pi;
+	Lat = Lat0 + North / EarthRadius * 180.0 / LogPi;
+	Lon = Lon0 + East / (EarthRadius * std::cos(Lat0 * LogPi / 180.0)) * 180.0 / LogPi;
 }
 
 std::string FVehicleLog::VehiclesCsv() const

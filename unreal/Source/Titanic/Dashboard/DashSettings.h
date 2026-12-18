@@ -21,4 +21,9 @@ public:
 
 	UPROPERTY(config, EditAnywhere, Category = "Scenario")
 	FString ScenarioName = TEXT("기본 운영");
+
+	// 시작 상태 파일 (api.md 의 yard 모양 JSON). 상대 경로는 Content/Data 기준. 비어 있거나 파일이 없으면 빈 야적장으로 시작한다.
+	// 콘솔: Titanic.StartState <경로 | off>
+	UPROPERTY(config, EditAnywhere, Category = "Scenario")
+	FString StartState;
 };

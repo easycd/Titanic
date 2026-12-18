@@ -69,7 +69,7 @@ TSharedRef<SWidget> Button(const TAttribute<FText>& Label, TFunction<void()> OnC
 	float Px = 13.0f, FMargin Pad = FMargin(14.0f, 7.0f));
 // 글자 대신 위젯을 얹는 버튼
 TSharedRef<SWidget> Button(const TSharedRef<SWidget>& Content, TFunction<void()> OnClick, const TAttribute<bool>& bOn = false, EButton Kind = EButton::Normal,
-	FMargin Pad = FMargin(14.0f, 7.0f));
+	FMargin Pad = FMargin(14.0f, 7.0f), EHorizontalAlignment Align = HAlign_Center);
 
 // 배경 없이 왼쪽에 강조색 세로선 3px 을 그은 패널
 TSharedRef<SWidget> Panel(const TSharedRef<SWidget>& Content, FMargin Pad = FMargin(14.0f, 4.0f, 14.0f, 4.0f));

@@ -2,14 +2,18 @@
 
 #include "Containers/Ticker.h"
 #include "Dashboard/DashCanvas.h"
+#include "Dashboard/DashCompare.h"
+#include "Dashboard/DashMap.h"
 #include "Dashboard/DashModel.h"
 #include "Dashboard/DashPanels.h"
+#include "Dashboard/DashResult.h"
 #include "Dashboard/DashSettings.h"
 #include "Dashboard/DashTheme.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Titanic.h"
 #include "TwinFactory.h"
@@ -84,6 +88,8 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 {
 	Hud = InHud;
 	Model = MakeShared<FDashModel>();
+	Client = MakeShared<FDashClient>();
+	Run = MakeShared<FDashRun>();
 	SetVisibility(EVisibility::SelfHitTestInvisible);
 
 	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
@@ -104,6 +110,14 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 		+ SOverlay::Slot()[BuildPlayPanels()]
 		+ SOverlay::Slot()
 		[
+			SNew(SBox).Visibility(ModeIs({EDashMode::Map}))[DashMap::Build(Weak)]
+		]
+		+ SOverlay::Slot()
+		[
+			SNew(SBox).Visibility(ModeIs({EDashMode::Compare}))[DashCompare::Compare(Weak)]
+		]
+		+ SOverlay::Slot()
+		[
 			// 입력 창과 결과 요약이 떠 있는 동안 3D 를 어둡게
 			SNew(SBorder)
 			.BorderImage(WhiteBrush())
@@ -113,6 +127,14 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 				const TSharedPtr<STwinDashboard> Self = Weak.Pin();
 				return Self.IsValid() && (Self->GetMode() == EDashMode::EventInput || Self->GetMode() == EDashMode::Summary) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
 			})
+		]
+		+ SOverlay::Slot()
+		[
+			SNew(SBox).Visibility(ModeIs({EDashMode::EventInput}))[DashCompare::EventInput(Weak)]
+		]
+		+ SOverlay::Slot()
+		[
+			SNew(SBox).Visibility(ModeIs({EDashMode::Summary}))[DashResult::Build(Weak)]
 		]
 		+ SOverlay::Slot()
 		[
@@ -142,6 +164,116 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 	{
 		Model->Refresh(Owner->GetWorld(), CurrentTime);
 	}
+	Client->Tick(FPlatformTime::Seconds());
+	if (Mode == EDashMode::EventInput && CurrentTime - ImpactRead > 0.25)
+	{
+		ImpactRead = CurrentTime;
+		if (const ATwinFactory* F = Factory())
+		{
+			Impact = FDashClient::Impact(*F, Draft);
+		}
+	}
+	const FDashOrder& Order = Client->Get();
+	if (Mode == EDashMode::Compare && PreviewLevel == INDEX_NONE && Order.Status == EDashOrder::Done)
+	{
+		PreviewLevel = Order.Recommended != INDEX_NONE ? Order.Recommended : 0;
+	}
+
+	// 적용한 대응안의 측정. 처음으로 돌아가면 (기록 번호가 바뀌면) 측정과 이벤트 목록을 버린다
+	if (Run->bActive)
+	{
+		if (ATwinFactory* F = Factory())
+		{
+			if (F->GetRecordingStamp() != Run->Stamp)
+			{
+				ResetRun();
+				Model->ClearEvents();
+				if (Mode == EDashMode::Summary)
+				{
+					SetMode(EDashMode::Play);
+				}
+			}
+			else if (DashResult::Tick(*F, *Run))
+			{
+				FinishRun(false);
+			}
+		}
+	}
+}
+
+void STwinDashboard::ResetRun()
+{
+	Run = MakeShared<FDashRun>();                          // 보내는 중인 요청은 옛것을 붙잡고 끝난다
+}
+
+void STwinDashboard::FinishRun(bool bPartial)
+{
+	ATwinFactory* F = Factory();
+	if (!F || !Run->bActive)
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("적용한 대응안이 없어 결과를 잴 수 없습니다."));
+		return;
+	}
+	if (!Run->bDone)
+	{
+		DashResult::Measure(*F, *Run);
+		Run->bDone = true;
+		Run->bPartial = bPartial;
+	}
+	if (Run->Save == EDashSave::None)
+	{
+		DashResult::Send(Run.ToSharedRef());
+	}
+	F->bPaused = true;
+	SetMode(EDashMode::Summary);
+	UE_LOG(LogTitanic, Display, TEXT("결과 요약: %s, 측정 %.0f ~ %.0f s%s"), LevelCode(Run->Level), Run->T0, Run->TEnd, Run->bPartial ? TEXT(" (중간 측정)") : TEXT(""));
+}
+
+bool STwinDashboard::ExportResult(FString* OutPath)
+{
+	FString Path;
+	if (!Run->bDone || !DashResult::ExportCsv(*Run, Path))
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("결과 CSV 를 쓰지 못했습니다."));
+		return false;
+	}
+	UE_LOG(LogTitanic, Display, TEXT("결과 CSV 를 저장했습니다: %s"), *Path);
+	if (OutPath)
+	{
+		*OutPath = Path;
+	}
+	return true;
+}
+
+void STwinDashboard::Rerun()
+{
+	ATwinFactory* F = Factory();
+	if (!F || !Run->bActive)
+	{
+		return;
+	}
+	const double Base = Run->T0;
+	ResetRun();
+	Model->ClearEvents();
+	F->SeekTo(Base);                                       // 처음부터 다시 쌓아 그 시각으로. 적용했던 이벤트는 사라진다
+	F->bPaused = true;
+	PreviewLevel = INDEX_NONE;
+	SetMode(Client->Get().Status == EDashOrder::Done ? EDashMode::Compare : EDashMode::EventInput);
+	UE_LOG(LogTitanic, Display, TEXT("다시 실행: %.0f s 로 돌아가 대응안 비교를 다시 엽니다."), F->GetSimTime());
+}
+
+void STwinDashboard::NewScenario()
+{
+	ResetRun();
+	Model->ClearEvents();
+	Client->Clear();
+	PreviewLevel = INDEX_NONE;
+	if (ATwinFactory* F = Factory())
+	{
+		F->Restart();
+		F->bPaused = false;
+	}
+	SetMode(EDashMode::Play);
 }
 
 void STwinDashboard::Refresh()
@@ -155,6 +287,13 @@ void STwinDashboard::Refresh()
 void STwinDashboard::SetMode(EDashMode InMode)
 {
 	Mode = InMode;
+	if (Mode == EDashMode::Map && !Snap().Zones.IsValidIndex(MapZone))
+	{
+		// 카메라가 보는 구역, 없으면 가장 큰 주차장의 첫 구역
+		const FDashSnapshot& S = Snap();
+		MapZone = S.Zones.IsValidIndex(S.FocusZone) ? S.FocusZone : S.Zones.IndexOfByPredicate([](const FDashZone& Z) { return Z.Id == TEXT("B1"); });
+	}
+	SyncView();
 }
 
 void STwinDashboard::ToggleMap()
@@ -164,14 +303,156 @@ void STwinDashboard::ToggleMap()
 
 void STwinDashboard::OpenMap(int32 Zone)
 {
+	if (Zone != MapZone)
+	{
+		MapSlot = INDEX_NONE;
+	}
 	MapZone = Zone;
 	SetMode(EDashMode::Map);
+}
+
+void STwinDashboard::SelectSlot(int32 Slot)
+{
+	MapSlot = Slot;
+	SyncView();
+}
+
+void STwinDashboard::SyncView()
+{
+	Model->SetView(Mode == EDashMode::Map ? MapZone : INDEX_NONE, MapSlot);
+	Refresh();
+}
+
+bool STwinDashboard::FindVin(const FString& Tail)
+{
+	const FString Want = Tail.TrimStartAndEnd().ToUpper();
+	if (Want.IsEmpty())
+	{
+		return false;
+	}
+	for (const TPair<int32, FDashCell>& Cell : Snap().View.Cells)
+	{
+		if (Cell.Value.Vin.EndsWith(Want))
+		{
+			SelectSlot(Cell.Key);
+			if (RevealSlot)
+			{
+				RevealSlot(Cell.Key);
+			}
+			return true;
+		}
+	}
+	return false;
 }
 
 void STwinDashboard::OpenEventInput(int32 Kind)
 {
 	EventKind = Kind;
-	UE_LOG(LogTitanic, Display, TEXT("이벤트 입력 (종류 %d) 은 4단계에서 붙인다"), Kind);
+	ATwinFactory* F = Factory();
+	if (Mode != EDashMode::EventInput && Mode != EDashMode::Compare)
+	{
+		bWasPaused = F && F->bPaused;
+	}
+	if (F)
+	{
+		F->bPaused = true;                                 // 기준 시각에서 멈춘다
+	}
+	Draft.Kind = static_cast<EDashEvent>(FMath::Clamp(Kind, 0, 2));
+	Draft.StartS = (F ? F->GetSimTime() : 0.0) + Draft.LeadS;
+	if (Draft.Kind == EDashEvent::AmrFault && Draft.Amrs.IsEmpty() && !Snap().Robots.IsEmpty())
+	{
+		Draft.Amrs.Add(Snap().Robots[0].Id);
+	}
+	SetMode(EDashMode::EventInput);
+}
+
+void STwinDashboard::CancelEvent()
+{
+	if (ATwinFactory* F = Factory())
+	{
+		F->bPaused = bWasPaused;
+	}
+	Client->Clear();
+	PreviewLevel = INDEX_NONE;
+	SetMode(EDashMode::Play);
+}
+
+void STwinDashboard::RequestOrder()
+{
+	const ATwinFactory* F = Factory();
+	if (!F)
+	{
+		return;
+	}
+	Draft.StartS = F->GetSimTime() + Draft.LeadS;
+	PreviewLevel = INDEX_NONE;
+	Client->Submit(*F, Draft);
+	SetMode(EDashMode::Compare);
+}
+
+void STwinDashboard::EditEvent()
+{
+	OpenEventInput(static_cast<int32>(Draft.Kind));
+}
+
+void STwinDashboard::Preview(int32 Level)
+{
+	PreviewLevel = Level;
+}
+
+void STwinDashboard::Retry(int32 Level)
+{
+	Client->Retry(Level);
+}
+
+void STwinDashboard::Apply(int32 Level)
+{
+	const FDashOrder& Order = Client->Get();
+	const FDashEventInput& E = Order.Event;
+	FDashEvent Event;
+	Event.Kind = E.Kind;
+	Event.T = E.StartS;
+	Event.End = E.Kind == EDashEvent::DeliveryDelay ? E.StartS + E.DelayS : E.DurationS < 0.0 ? -1.0 : E.StartS + E.DurationS;
+	switch (E.Kind)
+	{
+	case EDashEvent::ZoneClosed:
+		Event.Target = E.Amount >= 1.0f ? FString::Printf(TEXT("%s 구역 전체"), *E.Zone) : FString::Printf(TEXT("%s 구역 %d%%"), *E.Zone, FMath::RoundToInt32(E.Amount * 100.0f));
+		break;
+	case EDashEvent::AmrFault:
+		Event.Target = E.Amrs.Num() > 1 ? FString::Printf(TEXT("%s 외 %d대"), *E.Amrs[0], E.Amrs.Num() - 1) : E.Amrs.Num() == 1 ? E.Amrs[0] : FString();
+		break;
+	default:
+		Event.Target = FString::Printf(TEXT("%s %d대 · %s 지연"), *E.Factory, E.Count, *Duration(E.DelayS));
+		Event.Count = E.Count;
+		break;
+	}
+	Event.Target += FString::Printf(TEXT(" · %s 적용"), LevelName(Level));
+	Model->AddEvent(Event);
+	if (ATwinFactory* F = Factory())
+	{
+		DashResult::Begin(*F, Order, Level, *Run);
+	}
+	UE_LOG(LogTitanic, Display, TEXT("대응안 적용: %s (%s), 재배치 %d대, 칸 배정 %d대"), LevelName(Level), LevelCode(Level),
+		Level >= 0 && Level < DashLevels ? Order.Jobs[Level].Moves.Num() : 0, Level >= 0 && Level < DashLevels ? Order.Jobs[Level].Assignments.Num() : 0);
+	if (ATwinFactory* F = Factory())
+	{
+		F->bPaused = false;
+	}
+	PreviewLevel = INDEX_NONE;
+	SetMode(EDashMode::Play);
+}
+
+bool STwinDashboard::SaveRequest(FString& Path, const FString& Name) const
+{
+	const ATwinFactory* F = Factory();
+	if (!F)
+	{
+		return false;
+	}
+	FDashEventInput Event = Draft;
+	Event.StartS = F->GetSimTime() + Event.LeadS;
+	Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard"), Name.IsEmpty() ? FString(TEXT("order_request.json")) : FString::Printf(TEXT("order_request_%s.json"), *Name)));
+	return FFileHelper::SaveStringToFile(FDashClient::RequestJson(*F, Event), *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
 bool STwinDashboard::Project(const FVector& World, const FGeometry& Geometry, FVector2f& Out) const
@@ -627,7 +908,7 @@ struct FDashScript
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 	TEXT("Titanic.Dashboard"),
-	TEXT("대시보드. show | hide | toggle | map | play | run <명령; wait 초; shot 이름; quit>"),
+	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | dump | finish | summary | export | rerun | new | play | run <명령; wait 초; shot 이름; quit>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
@@ -664,7 +945,108 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 		}
 		else if (Verb == TEXT("map"))
 		{
-			Dashboard->SetMode(EDashMode::Map);
+			// map [구역] [VIN 끝자리]
+			const FDashSnapshot& S = Dashboard->Snap();
+			const int32 Zone = Args.Num() > 1 ? S.Zones.IndexOfByPredicate([&Args](const FDashZone& Z) { return Z.Id == Args[1].ToUpper(); }) : INDEX_NONE;
+			if (Zone != INDEX_NONE)
+			{
+				Dashboard->OpenMap(Zone);
+			}
+			else
+			{
+				Dashboard->SetMode(EDashMode::Map);
+			}
+			if (Args.Num() > 2)
+			{
+				Dashboard->FindVin(Args[2]);
+			}
+		}
+		else if (Verb == TEXT("find") && Args.Num() > 1)
+		{
+			Dashboard->FindVin(Args[1]);
+		}
+		else if (Verb == TEXT("event"))
+		{
+			// event zone A4 [비율] [시간] | event amr AMR-B17 [AMR-B18 ...] | event delay F2 [대수] [지연 시간]. 시작은 lead <시간 뒤>
+			const FString Kind = Args.Num() > 1 ? Args[1].ToLower() : FString(TEXT("zone"));
+			FDashEventInput& D = Dashboard->Draft;
+			if (Kind == TEXT("amr"))
+			{
+				D.Amrs.Reset();
+				for (int32 I = 2; I < Args.Num(); ++I)
+				{
+					D.Amrs.Add(Args[I].ToUpper());
+				}
+				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::AmrFault));
+			}
+			else if (Kind == TEXT("delay"))
+			{
+				D.Factory = Args.Num() > 2 ? Args[2].ToUpper() : D.Factory;
+				D.Count = Args.Num() > 3 ? FCString::Atoi(*Args[3]) : D.Count;
+				D.DelayS = Args.Num() > 4 ? FCString::Atof(*Args[4]) * 3600.0 : D.DelayS;
+				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::DeliveryDelay));
+			}
+			else
+			{
+				D.Zone = Args.Num() > 2 ? Args[2].ToUpper() : D.Zone;
+				D.Amount = Args.Num() > 3 ? FCString::Atof(*Args[3]) : D.Amount;
+				D.DurationS = Args.Num() > 4 ? FCString::Atof(*Args[4]) * 3600.0 : D.DurationS;
+				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::ZoneClosed));
+			}
+		}
+		else if (Verb == TEXT("lead"))
+		{
+			// lead 2: 이벤트가 2시간 뒤부터 (0 이면 지금)
+			Dashboard->Draft.LeadS = FMath::Max(0.0, Args.Num() > 1 ? FCString::Atof(*Args[1]) * 3600.0 : 0.0);
+			Dashboard->Draft.StartS = (Dashboard->Factory() ? Dashboard->Factory()->GetSimTime() : 0.0) + Dashboard->Draft.LeadS;
+		}
+		else if (Verb == TEXT("request"))
+		{
+			Dashboard->RequestOrder();
+		}
+		else if (Verb == TEXT("preview") && Args.Num() > 1)
+		{
+			Dashboard->Preview(LevelOf(Args[1].ToUpper()));
+		}
+		else if (Verb == TEXT("apply"))
+		{
+			Dashboard->Apply(Args.Num() > 1 ? LevelOf(Args[1].ToUpper()) : Dashboard->GetPreview());
+		}
+		else if (Verb == TEXT("cancel"))
+		{
+			Dashboard->CancelEvent();
+		}
+		else if (Verb == TEXT("dump"))
+		{
+			FString Path;
+			if (Dashboard->SaveRequest(Path, Args.Num() > 1 ? Args[1] : FString()))
+			{
+				UE_LOG(LogTitanic, Display, TEXT("요청 본문을 저장했습니다: %s"), *Path);
+			}
+		}
+		else if (Verb == TEXT("finish"))
+		{
+			// 끝까지 돌리지 않고 지금까지로 잰다 (서버에는 보내지 않는다)
+			Dashboard->FinishRun(true);
+		}
+		else if (Verb == TEXT("summary"))
+		{
+			if (Dashboard->GetRun().bDone)
+			{
+				Dashboard->SetMode(EDashMode::Summary);
+			}
+		}
+		else if (Verb == TEXT("export"))
+		{
+			Dashboard->ExportResult();
+		}
+		else if (Verb == TEXT("rerun"))
+		{
+			Dashboard->Rerun();
+		}
+		else if (Verb == TEXT("new"))
+		{
+			Dashboard->NewScenario();
 		}
 		else if (Verb == TEXT("play"))
 		{

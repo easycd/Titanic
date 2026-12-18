@@ -1,5 +1,7 @@
 #include "Dashboard/DashPanels.h"
 
+#include "Dashboard/DashCommon.h"
+
 #include "Dashboard/DashCanvas.h"
 #include "Dashboard/DashModel.h"
 #include "Dashboard/DashTheme.h"
@@ -13,132 +15,8 @@
 #define LOCTEXT_NAMESPACE "DashPanels"
 
 using namespace Dash;
-using DashPanels::FOwner;
 
-namespace
-{
-const FDashSnapshot* SnapOf(const FOwner& Owner)
-{
-	const TSharedPtr<STwinDashboard> D = Owner.Pin();
-	return D.IsValid() && D->Snap().bReady ? &D->Snap() : nullptr;
-}
-
-// 스냅숏에서 글을 만드는 속성. 스냅숏이 없으면 빈 글
-TAttribute<FText> Live(const FOwner& Owner, TFunction<FString(const FDashSnapshot&)> Fn)
-{
-	return TAttribute<FText>::CreateLambda([Owner, Fn]()
-	{
-		const FDashSnapshot* S = SnapOf(Owner);
-		return S ? FText::FromString(Fn(*S)) : FText::GetEmpty();
-	});
-}
-
-TAttribute<EVisibility> ShowIf(const FOwner& Owner, TFunction<bool(const FDashSnapshot&)> Fn)
-{
-	return TAttribute<EVisibility>::CreateLambda([Owner, Fn]()
-	{
-		const FDashSnapshot* S = SnapOf(Owner);
-		return S && Fn(*S) ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
-	});
-}
-
-FSlateFontInfo TitleFont(float Px)
-{
-	FSlateFontInfo F = Font(Px, true);
-	F.LetterSpacing = 100;
-	return F;
-}
-
-// 패널 제목 줄. Number 는 지도·AMR·야적 현황 앞의 작은 번호, bAccent 면 강조색 제목
-TSharedRef<SWidget> Header(const FString& Number, const FText& Title, bool bAccent, const TAttribute<FText>& Meta, const TSharedPtr<SWidget>& Right = nullptr)
-{
-	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
-	if (!Number.IsEmpty())
-	{
-		Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)[Text(Number, 11.0f, Sub(), true)];
-	}
-	Row->AddSlot().AutoWidth().VAlign(VAlign_Center)
-		[
-			SNew(STextBlock).Text(Title).Font(bAccent ? TitleFont(15.0f) : Font(14.5f, true)).ColorAndOpacity(bAccent ? Accent() : Ink())
-			.ShadowOffset(FVector2D(0.0, 1.0)).ShadowColorAndOpacity(Black(0.9f))
-		];
-	Row->AddSlot().FillWidth(1.0f);
-	Row->AddSlot().AutoWidth().VAlign(VAlign_Center)[Text(Meta, 12.0f, FSlateColor(Sub()))];
-	if (Right.IsValid())
-	{
-		Row->AddSlot().AutoWidth().VAlign(VAlign_Center)[Right.ToSharedRef()];
-	}
-	return Row;
-}
-
-FLinearColor RobotColor(EDashRobot State)
-{
-	switch (State)
-	{
-	case EDashRobot::Working: return Working();
-	case EDashRobot::Charging: return Charging();
-	case EDashRobot::Fault: return Fault();
-	default: return Idle();
-	}
-}
-
-const TCHAR* EventName(EDashEvent Kind)
-{
-	switch (Kind)
-	{
-	case EDashEvent::ZoneClosed: return TEXT("야적장 사용 불가");
-	case EDashEvent::AmrFault: return TEXT("AMR 이상");
-	default: return TEXT("출고 지연");
-	}
-}
-
-// 2D 지도의 좌표 변환. 북쪽이 위
-struct FMapView
-{
-	FVector2f Origin = FVector2f::ZeroVector;              // 지도 가운데 (공장 좌표)
-	FVector2f Center = FVector2f::ZeroVector;              // 위젯 안 가운데
-	float Scale = 1.0f;                                    // px/m
-
-	void Fit(const FBox2f& Bounds, const FVector2f& Size, float Margin)
-	{
-		const FVector2f Extent = Bounds.GetSize();
-		Scale = FMath::Min((Size.X - Margin * 2.0f) / FMath::Max(Extent.X, 1.0f), (Size.Y - Margin * 2.0f) / FMath::Max(Extent.Y, 1.0f));
-		Origin = Bounds.GetCenter();
-		Center = Size * 0.5f;
-	}
-	FVector2f ToScreen(const FVector2f& P) const { return FVector2f(Center.X + (P.X - Origin.X) * Scale, Center.Y - (P.Y - Origin.Y) * Scale); }
-	FVector2f ToWorld(const FVector2f& P) const { return FVector2f(Origin.X + (P.X - Center.X) / Scale, Origin.Y - (P.Y - Center.Y) / Scale); }
-};
-
-bool InsideConvex(const TArray<FVector2f>& Poly, const FVector2f& At)
-{
-	int32 Sign = 0;
-	for (int32 I = 0; I < Poly.Num(); ++I)
-	{
-		const FVector2f& A = Poly[I];
-		const FVector2f& B = Poly[(I + 1) % Poly.Num()];
-		const float C = (B.X - A.X) * (At.Y - A.Y) - (B.Y - A.Y) * (At.X - A.X);
-		const int32 S = C > 0.0f ? 1 : C < 0.0f ? -1 : 0;
-		if (S != 0)
-		{
-			if (Sign != 0 && S != Sign)
-			{
-				return false;
-			}
-			Sign = S;
-		}
-	}
-	return Poly.Num() >= 3;
-}
-
-// 위젯 줄 사이 가로선과 함께 쓰는 줄 하나
-TSharedRef<SWidget> Ruled(const TSharedRef<SWidget>& Content, FMargin Pad)
-{
-	return SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight()[HRule()]
-		+ SVerticalBox::Slot().AutoHeight().Padding(Pad)[Content];
-}
-}
+using namespace DashUi;
 
 namespace DashPanels
 {
@@ -324,7 +202,7 @@ TSharedRef<SWidget> Amr(const FOwner& Owner)
 			],
 			White(0.05f), White(0.10f), FMargin(8.0f, 6.0f));
 	};
-	const float IdW = 100.0f, PlaceW = 90.0f, BatteryW = 78.0f;
+	const float IdW = 88.0f, PlaceW = 76.0f, BatteryW = 74.0f;
 	const auto Head = [](const FText& Label) { return Text(Label, 11.5f, FSlateColor(Sub())); };
 	TSharedRef<SScrollBox> Rows = SNew(SScrollBox).ScrollBarThickness(FVector2D(4.0, 4.0));
 	for (int32 I = 0; I < 64; ++I)
@@ -365,9 +243,12 @@ TSharedRef<SWidget> Amr(const FOwner& Owner)
 									Text(Live(Owner, [Item](const FDashSnapshot& S) { const FDashRobot* R = Item(S); return R ? R->Place : FString(); }), 12.5f, FSlateColor(Sub()))
 								]
 							]
-							+ SHorizontalBox::Slot().FillWidth(1.0f)
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 8.0f, 0.0f)
 							[
-								Text(Live(Owner, [Item](const FDashSnapshot& S) { const FDashRobot* R = Item(S); return R ? R->Job : FString(); }), 12.5f, FSlateColor(Ink()))
+								SNew(SBox).Clipping(EWidgetClipping::ClipToBounds)       // 긴 작업 글자가 배터리 칸을 덮지 않게
+								[
+									Text(Live(Owner, [Item](const FDashSnapshot& S) { const FDashRobot* R = Item(S); return R ? R->Job : FString(); }), 12.5f, FSlateColor(Ink()))
+								]
 							]
 							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 							[
@@ -404,7 +285,7 @@ TSharedRef<SWidget> Amr(const FOwner& Owner)
 								D->LookAt(R->Pos, R->Z);
 							}
 						},
-						false, EButton::Ghost, FMargin(0.0f))
+						false, EButton::Ghost, FMargin(0.0f), HAlign_Fill)
 				]
 			];
 	}
@@ -446,7 +327,7 @@ TSharedRef<SWidget> Amr(const FOwner& Owner)
 						Button(Live(Owner, [Owner](const FDashSnapshot& S)
 						{
 							const TSharedPtr<STwinDashboard> D = Owner.Pin();
-							return D.IsValid() && D->bAmrExpanded ? FString(TEXT("접기 ▴")) : FString::Printf(TEXT("%d대 더 보기 ▾"), S.Robots.Num() - 8);
+							return D.IsValid() && D->bAmrExpanded ? FString(TEXT("접기")) : FString::Printf(TEXT("%d대 더 보기"), S.Robots.Num() - 8);
 						}), [Owner]()
 						{
 							if (const TSharedPtr<STwinDashboard> D = Owner.Pin())
@@ -716,9 +597,9 @@ TSharedRef<SWidget> YardStatus(const FOwner& Owner)
 					[
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("Rehandles", "옮겨 세움"), [](const FDashSnapshot& S) { return Num(S.Rehandles) + TEXT("회"); })]
-						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("LoadTime", "선적 소요 시간"), [](const FDashSnapshot&) { return FString(TEXT("-")); })]
+						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("LoadTime", "선적 소요 시간"), [](const FDashSnapshot& S) { return S.LoadTimeS < 0.0 ? FString(TEXT("-")) : S.LoadTimeS < 30.0 ? FString(TEXT("0분")) : Duration(S.LoadTimeS); })]
 						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("OutOfOrder", "선적 순서 위반"), [](const FDashSnapshot& S) { return Num(S.OutOfOrder) + TEXT("대"); })]
-						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("Distance", "AMR 이동 거리"), [](const FDashSnapshot&) { return FString(TEXT("-")); })]
+						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("Distance", "AMR 이동 거리"), [](const FDashSnapshot& S) { return FString::Printf(TEXT("%.1f km"), S.DistanceM / 1000.0); })]
 					]
 				],
 				FMargin(14.0f, 4.0f))

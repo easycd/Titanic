@@ -21,7 +21,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | --- | --- |
 | 형식 | JSON, UTF-8. 칸 이름은 소문자와 밑줄 |
 | 주소 | Unreal 설정 `unreal/Config/DefaultGame.ini` 의 `ServerUrl`. 기본값 `http://localhost:8080` |
-| 시각 | 시뮬레이션 시각, 초. 이름 끝에 `_s`. 예: 둘째 날 14:32:10 = `138730` |
+| 시각 | 시뮬레이션 시각, 초. 이름 끝에 `_s`. 예: 첫날 10:00 = `36000` |
 | 차 | `vin` 17자리, 계획서 순번은 `seq` |
 | 칸 | `구역-열-칸`. 예: `B3-117-5`. 구역은 `A1`~`A6`, `B1`~`B6`, `C1`~`C6` |
 | 배 | `S1`, `S2` |
@@ -38,16 +38,17 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | 칸 | Unreal 이 넣는 값 |
 | --- | --- |
 | `base_s` | 이벤트 입력 창을 연 순간의 시뮬레이션 시각. 이때 재생이 멈춘다 |
-| `yard.plan_ref` | 읽은 생산계획서 파일 이름 (`production_plan.csv`) |
+| `yard.plan_ref` | 읽은 생산계획서 파일 이름 (`production_plan.csv`). 계산 서버는 저장소 `backend/scorer/data/demo/production_plan.csv` 를 쓴다(Unreal 의 `unreal/Content/Data/sim/production_plan.csv` 와 같은 파일, [backend.md](backend.md)) |
+| `yard.layout` | 칸 구조 판 `{"slots": 12150, "hash": "54e623adc5deb644"}`. 칸 구조 파일은 요청에 싣지 않고 계산 서버가 저장소의 `yard_slots.csv`, `yard_access.csv` 를 쓴다. `hash` 가 다르면 계산 서버는 400 으로 거절한다. 셈하는 법은 [backend.md](backend.md) |
 | `yard.next_seq` | 아직 공장을 나오지 않은 첫 차의 `seq` |
 | `yard.slots[]` | 빈칸이 아닌 칸만. `slot`, `state`(`occupied`, `reserved`), `vin` |
-| `yard.vehicles[]` | 공장을 나왔고 아직 실리지 않은 차. `vin`, `seq`, `region`, `ship`, `state` |
+| `yard.vehicles[]` | 공장을 나왔고 아직 실리지 않은 차. `vin`, `seq`, `region`, `ship`, `plan_off_s`(생산계획서의 공장 출고 계획 시각, 없으면 실제로 나온 시각), `state` |
 | `yard.robots` | 인계 구역별 조 수 `{"B": 28, "C": 16}`. 고장 난 조는 뺀 수 |
-| `yard.closed_slots` | **제안.** 사용 불가인 칸 목록. 재배치가 그 칸을 고르지 않게 한다 |
-| `yard.ships[]` | **제안.** 운항 계획. `ship`, `departure_s`, `capacity`, `loaded`(실린 대수) |
+| `yard.closed_slots` | `base_s` 에 이미 사용 불가인 칸. 열 단위로 막으므로 `{"zone": "B5", "columns": [1, 56], "until_s": 43200}` 처럼 구역과 이어진 열 범위(양 끝 포함), 풀리는 시각으로 묶는다. 끝까지 막혀 있으면 `until_s` 가 `null`. 칸 하나하나를 적으면 구역 전체를 막을 때 2,000칸이 넘어서 묶었다 |
+| `yard.ships[]` | 운항 계획. `ship`, `load_start_s`(선적을 시작하는 시각), `departure_s`(출항 시각. 이때까지 실리지 않은 그 배의 차가 있으면 지연), `capacity`(실을 수 있는 대수, 10,800), `loaded`(이미 실린 대수) |
 | `events[]` | 아래 이벤트. 입력 창에서 하나를 만든다 |
 
-전체 12,150칸 가운데 70% 가 차 있으면 `slots` 가 8,500건쯤이고 본문은 1~2 MB 다.
+전체 12,150칸 가운데 70% 가 차 있으면 `slots` 가 8,500건쯤이고 본문은 1~2 MB 다. AMR 별 배터리는 계산 서버가 쓰지 않으므로 싣지 않는다.
 
 ### 이벤트 `events[]`
 
@@ -56,10 +57,18 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `type` | 대상 칸 | 세기 칸 | 예 |
 | --- | --- | --- | --- |
 | `ZONE_CLOSED` 야적장 사용 불가 | `target`: 구역 하나 (`A4`) | `amount`: 막는 열의 비율 0.25, 0.5, 0.75, 1 | A4 구역 전체, 6시간 |
-| `AMR_FAULT` AMR 고장 | `targets`: AMR 목록 (`AMR-B17`) | 없음 | AMR-B17 외 2대, 2시간 |
+| `AMR_FAULT` AMR 고장 | `targets`: AMR 목록 (`AMR-B17`) | 없음 | AMR-B17 외 2대, 3시간 |
 | `DELIVERY_DELAY` 출고 지연 | `target`: 공장 (`F2`), `count`: 대수 | `delay_s`: 늦어지는 초 | F2 38대, 2시간 지연 |
 
 `duration_s` 는 끝까지 이어지면 비운다(`null`). 출고 지연은 한 번에 끝나는 종류라 `duration_s` 를 쓰지 않는다.
+
+- `start_s` 는 입력 창의 `시작` 으로 고른다: 지금(`base_s`) 또는 1, 2, 3, 6시간 뒤. `duration_s` 는 `start_s` 부터 잰다.
+- 야적장 사용 불가: 막힌 칸에는 새로 세울 수 없고, 서 있던 차도 꺼내 싣지 못한다. 풀리는 시각 뒤에 다시 쓴다. 그래서 막힌 칸의 차를 미리 옮기는 재배치는 `start_s` 전에 끝나야 뜻이 있다.
+- 출고 지연: `start_s` 뒤 그 공장에서 나오는 첫 `count` 대만 `delay_s` 만큼 늦게 나오고, 그 뒤 차는 계획대로 나온다. 시연 값은 첫날 10:00(`36000`), F2 38대, 2시간이다. F2 는 첫날 14:13(`51170`) 뒤로는 남은 차가 38대가 안 된다.
+
+### 429 `QUEUE_FULL`
+
+계산 서버의 대기 줄이 차면 `POST /api/orders` 가 429 와 [오류 본문](examples/error_queue_full.json) `{"code": "QUEUE_FULL", ...}` 을 준다. Unreal 은 입력 창에 `서버가 바쁩니다. 잠시 후 다시 보냅니다 (n/5)` 를 보이고, 5초 뒤(머리말 `Retry-After` 가 있으면 그 초, 1~30초) 같은 `Idempotency-Key` 로 다시 보낸다. 다섯 번 다시 보내도 429 면 그 `message` 를 보이고 그만둔다.
 
 ## M2 접수 응답
 
@@ -72,6 +81,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | 칸 | 화면 |
 | --- | --- |
 | `status` | `RUNNING` 이면 계산 중 표시, `DONE` 이면 비교 화면 |
+| `actual` | M6 으로 실제값을 받기 전에는 `null`, 받은 뒤에는 M6 본문 그대로 `{level, summary}` |
 | `jobs[].level`, `status` | 카드 넷: 무대응, 덜 바꿈, 중간, 많이 바꿈 |
 | `jobs[].summary` | 카드의 숫자 (아래 요약 숫자) |
 | `jobs[].moves` | 재배치 미리 보기의 실선(서 있는 차)과 재배치 차량 목록 |
@@ -98,7 +108,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `relocations` | 선적 때 앞을 막은 차를 옮겨 세운 횟수 | 옮겨 세움 |
 | `out_of_order` | 차례를 어기고 실은 차 | 선적 순서 위반 |
 | `blocked` | 배정한 칸에 세울 수 없어 기본 규칙으로 넘긴 차 | - |
-| `load_time_s` | 선적을 시작해서 마칠 때까지 | 선적 소요 시간 |
+| `load_time_s` | `base_s` 부터 마지막 대상 차가 배에 실린 시각까지 | 선적 소요 시간 |
 | `exit_wait_avg_s`, `exit_wait_max_s` | 공장 출구에서 기다린 시간 | - |
 | `departures` | 출항 횟수 | - |
 | `moved` | 대응안이 재배치한 차 | 재배치 차량 |
@@ -110,7 +120,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 
 ## M6 실제값 `POST /api/orders/{order_id}/actual`
 
-고른 단계를 끝까지 돌린 뒤 `level` 과 `summary` 를 보낸다. [예시](examples/actual.json). 200 이 오면 결과 요약에 `서버 저장 완료` 를 보인다. 409(이미 기록됨)도 저장된 것으로 본다.
+고른 단계를 끝까지 돌린 뒤 `level` 과 `summary` 를 보낸다. [예시](examples/actual.json). 결과 요약 화면의 `실제값 CSV 내보내기` 는 표(`result_<order>.csv`)와 함께 적용한 단계의 재배치 목록을 `moves` 모양(`order, vin, from_slot, to_slot`)으로 `moves_<order>.csv` 에 남긴다. 200 이 오면 결과 요약에 `서버 저장 완료` 를 보인다. 409(이미 기록됨)도 저장된 것으로 본다.
 
 ## 화면 항목과 칸
 
@@ -146,5 +156,5 @@ Unreal 시뮬레이션의 주차 규칙이다. 지키지 않은 항목은 Unreal
 | --- | --- | --- | --- |
 | 이벤트 종류 | `PRODUCTION_DELAY`, `QUALITY_HOLD`, `SHIP_DELAY`, `ROBOT_DOWN` | `ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY` | 명세에 세 종류를 넣자고 제안 |
 | 이벤트 대상 | `target` 글자 하나와 `amount` 수 하나 | AMR 고장은 `targets` 목록, 출고 지연은 `count` 와 `delay_s` 를 더 쓴다 | 명세에 제안 |
-| 운항 계획, 사용 불가 칸 | 없음 | `yard.ships`, `yard.closed_slots` | 명세에 제안 |
+| 운항 계획, 사용 불가 칸, 칸 구조 판 | 없음 | `yard.ships`, `yard.closed_slots`, `yard.layout` | 명세에 넣을 것 (확정) |
 | 요약 숫자 | 6.4 의 여덟 가지 | `ships`, `amr_work_s`, `amr_distance_m` 을 더 쓴다 | 명세에 제안 |

@@ -1,26 +1,29 @@
 {
-  "base_s": 138730,
+  "base_s": 36000,
   "yard": {
     "plan_ref": "production_plan.csv",
-    "next_seq": 5531,
+    "layout": {"slots": 12150, "hash": "54e623adc5deb644"},
+    "next_seq": 3668,
     "slots": [
-      {"slot": "A4-012-3", "state": "occupied", "vin": "KMTGV9EA7TU004821"},
-      {"slot": "A4-012-4", "state": "occupied", "vin": "KMHKN81AXTU001133"},
-      {"slot": "B3-120-7", "state": "reserved", "vin": "KMTGV9EA1TU005530"}
+      {"slot": "A4-012-3", "state": "occupied", "vin": "KMHKM81A2TU001520"},
+      {"slot": "A4-012-4", "state": "occupied", "vin": "KMTGV9EA0TU002304"},
+      {"slot": "B3-120-7", "state": "reserved", "vin": "KMTGV9EA2TU002319"}
     ],
     "vehicles": [
-      {"vin": "KMTGV9EA7TU004821", "seq": 4821, "region": "미국", "ship": "S1", "state": "PARKED"},
-      {"vin": "KMHKN81AXTU001133", "seq": 4807, "region": "유럽", "ship": "S1", "state": "PARKED"},
-      {"vin": "KMTGV9EA1TU005530", "seq": 5530, "region": "미국", "ship": "S2", "state": "IN_TRANSIT"}
+      {"vin": "KMHKM81A2TU001520", "seq": 3615, "region": "미국", "ship": "S1", "plan_off_s": 34800, "state": "PARKED"},
+      {"vin": "KMTGV9EA0TU002304", "seq": 3625, "region": "미국", "ship": "S1", "plan_off_s": 35040, "state": "PARKED"},
+      {"vin": "KMTGV9EA2TU002319", "seq": 3667, "region": "중동", "ship": "S2", "plan_off_s": 35940, "state": "IN_TRANSIT"}
     ],
     "robots": {"B": 27, "C": 16},
-    "closed_slots": [],
+    "closed_slots": [
+      {"zone": "B5", "columns": [1, 56], "until_s": 43200}
+    ],
     "ships": [
-      {"ship": "S1", "departure_s": 158400, "capacity": 1452, "loaded": 812},
-      {"ship": "S2", "departure_s": 194400, "capacity": 1452, "loaded": 168}
+      {"ship": "S1", "load_start_s": 0, "departure_s": 57600, "capacity": 10800, "loaded": 1130},
+      {"ship": "S2", "load_start_s": 57600, "departure_s": 115200, "capacity": 10800, "loaded": 0}
     ]
   },
   "events": [
-    {"type": "ZONE_CLOSED", "target": "A4", "amount": 1, "start_s": 138730, "duration_s": 21600}
+    {"type": "ZONE_CLOSED", "target": "A4", "amount": 1, "start_s": 36000, "duration_s": 21600}
   ]
 }
