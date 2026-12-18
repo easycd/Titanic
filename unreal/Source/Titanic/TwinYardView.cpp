@@ -473,16 +473,16 @@ void FTwinYardView::UpdateMarks(const Twin::FYardFlow& Flow, const Twin::FYardFr
 		{
 			continue;
 		}
-		TArray<FTransform> Places;
+		TArray<FTransform> SlotPlaces;
 		for (int32 Slot : Wanted[I])
 		{
 			const Twin::FYardSlot& S = Slots[static_cast<size_t>(Slot)];
-			Places.Add(TwinData::ToTransform(Twin::Pose(S.X, S.Y, Flow.Height(S.X, S.Y), S.Yaw)));
+			SlotPlaces.Add(TwinData::ToTransform(Twin::Pose(S.X, S.Y, Flow.Height(S.X, S.Y), S.Yaw)));
 		}
 		Component->ClearInstances();
-		if (Places.Num() > 0)
+		if (SlotPlaces.Num() > 0)
 		{
-			Component->AddInstances(Places, false, true);
+			Component->AddInstances(SlotPlaces, false, true);
 		}
 		MarkSlots[I] = MoveTemp(Wanted[I]);
 	}

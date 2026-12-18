@@ -112,7 +112,31 @@
 
 ## 서버가 없을 때
 
-서버 주소로 요청이 실패하면 가짜 응답을 쓴다. 가짜 응답은 그때의 야적장 상태로 만든다: `NONE` 은 옮기는 차가 없고, `SMALL` 은 사용 불가 구역의 차량 가운데 가장 먼저 출항하는 선박에 실을 차만, `MEDIUM` 은 그 구역의 모든 차량과 입고 예정 차량을, `LARGE` 는 거기에 같은 주차장의 다른 구역 차량까지 선적 순서대로 옮기는 목록이다. 옮겨 갈 칸은 기본 규칙(`FYardFlow::DefaultSlot`)으로 고른다. 요약 숫자는 대수에 평균 작업 시간을 곱한 어림값이다. 화면 구석에 `가짜 응답`이라고 표시한다.
+서버 주소(`Config/DefaultGame.ini` 의 `[/Script/Titanic.TwinDashboardSettings] ServerUrl`)로 요청이 실패하면(연결 실패, 404, 5xx) 가짜 응답을 쓴다(`FDashClient::FakeOrder`). 가짜 응답은 요청한 순간의 야적장 상태로 만든다.
+
+- `NONE`: 옮기는 차가 없다.
+- `SMALL`: 사용 불가 칸에 선 차 가운데 다음에 출항하는 선박에 실을 차(선박이 정해지지 않았으면 먼저 싣는 지역의 차)만 옮긴다.
+- `MEDIUM`: 사용 불가 칸에 선 차를 모두 옮기고, 그 칸으로 오던 차에게 새 칸을 준다(`assignments`).
+- `LARGE`: `MEDIUM` 에 더해, 같은 주차장 다른 구역에서 앞이 막힌 다음 선박 차를 선적 순서대로 `MEDIUM` 대수만큼 미리 옮긴다.
+- 옮겨 갈 칸은 같은 주차장에서 기본 채움 차례(`FYardFlow::FillOrder`)로, 비어 있고 통로에서 막히지 않은 칸을 고른다.
+- 요약 숫자는 대수에 평균 작업 시간(재배치 한 대 6분, 선적 한 대 7분)을 곱한 어림값이다. AMR 고장과 출고 지연은 옮기는 차 없이 선적 소요 시간만 늘린다.
+- 추천은 두 선박 모두 정시인 단계 가운데 재배치 차량이 가장 적은 것, 없으면 선적 소요가 가장 짧은 것.
+
+비교 화면 위에 `가짜 응답`이라고 표시한다. 서버가 붙으면 이 계산은 쓰지 않는다.
+
+## 콘솔 명령
+
+| 명령 | 하는 일 |
+|---|---|
+| `Titanic.Dashboard event zone B1 0.5 6` | 이벤트 입력 창을 연다. 야적장 사용 불가, 구역, 막는 비율, 기간(시간). 재생이 멈춘다 |
+| `Titanic.Dashboard event amr AMR-B17 AMR-B18` | AMR 고장으로 연다 |
+| `Titanic.Dashboard event delay F2 38 2` | 출고 지연으로 연다. 공장, 대수, 지연 시간(시간) |
+| `Titanic.Dashboard request` | 입력한 값으로 대응안 계산을 요청하고 비교 화면으로 간다 |
+| `Titanic.Dashboard preview LARGE` | 그 단계의 재배치를 목록과 3D 에 보인다 |
+| `Titanic.Dashboard apply MEDIUM` | 그 단계를 적용하고 재생을 잇는다 (이벤트 목록과 타임라인에 남는다) |
+| `Titanic.Dashboard cancel` | 아무것도 보내지 않고 재생을 잇는다 |
+| `Titanic.Dashboard dump` | 지금 상태의 `POST /api/orders` 본문을 `unreal/Saved/Dashboard/order_request.json` 에 저장한다 |
+| `Titanic.Dashboard map B1 1013`, `find 1013` | 2D 지도 확대 (3단계) |
 
 ## 만드는 순서
 

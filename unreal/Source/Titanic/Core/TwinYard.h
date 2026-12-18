@@ -235,6 +235,7 @@ public:
 
 	// 칸마다 어느 통로에서 들어가고 앞에 몇 칸을 지나야 하는지. 바깥에서 배치를 계산할 때 쓴다.
 	std::string AccessCsv() const;
+	const std::vector<int>& FillOrder() const { return Order; }   // 기본 규칙으로 채우는 칸 차례
 
 	const std::vector<FYardSlot>& Slots() const { return *SlotList; }
 	int NumPairs() const { return static_cast<int>(Homes.size()); }

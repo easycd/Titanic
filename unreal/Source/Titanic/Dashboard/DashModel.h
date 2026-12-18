@@ -26,6 +26,8 @@ struct FDashZone
 	FVector2f Center = FVector2f::ZeroVector;
 	double Z = 0.0;                                        // 가운데 바닥 높이
 	int32 Slots = 0, Parked = 0;
+	int32 Incoming = 0;                                    // 이 구역 칸으로 오는 중인 차
+	int32 NextShip = 0;                                    // 서 있는 차 가운데 다음 출항 배에 실을 차
 	bool bClosed = false;                                  // 야적장 사용 불가
 };
 
@@ -126,6 +128,7 @@ struct FDashEvent
 {
 	EDashEvent Kind = EDashEvent::ZoneClosed;
 	double T = 0.0;
+	double End = -1.0;                                     // 끝나는 시각. 음수면 끝까지
 	FString Status, Target;
 	int32 Count = 0;                                       // 출고 지연이면 지연된 차량 대수
 };
@@ -170,6 +173,7 @@ struct FDashSnapshot
 	TArray<TArray<FDashBand>> ZoneBands;                   // 구역마다 띠와 열. 한 번만 만든다
 	TArray<FVector2f> SlotPos;                             // 칸마다 공장 좌표 (m)
 	TArray<FString> SlotIds;
+	TArray<int32> SlotZones;                               // 칸마다 Zones 의 번호
 	FDashZoneView View;
 	TArray<FDashTag> Tags;
 	TArray<FDashEvent> Events;
@@ -187,6 +191,9 @@ public:
 	const FDashSnapshot& Get() const { return Snap; }
 	// 지도 확대 화면에서 볼 구역과 고른 칸. Zone 이 INDEX_NONE 이면 구역을 읽지 않는다
 	void SetView(int32 Zone, int32 Slot) { ViewZone = Zone; ViewSlot = Slot; }
+	// 적용한 이벤트 (이벤트 패널과 타임라인)
+	void AddEvent(const FDashEvent& Event) { Applied.Add(Event); }
+	void ClearEvents() { Applied.Reset(); }
 
 	static constexpr double Interval = 0.25;
 
@@ -203,6 +210,7 @@ private:
 	TArray<int32> SlotZone;                                // 칸마다 Zones 의 번호
 	TArray<int32> SlotLot;
 	int32 ViewZone = INDEX_NONE, ViewSlot = INDEX_NONE;
+	TArray<FDashEvent> Applied;
 	int32 HistoryVehicle = -1;                             // History 를 만든 차와 그때의 이벤트 수
 	size_t HistoryEvents = 0;
 };

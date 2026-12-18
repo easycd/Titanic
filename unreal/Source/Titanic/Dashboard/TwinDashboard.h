@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Dashboard/DashOrder.h"
 #include "Widgets/SCompoundWidget.h"
 
 class ATwinFactory;
@@ -45,8 +46,20 @@ public:
 	// 카메라를 공장 좌표 (m) 의 그 자리로
 	void LookAt(const FVector2f& At, double Z);
 
-	// 이벤트 입력 창을 연다. Kind 는 EDashEvent 번호
+	// 이벤트 입력 창을 연다. Kind 는 EDashEvent 번호. 재생을 멈춘다
 	void OpenEventInput(int32 Kind);
+	void CancelEvent();                                    // 아무것도 보내지 않고 재생을 잇는다
+	void RequestOrder();                                   // 입력한 이벤트로 대응안 계산을 요청한다
+	void EditEvent();                                      // 비교 화면에서 입력 창으로 돌아간다
+	void Preview(int32 Level);                             // 그 단계의 재배치를 3D 와 목록에 보인다
+	void Apply(int32 Level);                               // 그 단계를 적용하고 이어서 재생한다
+	void Retry(int32 Level);
+	const FDashOrder& GetOrder() const { return Client->Get(); }
+	int32 GetPreview() const { return PreviewLevel; }
+	bool SaveRequest(FString& Path) const;                 // 지금 상태의 요청 본문을 Saved/Dashboard/order_request.json 에
+
+	FDashEventInput Draft;                                 // 입력 창의 값
+	const FDashImpact& GetImpact() const { return Impact; }
 	// 지도 확대 화면을 그 구역으로 연다
 	void OpenMap(int32 Zone);
 	int32 GetMapZone() const { return MapZone; }
@@ -79,5 +92,10 @@ private:
 	bool bHidden = false;
 	int32 MapZone = INDEX_NONE;
 	int32 MapSlot = INDEX_NONE;
+	TSharedPtr<FDashClient> Client;
+	FDashImpact Impact;
+	double ImpactRead = -1.0;
+	int32 PreviewLevel = INDEX_NONE;
+	bool bWasPaused = false;                               // 입력 창을 열기 전에 멈춰 있었나
 	int32 EventKind = 0;
 };

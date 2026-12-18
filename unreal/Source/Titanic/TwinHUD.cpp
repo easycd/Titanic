@@ -21,7 +21,7 @@
 
 namespace
 {
-FLinearColor RegionColor(const FString& Region)
+FLinearColor HudRegionColor(const FString& Region)
 {
 	if (Region == TEXT("미국"))
 	{
@@ -80,7 +80,7 @@ public:
 			const FVector2f RegionSize(Measure->Measure(Label.Region, Font));
 			const FVector2f Size(Bar + Pad + VinSize.X + Space + RegionSize.X + Pad, FMath::Max(VinSize.Y, RegionSize.Y) + Pad);
 			const FVector2f At(FMath::RoundToFloat(Label.Screen.X * ToLocal - Size.X * 0.5f), FMath::RoundToFloat(Label.Screen.Y * ToLocal - Size.Y));
-			const FLinearColor Tint = RegionColor(Label.Region);
+			const FLinearColor Tint = HudRegionColor(Label.Region);
 			const float A = Label.Alpha;
 			FSlateDrawElement::MakeBox(Out, Layer, Box(At, Size), White, ESlateDrawEffect::None, FLinearColor(0.02f, 0.03f, 0.05f, 0.8f * A));
 			FSlateDrawElement::MakeBox(Out, Layer + 1, Box(At, FVector2f(Bar, Size.Y)), White, ESlateDrawEffect::None, FLinearColor(Tint.R, Tint.G, Tint.B, A));

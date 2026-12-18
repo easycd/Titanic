@@ -1,0 +1,133 @@
+// 대응안 비교 요청과 결과 (docs/dashboard/api.md). 서버에 M1 을 보내고 M5 를 조회한다.
+// 서버에 닿지 않으면 그때의 야적장 상태로 가짜 응답을 만든다 (docs/dashboard/backend.md 의 "가짜 응답").
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Dashboard/DashModel.h"
+
+class ATwinFactory;
+
+// 입력 창에서 만든 이벤트 하나 (api.md 의 events[])
+struct FDashEventInput
+{
+	EDashEvent Kind = EDashEvent::ZoneClosed;
+	FString Zone = TEXT("A4");                             // 야적장 사용 불가
+	float Amount = 1.0f;                                   // 막는 열의 비율 0.25, 0.5, 0.75, 1
+	TArray<FString> Amrs;                                  // AMR 고장 (AMR-B17)
+	FString Factory = TEXT("F2");                          // 출고 지연
+	int32 Count = 38;
+	double DelayS = 2.0 * 3600.0;
+	double StartS = 0.0;
+	double DurationS = 6.0 * 3600.0;                       // 음수면 끝까지 (null)
+};
+
+// 단계: NONE, SMALL, MEDIUM, LARGE 차례
+constexpr int32 DashLevels = 4;
+const TCHAR* LevelCode(int32 Level);                       // NONE
+const TCHAR* LevelName(int32 Level);                       // 무대응
+int32 LevelOf(const FString& Code);                        // 모르면 INDEX_NONE
+
+struct FDashShipEta
+{
+	FString Ship;
+	double PlannedS = 0.0, ExpectedS = 0.0;
+	bool bOnTime = true;
+};
+
+// 요약 숫자 (api.md 의 summary)
+struct FDashSummary
+{
+	int32 Relocations = 0, OutOfOrder = 0, Blocked = 0, Departures = 0, Moved = 0;
+	double LoadTimeS = 0.0, ExitWaitAvgS = 0.0, ExitWaitMaxS = 0.0, AmrWorkS = 0.0, AmrDistanceM = 0.0;
+	TArray<FDashShipEta> Ships;
+};
+
+struct FDashMove
+{
+	int32 Order = 0;
+	FString Vin, From, To;
+};
+
+struct FDashAssign
+{
+	FString Vin;
+	int64 Seq = -1;
+	FString Slot;
+};
+
+// 입력 창의 예상 영향
+struct FDashImpact
+{
+	int32 Slots = 0, Parked = 0, Incoming = 0;             // 사용 불가가 되는 칸, 거기 선 차, 거기로 오는 차
+	int32 ShipCars = 0;                                    // 그 가운데 다음 출항 배에 실을 차
+	FString Ship;                                          // 다음 출항 배
+	double ToDeparture = -1.0;                             // 출항까지 남은 초
+	int32 HubRobots = 0, HubLeft = 0;                      // AMR 고장: 그 인계 구역의 AMR 과 남는 AMR
+	FString Hub;
+	int32 FactoryCars = 0;                                 // 출고 지연: 그 공장에서 아직 라인에 있는 차
+	TArray<FString> Factories;                             // 공장 id (출고 지연의 대상)
+};
+
+enum class EDashJob : uint8 { Queued, Running, Done, Failed };
+
+struct FDashJob
+{
+	FString JobId;
+	int32 Level = 0;
+	EDashJob Status = EDashJob::Queued;
+	FString Failure;                                       // TIMEOUT 등
+	bool bSummary = false;
+	FDashSummary Summary;
+	TArray<FDashMove> Moves;
+	TArray<FDashAssign> Assignments;
+};
+
+enum class EDashOrder : uint8 { Idle, Sending, Running, Done, Failed };
+
+struct FDashOrder
+{
+	EDashOrder Status = EDashOrder::Idle;
+	FString OrderId;
+	double BaseS = 0.0;
+	FDashEventInput Event;
+	FDashJob Jobs[DashLevels];
+	int32 Recommended = INDEX_NONE;
+	FString Reason;
+	bool bFake = false;                                    // 서버에 닿지 않아 Unreal 이 만든 응답
+	FString Error;                                         // 접수 실패 등 화면에 보일 말
+	double SentReal = 0.0, ElapsedS = 0.0;                 // 요청을 보낸 실제 시각, 결과까지 걸린 시간
+
+	bool IsFinished() const { return Status == EDashOrder::Done || Status == EDashOrder::Failed; }
+};
+
+class FDashClient : public TSharedFromThis<FDashClient>
+{
+public:
+	// 요청 본문 (M1). Titanic.Dashboard dump 도 이것을 쓴다
+	static FString RequestJson(const ATwinFactory& Factory, const FDashEventInput& Event);
+	// 서버 없이 만든 결과 (M5 와 같은 모양)
+	static void FakeOrder(const ATwinFactory& Factory, const FDashEventInput& Event, FDashOrder& Out);
+	// 이벤트가 사용 불가로 만드는 칸
+	static TArray<int32> ClosedSlots(const ATwinFactory& Factory, const FDashEventInput& Event);
+	static FDashImpact Impact(const ATwinFactory& Factory, const FDashEventInput& Event);
+
+	// 요청을 보낸다. 서버 주소는 UTwinDashboardSettings::ServerUrl
+	void Submit(const ATwinFactory& Factory, const FDashEventInput& Event);
+	void Tick(double RealTime);                            // 결과 조회와 제한 시간
+	void Retry(int32 Level);                               // 실패한 단계를 다시 계산 (attempts)
+	void Clear() { Order = FDashOrder(); }
+	const FDashOrder& Get() const { return Order; }
+
+	static constexpr double PollInterval = 1.0, TimeLimit = 30.0;
+
+private:
+	void Poll();
+	void Parse(const FString& Body);
+	void UseFake();
+
+	FDashOrder Order;
+	FString IdempotencyKey;
+	double NextPoll = 0.0;
+	bool bWaiting = false;                                 // 응답을 기다리는 요청이 있다
+	TWeakObjectPtr<const ATwinFactory> FactoryRef;
+};

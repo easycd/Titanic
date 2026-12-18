@@ -140,6 +140,7 @@ void FDashModel::BuildMap(const ATwinFactory& Factory)
 	S.ZoneBands.SetNum(S.Zones.Num());
 	S.SlotPos.SetNum(SlotZone.Num());
 	S.SlotIds.SetNum(SlotZone.Num());
+	S.SlotZones = SlotZone;
 	for (int32 I = 0; I < SlotZone.Num(); ++I)
 	{
 		const Twin::FYardSlot& Slot = Log.Slots()[static_cast<size_t>(I)];
@@ -241,8 +242,11 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 	FMemory::Memzero(S.Region);
 	for (FDashZone& Zone : S.Zones)
 	{
-		Zone.Parked = 0;
+		Zone.Parked = Zone.Incoming = Zone.NextShip = 0;
 	}
+	const Twin::FSailingPlan& Voyages = Factory.GetSailingPlan();
+	const int32 NextPlan = Voyages.Next(Factory.GetSimTime());
+	const std::string NextShipId = NextPlan >= 0 ? Voyages.Ships()[static_cast<size_t>(NextPlan)].Ship : std::string();
 	for (FDashLot& Lot : S.Lots)
 	{
 		Lot.Parked = 0;
@@ -258,6 +262,10 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 		}
 		++S.Parked;
 		++S.Zones[SlotZone[I]].Parked;
+		{
+			const Twin::FVehicleRecord& R = Vehicles[static_cast<size_t>(Vehicle)];
+			S.Zones[SlotZone[I]].NextShip += !NextShipId.empty() && (R.Ship.empty() ? R.PlanShip : R.Ship) == NextShipId ? 1 : 0;
+		}
 		FDashLot& Lot = S.Lots[SlotLot[I]];
 		++Lot.Parked;
 		const int32 Region = RegionIndex(Vehicles[static_cast<size_t>(Vehicle)].Region);
@@ -265,6 +273,41 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 		{
 			++Lot.Region[Region];
 			++S.Region[Region];
+		}
+	}
+
+	for (const Twin::FYardTarget& Target : Factory.GetYardFrame().Targets)
+	{
+		if (Target.Slot >= 0 && Target.Slot < SlotZone.Num())
+		{
+			++S.Zones[SlotZone[Target.Slot]].Incoming;
+		}
+	}
+
+	// 적용한 이벤트
+	S.Events.Reset();
+	S.Markers.Reset();
+	for (int32 I = Applied.Num() - 1; I >= 0; --I)
+	{
+		FDashEvent& E = S.Events.Add_GetRef(Applied[I]);
+		E.Status = E.End >= 0.0 && S.T >= E.End ? TEXT("종료") : S.T < E.T ? TEXT("예정") : TEXT("진행 중");
+	}
+	for (const FDashEvent& E : Applied)
+	{
+		S.Markers.Add({E.T, E.Kind == EDashEvent::DeliveryDelay ? Dash::RegionME() : Dash::Fault()});
+	}
+	for (FDashZone& Zone : S.Zones)
+	{
+		Zone.bClosed = false;
+	}
+	for (const FDashEvent& E : S.Events)
+	{
+		if (E.Kind == EDashEvent::ZoneClosed && E.Status == TEXT("진행 중"))
+		{
+			for (FDashZone& Zone : S.Zones)
+			{
+				Zone.bClosed |= E.Target.StartsWith(Zone.Id);
+			}
 		}
 	}
 
@@ -276,7 +319,6 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 
 	S.TimelineStart = Factory.StartTime;
 	S.TimelineEnd = FMath::Max(Sailing.IsEmpty() ? S.TimelineStart + 48.0 * 3600.0 : Sailing.End() + 2.0 * 3600.0, S.T + 600.0);
-	S.Markers.Reset();
 
 	// 운반선 적재 대수. 운항 계획의 적재 대수가 없으면 대수만 보인다
 	const Twin::FYardFlow& Flow = Factory.GetYardFlow();

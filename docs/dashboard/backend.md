@@ -113,15 +113,15 @@ B1-073-4,S,-132.00,3,1
 | 단계 | 옮기는 차 |
 | --- | --- |
 | `NONE` | 없음 |
-| `SMALL` | 사용 불가 구역의 차 가운데 가장 먼저 출항하는 배에 실을 차 |
-| `MEDIUM` | 그 구역의 모든 차와 그 구역에 배정된 입고 예정 차 (`assignments`) |
-| `LARGE` | `MEDIUM` 에 더해 같은 주차장 다른 구역의 차를 선적 차례대로 |
+| `SMALL` | 사용 불가 칸에 선 차 가운데 다음에 출항하는 배에 실을 차 (배가 정해지지 않은 차는 먼저 싣는 지역의 차) |
+| `MEDIUM` | 사용 불가 칸에 선 차 모두, 그리고 그 칸으로 오던 차에게 새 칸 (`assignments`) |
+| `LARGE` | `MEDIUM` 에 더해 같은 주차장 다른 구역에서 앞이 막힌 다음 배의 차를 선적 차례대로 `MEDIUM` 대수만큼 |
 
-옮겨 갈 칸은 같은 주차장에서 Unreal 의 기본 채움 순서로 고른다. 요약 숫자는 대수에 평균 작업 시간을 곱한 어림값이다. AMR 고장과 출고 지연에는 옮기는 차가 없고, 무대응과 같은 숫자의 카드를 준다. 추천은 두 배가 모두 정시인 단계 가운데 `moved` 가 가장 적은 것이다.
+옮겨 갈 칸은 같은 주차장에서 Unreal 의 기본 채움 순서(`FYardFlow::FillOrder`)로, 비어 있고 통로에서 막히지 않은 칸을 고른다. 요약 숫자는 대수에 평균 작업 시간(재배치 한 대 6분, 선적 한 대 7분)을 곱한 어림값이다. AMR 고장과 출고 지연에는 옮기는 차가 없고, 무대응과 같은 숫자의 카드를 준다. 추천은 두 배가 모두 정시인 단계 가운데 `moved` 가 가장 적은 것이다.
 
 ## 확인 방법
 
-- 실제 요청 본문: Unreal 에서 `Titanic.Dashboard dump` 를 실행하면 그 순간의 `POST /api/orders` 본문이 `unreal/Saved/Dashboard/order_request.json` 에 저장된다(4단계에서 만든다). 이 파일을 서버 테스트 입력으로 쓴다.
+- 실제 요청 본문: Unreal 에서 `Titanic.Dashboard dump` 를 실행하면 그 순간의 `POST /api/orders` 본문이 `unreal/Saved/Dashboard/order_request.json` 에 저장된다. 이벤트는 입력 창의 값이다(`Titanic.Dashboard event zone B1 0.5 6` 으로 정한 뒤 `dump`). 이 파일을 서버 테스트 입력으로 쓴다.
 - 서버만 띄워 볼 때:
 
 ```
@@ -138,3 +138,6 @@ curl -s -X POST http://localhost:8080/api/orders/{order_id}/actual -H "Content-T
 | `yard.ships`, `yard.closed_slots`, 요약 숫자의 `ships`, `amr_work_s`, `amr_distance_m` | 넣자고 제안 |
 | 다른 주차장으로 옮기는 재배치를 허용할지 | 허용하지 않음 (위 조건) |
 | 계산 제한 시간 | 30초가 지나면 화면에 실패로 표시 |
+| 처음부터 야적장에 있던 차의 `seq` | 계획서에 없어서 음수 (첫 계획 차가 0) |
+| 아직 선박이 정해지지 않은 차의 `ship` | 빈 글자 `""` |
+| 서버 주소 | `Config/DefaultGame.ini` 의 `ServerUrl="http://localhost:8080"` (따옴표가 없으면 `//` 뒤가 잘린다) |
