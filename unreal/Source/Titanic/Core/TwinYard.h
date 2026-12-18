@@ -557,6 +557,7 @@ private:
 	double LastEvPass = 0.0;
 	bool bEvPass = false;
 	double DriveSpeed = 8.0, DriveAccel = 1.2, BoardTime = 6.0;
+	int OpenLevels = 3;                                    // 배에서 같이 채우는 층 수
 	double RouteGap = 8.0;                                 // 경사로 길에서 같은 쪽으로 줄지어 가는 조 사이의 초
 	double AxleHalf = 1.6, RobotSpeed = 2.5, RobotEmpty = 3.0, RobotSlot = 1.2, RobotUnder = 1.0;
 	double TurnTime = 5.0, TurnEmpty = 3.0, GripTime = 3.0, LiftTime = 2.0, LiftHeight = 0.06;

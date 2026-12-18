@@ -1859,12 +1859,25 @@ int FYardFlow::NumDeckSlots() const
 int FYardFlow::PickLane(int Ship) const
 {
 	const FShip& S = LoadShips[static_cast<size_t>(Ship)];
+	// 줄은 채우는 층 순서대로 적혀 있다. 덜 찬 층 가운데 앞의 OpenLevels 개 층을 같이 채운다.
+	// 한 줄에는 로봇이 한 대씩만 들어가므로 한 층(6~12줄)만 열면 로봇이 줄 앞에서 기다린다
 	int Best = -1;
-	for (size_t L = 0; L < S.Lanes.size(); ++L)                            // 줄은 채우는 층 순서대로 적혀 있다
+	int Open[8] = {};
+	int NumOpen = 0;
+	for (size_t L = 0; L < S.Lanes.size(); ++L)
 	{
-		if (S.Filled[L] >= S.Lanes[L].Count || (Best >= 0 && S.Lanes[L].Level != S.Lanes[static_cast<size_t>(Best)].Level))
+		if (S.Filled[L] >= S.Lanes[L].Count)
 		{
 			continue;
+		}
+		const int Level = S.Lanes[L].Level;
+		if (std::find(Open, Open + NumOpen, Level) == Open + NumOpen)
+		{
+			if (NumOpen >= std::min(OpenLevels, 8))
+			{
+				continue;
+			}
+			Open[NumOpen++] = Level;
 		}
 		if (Best < 0 || S.LaneBusy[L] < S.LaneBusy[static_cast<size_t>(Best)])
 		{
