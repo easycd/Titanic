@@ -101,12 +101,13 @@ LOAD = dict(ship="S2", order=["미국", "유럽", "중동"], approach=14.0)
 #   x: 통로에서 남쪽으로 꺾는 곳. south: 아산로를 건넌 뒤 부두 쪽으로 꺾는 곳 (y). lead, back: 양 끝에서 통로 위를 가는 길이
 LINKS = [dict(lot="C", x=2930.0, south=-188.0, lead=14.0, back=12.0)]
 # 갑판에 차를 세우는 줄. 주갑판은 선미 문 바로 안쪽이 가로 통로이고, 줄은 거기서 뱃머리 쪽으로 뻗는다.
-# lanes: 배 중심선에서 안벽 쪽으로 잰 줄의 자리. 기둥(±6.78)과 기관실 통풍 구획, 안벽 반대쪽 뱃전의 경사로를 피했다
+# lanes: 배 중심선에서 안벽 쪽으로 잰 줄의 자리. 기둥(안벽 쪽 6.78, 경사로 쪽 -3.55)과 기관실 통풍 구획, 안벽 반대쪽 뱃전의 경사로를 피했다
 # 다른 층은 배 가운데(mid)에 가로 통로를 두고 줄이 뱃머리 쪽(fore 대)과 선미 쪽(aft 대)으로 뻗는다.
 # 안벽 반대쪽 뱃전은 층 사이 경사로(strip)와 그 경사로를 돌아가는 길(bypass)이라 차를 세우지 않는다.
 # 실제 6,500대급 배는 소형차(4.1 x 1.6 m) 기준으로 그만큼 싣는다. GV90(5.2 x 2.0 m)은 로봇이 다닐 통로까지 두면 층마다 150대쯤이다 (추정)
 DECK = dict(aisle=6.0, first=8.0, count=26, lanes=[-1.0, 1.75, 4.5, 8.6, 11.35, 14.1],
-            mid=-5.0, mid_first=6.5, fore=9, aft=15, bypass=-8.85, turn=4.5)
+            mid=-5.0, mid_first=6.5, fore=9, aft=15, bypass=-6.3, turn=4.5,
+            up=3.15, down=6.25)                              # 경사로의 두 줄: 뱃전에서 오르는 줄과 내려오는 줄의 가운데까지 (siteship.py 의 경사로 폭 7 m)
 SHUTTLE_STOP = 14.0                                  # 입구에서 셔틀 정류장까지
 SHUTTLES, SEATS, DRIVERS = 3, 6, 24
 DRIVE = dict(speed=30.0 / 3.6, accel=1.2, board=6.0)                 # 구내 도로 제한 속도, 가감속, 타고 출발하기까지
@@ -643,13 +644,14 @@ def deck_levels(ship, x_at, c_at):
     d = DECK
     decks = ship["decks"]
     main = decks.index(ship["sill"])
-    strip = -(ship["beam"] / 2 - 3.5)
+    strips = (-(ship["beam"] / 2 - d["up"]), -(ship["beam"] / 2 - d["down"]))
     ramps = [(-46.0, -46.0 + (b - a) * 6.0) if i % 2 == 0 else (40.0, 40.0 - (b - a) * 6.0) for i, (a, b) in enumerate(zip(decks[:-1], decks[1:]))]
     rel = lambda k: round(decks[k] - ship["sill"], 3)
     pt = lambda x, c, k: [round(x - x_at, 3), round(c - c_at, 3), rel(k)]
 
-    def route(k):
-        """주갑판 가로 통로의 기준점에서 층 k 의 가로 통로(뱃전 쪽 끝)까지. 뱃머리를 본 채 앞뒤와 옆으로만 움직인다."""
+    def route(k, strip):
+        """주갑판 가로 통로의 기준점에서 층 k 의 가로 통로(뱃전 쪽 끝)까지. 뱃머리를 본 채 앞뒤와 옆으로만 움직인다.
+        strip 은 경사로의 줄(오르는 줄, 내려오는 줄). 내려오는 길은 같은 모양을 거꾸로 간다"""
         if k == main:
             return []
         p = [pt(x_at, strip, main)]
@@ -692,7 +694,7 @@ def deck_levels(ship, x_at, c_at):
         else:
             u0 = round(d["mid"] - x_at, 3)
             lanes = [[round(c - c_at, 3), u0, sgn, d["mid_first"], n] for sgn, n in ((1, d["fore"]), (-1, d["aft"])) for c in d["lanes"]]
-        levels.append(dict(deck=k, z=rel(k), route=route(k), lanes=lanes))
+        levels.append(dict(deck=k, z=rel(k), route=route(k, strips[0]), back=route(k, strips[1]), lanes=lanes))
     return levels
 
 
