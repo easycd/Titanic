@@ -1,7 +1,8 @@
 {
   "order_id": "6f1c2a9e-0000-4000-8000-000000000001",
   "status": "DONE",
-  "base_s": 52330,
+  "base_s": 36000,
+  "actual": null,
   "recommendation": {
     "level": "MEDIUM",
     "reason": "두 배 모두 정시 출항이 가능한 단계 가운데 재배치 차량이 가장 적습니다."
@@ -16,8 +17,8 @@
         "exit_wait_avg_s": 4, "exit_wait_max_s": 95, "departures": 1, "moved": 0,
         "amr_work_s": 0, "amr_distance_m": 412000,
         "ships": [
-          {"ship": "S1", "planned_s": 158400, "expected_s": 166200, "on_time": false},
-          {"ship": "S2", "planned_s": 194400, "expected_s": 194400, "on_time": true}
+          {"ship": "S1", "planned_s": 57600, "expected_s": 65400, "on_time": false},
+          {"ship": "S2", "planned_s": 115200, "expected_s": 115200, "on_time": true}
         ]
       },
       "assignments": [],
@@ -32,13 +33,13 @@
         "exit_wait_avg_s": 4, "exit_wait_max_s": 95, "departures": 1, "moved": 86,
         "amr_work_s": 4600, "amr_distance_m": 361000,
         "ships": [
-          {"ship": "S1", "planned_s": 158400, "expected_s": 161400, "on_time": false},
-          {"ship": "S2", "planned_s": 194400, "expected_s": 194400, "on_time": true}
+          {"ship": "S1", "planned_s": 57600, "expected_s": 60600, "on_time": false},
+          {"ship": "S2", "planned_s": 115200, "expected_s": 115200, "on_time": true}
         ]
       },
       "assignments": [],
       "moves": [
-        {"order": 1, "vin": "KMTGV9EA7TU004821", "from_slot": "A4-012-3", "to_slot": "A5-031-1"}
+        {"order": 1, "vin": "KMHKM81A2TU001520", "from_slot": "A4-012-3", "to_slot": "A5-031-1"}
       ]
     },
     {
@@ -50,16 +51,16 @@
         "exit_wait_avg_s": 4, "exit_wait_max_s": 95, "departures": 1, "moved": 214,
         "amr_work_s": 11400, "amr_distance_m": 325000,
         "ships": [
-          {"ship": "S1", "planned_s": 158400, "expected_s": 157920, "on_time": true},
-          {"ship": "S2", "planned_s": 194400, "expected_s": 194400, "on_time": true}
+          {"ship": "S1", "planned_s": 57600, "expected_s": 57120, "on_time": true},
+          {"ship": "S2", "planned_s": 115200, "expected_s": 115200, "on_time": true}
         ]
       },
       "assignments": [
-        {"vin": "KMTGV9EA1TU005530", "slot": "B3-120-7"}
+        {"vin": "KMTGV9EA2TU002319", "slot": "B3-120-7"}
       ],
       "moves": [
-        {"order": 1, "vin": "KMTGV9EA7TU004821", "from_slot": "A4-012-3", "to_slot": "A5-031-1"},
-        {"order": 2, "vin": "KMHKN81AXTU001133", "from_slot": "A4-012-4", "to_slot": "A5-031-2"}
+        {"order": 1, "vin": "KMHKM81A2TU001520", "from_slot": "A4-012-3", "to_slot": "A5-031-1"},
+        {"order": 2, "vin": "KMTGV9EA0TU002304", "from_slot": "A4-012-4", "to_slot": "A5-031-2"}
       ]
     },
     {

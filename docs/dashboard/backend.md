@@ -26,7 +26,7 @@
 
 | 항목 | 형식 | 값 |
 | --- | --- | --- |
-| 시각 | 시뮬레이션 시각, 초 | `52330` = D+0 14:32:10, `158400` = D+1 20:00 (일 = 초 ÷ 86400, 나머지가 하루 안 시각) |
+| 시각 | 시뮬레이션 시각, 초 | `36000` = D+0 10:00, `57600` = D+0 16:00 (일 = 초 ÷ 86400, 나머지가 하루 안 시각) |
 | 주차장 | 한 글자 | `A`(2,156칸), `B`(8,226칸), `C`(1,768칸). 합계 12,150칸 |
 | 구역 | 주차장 + 번호 | `A1`~`A6`, `B1`~`B6`, `C1`~`C6` |
 | 칸 | `구역-열-칸` | `B3-117-5`. 열은 세 자리, 칸은 1~8 (열마다 칸 수가 다르다) |
@@ -95,7 +95,7 @@ B1-073-4,S,-132.00,3,1
 | `relocations` | 선적 중 앞을 막은 차를 다른 칸으로 옮겨 세운 횟수. 재배치(`moves`)는 넣지 않는다 |
 | `out_of_order` | 옮길 칸이 없어 지역 차례를 어기고 실은 차 |
 | `blocked` | 배정한 칸이나 `to_slot` 에 세울 수 없어 기본 규칙으로 넘기거나 건너뛴 차 |
-| `load_time_s` | 선적을 시작한 시각부터 선적 대상 차가 모두 배 갑판에 내려진 시각까지 |
+| `load_time_s` | `base_s` 부터 마지막 대상 차(다음에 떠나는 배에 실을 차)가 배 갑판에 내려진 시각까지 |
 | `exit_wait_avg_s`, `exit_wait_max_s` | 차가 공장 출구에 선 때부터 출발한 때까지 |
 | `departures` | `base_s` 뒤로 배가 출항한 횟수 |
 | `moved` | `moves` 에서 실제로 옮긴 차의 수 |
@@ -132,7 +132,20 @@ B1-073-4,S,-132.00,3,1
 | `vehicles[]` 의 `vin`, `seq`, `region`, `ship`, `plan_off_s` | 그 차의 수출 지역과 배, 출고 계획 시각. `seq` 가 생산계획서에 있으면 차종과 색, 만든 공장을 그 줄에서 가져온다 (시뮬레이션 모드). 없으면 EV 공장 GV90 으로 세우고 `seq` 는 파일 값을 그대로 쓴다 |
 | `next_seq` | 시작 상태에 세운 차가 없는 공장은 이 `seq` 앞의 줄을 이미 나온 것으로 친다. 세운 차가 있는 공장은 세운 차 가운데 가장 뒤의 줄 다음부터 낸다 |
 
-다른 칸(`robots`, `closed_slots`, `ships`, `base_s`)은 읽지 않는다. 시작 시각은 늘 처음(0초)이다. `Titanic.Dashboard dump` 로 뽑은 파일을 다시 읽으면 같은 칸에 같은 VIN 의 차가 선다.
+| `closed_slots` | 그 칸을 사용 불가로 두고 `until_s`(파일의 `base_s` 기준으로 옮김)에 푼다 |
+
+다른 칸(`robots`, `ships`)은 읽지 않는다. 시작 시각은 늘 처음(0초)이다. `Titanic.Dashboard dump` 로 뽑은 파일을 다시 읽으면 같은 칸에 같은 VIN 의 차가 선다(6,119대, 사용 불가 568칸으로 확인). DefaultGame.ini 의 `StartState` 는 시뮬레이션 모드(`Titanic.Sim on`)에서만 쓰고, 지금 값은 우린님 PR 6 의 `sim/initial_yard.json`(2,000대)이다.
+
+### 계획서와 칸 구조는 계산 서버가 같은 파일을 쓴다
+
+- 생산계획서: 계산 서버는 `backend/scorer/data/demo/production_plan.csv`, Unreal 은 같은 내용의 사본 `unreal/Content/Data/sim/production_plan.csv` 를 읽는다. 요청의 `plan_ref` 는 파일 이름이다. 두 파일이 같은지는 `git rev-parse HEAD:backend/scorer/data/demo/production_plan.csv HEAD:unreal/Content/Data/sim/production_plan.csv` 의 두 값이 같은지로 본다. 계획서를 바꾸면 두 곳을 같은 커밋에서 바꾼다.
+- 칸 구조: `yard_slots.csv`, `yard_access.csv` 는 요청에 싣지 않는다. 12,150칸은 실행 중 바뀌지 않고 요청이 이미 1~2 MB 이기 때문이다. 계산 서버는 `backend/scorer/data/` 의 두 파일을 쓰고(`layout.json` 이 바뀔 때 `tools/export_yard.bat` 으로 다시 뽑는다), 요청의 `yard.layout` 으로 같은 판인지 확인한다. `hash` 는 `yard_slots.csv` 를 파일 차례대로 읽어 줄마다 `slot,x_m,y_m` 과 줄바꿈(`\n`)을 이은 바이트(좌표는 파일에 적힌 소수 둘째 자리 글자 그대로)의 FNV-1a 64비트 값을 16자리 소문자 16진수로 쓴 것이다. 지금 값은 `54e623adc5deb644` 이고, PR 6 의 `yard_slots.csv` 로 셈한 값과 같다. 다르면 400 `LAYOUT_MISMATCH` 로 거절한다.
+
+### 운항 계획과 선적 (임시)
+
+- `unreal/Content/Data/sim/sailing_plan.csv`: `ship, departure_s, load_start_s, capacity`. 시뮬레이션은 `load_start_s` 에 그 배에 정해진 차를 선적 줄에 넣기 시작하고(빈칸 5% 규칙이나 버튼과 상관없이), 30분마다 새로 세운 그 배의 차를 더 넣는다. 출항 2시간 전(선적 마감) 뒤에 세운 차는 이번 항차에 싣지 않는다. 배는 용량을 다 채우지 않아도 정해진 차를 다 실으면 정시다.
+- 배 용량 `capacity` 는 10,800대다. 현대글로비스가 2026년에 들인 세계 최대급 자동차 운반선이 10,800 CEU 급이다. CEU 는 소형차 기준 환산이라 GV90 같은 대형 SUV 는 실제로 덜 실린다. 3D 배의 갑판 자리는 배마다 1,452자리라, 갑판이 차면 그 배의 갑판만 비우고 계속 싣는다(실린 대수는 누적).
+- 선적 속도(시뮬레이션 값, 실측 아님): 배 안 경사로 길은 한 줄이라 오르는 조와 내려오는 조가 번갈아 다니고, 같은 쪽으로 가는 조는 8초씩 띄워 줄지어 다닌다. 시연 데이터(시작 2,000대 + 계획서)로 첫 16시간에 S1 에 773대가 실렸다(시간당 처음 88대, 높은 층을 채우는 뒤로 30대). 전에는 배마다 한 조만 경사로를 써서 345대였다. 이 속도로는 S1 에 정해진 차(약 2,300대)를 하루에 다 싣지 못하므로 지금의 출항 시각(S1 0~57600, S2 57600~115200)은 임시다.
 
 ## 확인 방법
 
@@ -150,7 +163,8 @@ curl -s -X POST http://localhost:8080/api/orders/{order_id}/actual -H "Content-T
 | 항목 | Unreal 쪽 임시 값 |
 | --- | --- |
 | 이벤트 세 종류(`ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY`)를 명세에 넣을지 | 넣자고 제안 ([api.md](api.md) 의 "명세와 다른 것") |
-| `yard.ships`, `yard.closed_slots`, 요약 숫자의 `ships`, `amr_work_s`, `amr_distance_m` | 넣자고 제안 |
+| `yard.ships`, `yard.closed_slots`, `yard.layout` | 확정 (api.md) |
+| 요약 숫자의 `ships`, `amr_work_s`, `amr_distance_m` | 넣자고 제안 |
 | 다른 주차장으로 옮기는 재배치를 허용할지 | 허용하지 않음 (위 조건) |
 | 계산 제한 시간 | 30초가 지나면 화면에 실패로 표시 |
 | 처음부터 야적장에 있던 차의 `seq` | 시작 상태 파일의 값을 그대로 쓴다. 계획서에 없는 차는 음수로 주기를 권한다 |
