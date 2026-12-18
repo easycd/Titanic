@@ -748,8 +748,10 @@ void ATwinFactory::UpdateVehicleLog()
 		{
 			return;
 		}
+		// 시뮬레이션 모드에서는 EV 공장도 계획서에 남은 줄이 있을 때만 차를 낸다 (계획서의 마지막 차 뒤로는 생산을 멈춘다)
+		const bool bPlanned = !bSimMode || !Flow.IsReady() || Plan.Row(Flow.Source(0).Id, SeqIn - PlanBase) != nullptr;
 		const bool bOff = SeqOff < SeqIn && CarTimes(SeqOff, Unused, TOff) && TOff <= SimTime;
-		const bool bIn = TIn <= SimTime;
+		const bool bIn = bPlanned && TIn <= SimTime;
 		// 나머지 공장 가운데 가장 먼저 차가 나올 곳. 시뮬레이션 모드에서는 계획서에 그 공장의 차가 남아 있을 때만 나온다
 		int32 Src = INDEX_NONE;
 		int64 SrcNth = 0;
@@ -2405,7 +2407,7 @@ int32 ATwinFactory::CheckYard(double Seconds, double Back)
 		}
 	}
 	UpdateYard();
-	UE_LOG(LogTitanic, Display, TEXT("야적장 점검: %.0f s 구간, 차 %d대의 일정, 움직이는 것끼리 겹침 %d건, 고정물과 겹침 %d건 (%d시각, 상자 %d개), 일정 무리 %d건"),
-		T1 - T0, Flow.NumJobs(), Moving, Static, Samples, Queries, Flow.NumLate());
+	UE_LOG(LogTitanic, Display, TEXT("야적장 점검: %.0f s 구간, 차 %d대의 일정, 움직이는 것끼리 겹침 %d건, 고정물과 겹침 %d건 (%d시각, 상자 %d개), 일정 무리 %d건 (주차 %d, 출구 %d, 작업자 %d, 선적·재배치 %d, 셔틀 %d)"),
+		T1 - T0, Flow.NumJobs(), Moving, Static, Samples, Queries, Flow.NumLate(), Flow.NumLate(0), Flow.NumLate(1), Flow.NumLate(2), Flow.NumLate(3), Flow.NumLate(4));
 	return Moving + Static + Flow.NumLate();
 }

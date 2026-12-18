@@ -947,6 +947,7 @@ void FYardFlow::Reset()
 	DropTimes.clear();
 	MaxSpan = 0.0;
 	Late = 0;
+	std::fill(std::begin(LateBy), std::end(LateBy), 0);
 	Releases = 0;
 	Moves.clear();
 	MoveEnd.clear();
@@ -1326,11 +1327,11 @@ bool FYardFlow::Dispatch(const FParkingRequest& Request, double TOff, IParkingPl
 	const FRoadPath& Path = Src.Drive[static_cast<size_t>(Job.Bay)];
 	if (!bPlaced || Slot < 0 || !Job.bClear)
 	{
-		++Late;                                             // 인계 자리가 겹치거나, 세울 칸이 없거나, 로봇이 비켜 갈 틈을 찾지 못했다
+		++Late, ++LateBy[0];                                // 인계 자리가 겹치거나, 세울 칸이 없거나, 로봇이 비켜 갈 틈을 찾지 못했다
 	}
 	if (Job.TDepart - Ready > (bDriven ? std::max(TaktSec - Src.Board - 10.0, 0.0) : std::max(Src.Takt, 60.0)))
 	{
-		++Late;                                             // 다음 차가 나올 때까지 출구를 비우지 못했다
+		++Late, ++LateBy[1];                                // 다음 차가 나올 때까지 출구를 비우지 못했다
 	}
 	if (Slot >= 0)
 	{
@@ -1446,7 +1447,7 @@ bool FYardFlow::Dispatch(const FParkingRequest& Request, double TOff, IParkingPl
 			const std::map<long long, FTrip>::const_iterator Trip = Trips.find(Prev.Trip);
 			if (Trip == Trips.end() || !Trip->second.bPlanned || WalkBack(Prev, Trip->second).End() + 5.0 > Job.ToCar.T0)
 			{
-				++Late;
+				++Late, ++LateBy[2];
 			}
 		}
 		DriverJobs[static_cast<size_t>(Job.Driver)].push_back(Index);
@@ -2671,7 +2672,7 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 	}
 	if (!Settle(Job, Cut, MinShift, TLift, TDrop, R.Now.T))
 	{
-		++Late;
+		++Late, ++LateBy[3];
 	}
 	if (!Job.Cross.empty())
 	{
@@ -2870,7 +2871,7 @@ void FYardFlow::PlanTrip(long long Index)
 	double& Ready = ShuttleReady[static_cast<size_t>(Trip.Shuttle)];
 	if (Ready > Board)
 	{
-		++Late;                                             // 셔틀이 아직 돌아오지 않았다
+		++Late, ++LateBy[4];                                // 셔틀이 아직 돌아오지 않았다
 		Board = Ready;
 	}
 	// 정류장에는 한 대만 선다. 다른 셔틀이 돌아와 비켜 줄 때까지는 차고에서 나오지 않는다.

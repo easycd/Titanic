@@ -14,13 +14,13 @@
       {"vin": "KMTGV9EA0TU002304", "seq": 3625, "region": "미국", "ship": "S1", "plan_off_s": 35040, "state": "PARKED"},
       {"vin": "KMTGV9EA2TU002319", "seq": 3667, "region": "중동", "ship": "S2", "plan_off_s": 35940, "state": "IN_TRANSIT"}
     ],
-    "robots": {"B": 27, "C": 16},
+    "robots": {"B": 39, "C": 16},
     "closed_slots": [
       {"zone": "B5", "columns": [1, 56], "until_s": 43200}
     ],
     "ships": [
-      {"ship": "S1", "load_start_s": 0, "departure_s": 57600, "capacity": 10800, "loaded": 1130},
-      {"ship": "S2", "load_start_s": 57600, "departure_s": 115200, "capacity": 10800, "loaded": 0}
+      {"ship": "S1", "load_start_s": 0, "departure_s": 138600, "capacity": 10800, "loaded": 830},
+      {"ship": "S2", "load_start_s": 138600, "departure_s": 299400, "capacity": 10800, "loaded": 0}
     ]
   },
   "events": [

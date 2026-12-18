@@ -278,6 +278,7 @@ public:
 	int NumDrivers() const { return DriverCount; }
 	int NumJobs() const { return static_cast<int>(Jobs.size()); }
 	int NumLate() const { return Late; }                   // 일정이 밀려 무리가 생긴 횟수 (인계 자리 겹침, 작업자·셔틀 지각)
+	int NumLate(int Why) const { return Why >= 0 && Why < 5 ? LateBy[Why] : 0; }   // 0 주차 일정, 1 출구, 2 작업자, 3 선적·재배치 이동, 4 셔틀
 	double Axle() const { return AxleHalf; }
 	double Height(double X, double Y) const { return Ground.Height(X, Y); }
 	const FVec3& Bay(int Index) const { return Bays[static_cast<size_t>(Index)]; }
@@ -592,6 +593,7 @@ private:
 	std::vector<double> DropTimes;                         // 오름차순
 	double MaxSpan = 0.0;
 	int Late = 0, Releases = 0;
+	int LateBy[5] = {};
 
 	// 선적
 	std::vector<FShip> LoadShips;
