@@ -592,7 +592,9 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 				Text(Of(Owner, [Level](STwinDashboard& D)
 				{
 					const FDashJob* J = JobOf(D, Level);
-					return D.GetOrder().Status == EDashOrder::Sending ? FString(TEXT("서버에 요청 중")) : J && J->Status == EDashJob::Running ? FString(TEXT("계산 중")) : FString(TEXT("차례 기다리는 중"));
+					// 요청이 거절됐으면(400, 409, 다섯 번 받은 429) 서버는 이 단계를 계산하지 않는다. 까닭은 위쪽에 message 로 보인다
+					return D.GetOrder().Status == EDashOrder::Failed ? FString(TEXT("요청 실패 · 계산하지 않음"))
+						: D.GetOrder().Status == EDashOrder::Sending ? FString(TEXT("서버에 요청 중")) : J && J->Status == EDashJob::Running ? FString(TEXT("계산 중")) : FString(TEXT("차례 기다리는 중"));
 				}), 14.0f, FSlateColor(Sub()))
 			]
 		]
@@ -1074,7 +1076,7 @@ TSharedRef<SWidget> BuildEventInput(const FOwner& Owner)
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
 						[
-							Text(LOCTEXT("EventHint", "요청하면 무대응·덜 바꿈·중간·많이 바꿈 네 대응안을 서버가 계산합니다. 서버에 닿지 않으면 가짜 응답으로 채웁니다."), 12.5f, FSlateColor(Sub()))
+							Text(LOCTEXT("EventHint", "요청하면 무대응·덜 바꿈·중간·많이 바꿈 네 대응안을 서버가 계산합니다. 서버에 연결되지 않으면 가짜 응답으로 채우고, 서버 오류는 그대로 보입니다."), 12.5f, FSlateColor(Sub()))
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 8.0f, 0.0f)
 						[

@@ -614,6 +614,15 @@ bool FYardFlow::Load(const JValue& Yard, const JValue& GroundJson, const std::ve
 				const JValue& P = JL["route"][K];
 				Level.Route.push_back({P[static_cast<size_t>(0)].AsNum(), P[static_cast<size_t>(1)].AsNum(), Ship.Z + P[static_cast<size_t>(2)].AsNum()});
 			}
+			for (size_t K = 0; K < JL["back"].Size(); ++K)
+			{
+				const JValue& P = JL["back"][K];
+				Level.Back.push_back({P[static_cast<size_t>(0)].AsNum(), P[static_cast<size_t>(1)].AsNum(), Ship.Z + P[static_cast<size_t>(2)].AsNum()});
+			}
+			if (Level.Back.size() != Level.Route.size())
+			{
+				Level.Back = Level.Route;                       // 내려오는 줄이 없는 배: 한 줄을 같이 쓴다
+			}
 			for (size_t K = 0; K < JL["lanes"].Size(); ++K)
 			{
 				const JValue& P = JL["lanes"][K];
@@ -938,6 +947,7 @@ void FYardFlow::Reset()
 	DropTimes.clear();
 	MaxSpan = 0.0;
 	Late = 0;
+	std::fill(std::begin(LateBy), std::end(LateBy), 0);
 	Releases = 0;
 	Moves.clear();
 	MoveEnd.clear();
@@ -1317,11 +1327,11 @@ bool FYardFlow::Dispatch(const FParkingRequest& Request, double TOff, IParkingPl
 	const FRoadPath& Path = Src.Drive[static_cast<size_t>(Job.Bay)];
 	if (!bPlaced || Slot < 0 || !Job.bClear)
 	{
-		++Late;                                             // 인계 자리가 겹치거나, 세울 칸이 없거나, 로봇이 비켜 갈 틈을 찾지 못했다
+		++Late, ++LateBy[0];                                // 인계 자리가 겹치거나, 세울 칸이 없거나, 로봇이 비켜 갈 틈을 찾지 못했다
 	}
 	if (Job.TDepart - Ready > (bDriven ? std::max(TaktSec - Src.Board - 10.0, 0.0) : std::max(Src.Takt, 60.0)))
 	{
-		++Late;                                             // 다음 차가 나올 때까지 출구를 비우지 못했다
+		++Late, ++LateBy[1];                                // 다음 차가 나올 때까지 출구를 비우지 못했다
 	}
 	if (Slot >= 0)
 	{
@@ -1437,7 +1447,7 @@ bool FYardFlow::Dispatch(const FParkingRequest& Request, double TOff, IParkingPl
 			const std::map<long long, FTrip>::const_iterator Trip = Trips.find(Prev.Trip);
 			if (Trip == Trips.end() || !Trip->second.bPlanned || WalkBack(Prev, Trip->second).End() + 5.0 > Job.ToCar.T0)
 			{
-				++Late;
+				++Late, ++LateBy[2];
 			}
 		}
 		DriverJobs[static_cast<size_t>(Job.Driver)].push_back(Index);
@@ -1850,12 +1860,25 @@ int FYardFlow::NumDeckSlots() const
 int FYardFlow::PickLane(int Ship) const
 {
 	const FShip& S = LoadShips[static_cast<size_t>(Ship)];
+	// 줄은 채우는 층 순서대로 적혀 있다. 덜 찬 층 가운데 앞의 OpenLevels 개 층을 같이 채운다.
+	// 한 줄에는 로봇이 한 대씩만 들어가므로 한 층(6~12줄)만 열면 로봇이 줄 앞에서 기다린다
 	int Best = -1;
-	for (size_t L = 0; L < S.Lanes.size(); ++L)                            // 줄은 채우는 층 순서대로 적혀 있다
+	int Open[8] = {};
+	int NumOpen = 0;
+	for (size_t L = 0; L < S.Lanes.size(); ++L)
 	{
-		if (S.Filled[L] >= S.Lanes[L].Count || (Best >= 0 && S.Lanes[L].Level != S.Lanes[static_cast<size_t>(Best)].Level))
+		if (S.Filled[L] >= S.Lanes[L].Count)
 		{
 			continue;
+		}
+		const int Level = S.Lanes[L].Level;
+		if (std::find(Open, Open + NumOpen, Level) == Open + NumOpen)
+		{
+			if (NumOpen >= std::min(OpenLevels, 8))
+			{
+				continue;
+			}
+			Open[NumOpen++] = Level;
 		}
 		if (Best < 0 || S.LaneBusy[L] < S.LaneBusy[static_cast<size_t>(Best)])
 		{
@@ -1863,6 +1886,25 @@ int FYardFlow::PickLane(int Ship) const
 		}
 	}
 	return Best;
+}
+
+double FYardFlow::RouteClear(const std::vector<FShip::FRouteSeg>& Mine, const std::vector<FShip::FRouteSeg>& Theirs, double Shift)
+{
+	// 로봇은 뱃머리를 본 채 다니므로 앞뒤(U)로 6.1 m, 옆(V)으로 2.6 m 를 차지한다. 두 로봇의 자리가 겹치지 않을 만큼 띄운다
+	constexpr double GapU = 6.5, GapV = 2.9, GapZ = 1.0, GapT = 1.0;
+	double Need = -Never;
+	for (const FShip::FRouteSeg& M : Mine)
+	{
+		for (const FShip::FRouteSeg& O : Theirs)
+		{
+			const bool bSpace = M.U0 - GapU < O.U1 && O.U0 < M.U1 + GapU && M.V0 - GapV < O.V1 && O.V0 < M.V1 + GapV && M.Z0 - GapZ < O.Z1 && O.Z0 < M.Z1 + GapZ;
+			if (bSpace && M.T0 + Shift - GapT < O.T1 && O.T0 < M.T1 + Shift + GapT)
+			{
+				Need = std::max(Need, O.T1 + GapT + 0.01 - M.T0);
+			}
+		}
+	}
+	return Need;
 }
 
 bool FYardFlow::RouteOpen(int Ship, double P, int Hub) const
@@ -1886,7 +1928,7 @@ bool FYardFlow::RouteOpen(int Ship, double P, int Hub) const
 	const double At = P + S.RouteLead[static_cast<size_t>(Hub)];
 	for (const FShip::FRouteUse& Use : S.RouteUse)
 	{
-		if (std::fabs(At - Use.In0) < RouteGap || (At < Use.Out1 + 1.0 && Use.Out0 < At + 1.0))
+		if (std::fabs(At - Use.In0) < RouteGap)               // 마주 오는 조와는 일정을 짤 때 비킨다
 		{
 			return false;
 		}
@@ -2359,6 +2401,7 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 	double TDrop = 0.0, TExitB = 0.0, AisleB = AisleA;
 	int ColumnB = -1, DeckLane = -1, DeckIndex = -1;
 	double TLand = 0.0, TRouteIn = 0.0, TRouteTop = 0.0, TBackIn = 0.0, TRouteOut = -1.0;
+	std::vector<FShip::FRouteSeg> UpSegs, DownSegs;        // 배 안 길에서 지난 토막 (이 일의 시각)
 	if (Kind == 1)
 	{
 		// 그 배의 갑판이 찼으면 그 배의 갑판만 비운다. 다른 배에 실으면 배마다 실린 대수가 어긋난다
@@ -2418,13 +2461,26 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 		// 다른 층은 뱃전의 경사로로 간다. 뱃머리를 본 채 앞뒤와 옆으로만 움직인다
 		TRouteIn = R.Now.T;
 		double WX = 0.0, WY = 0.0;
+		// 지난 토막을 배 좌표로 적는다. 마주 오는 조와 겹치는지 볼 때 쓴다
+		const FDeckLane& DeckRow = S.Lanes[static_cast<size_t>(DeckLane)];
+		FVec3 Prev{0.0, 0.0, S.Z};
+		const auto Walk = [&](std::vector<FShip::FRouteSeg>& Out, const FVec3& To, double Speed)
+		{
+			const double T0 = R.Now.T;
+			Local(To, WX, WY);
+			R.MoveTo(WX, WY, To.Z, Speed);
+			if (!Level.Route.empty())
+			{
+				Out.push_back({std::min(Prev.X, To.X), std::max(Prev.X, To.X), std::min(Prev.Y, To.Y), std::max(Prev.Y, To.Y), std::min(Prev.Z, To.Z), std::max(Prev.Z, To.Z), T0, R.Now.T});
+			}
+			Prev = To;
+		};
 		for (const FVec3& Point : Level.Route)
 		{
-			Local(Point, WX, WY);
-			R.MoveTo(WX, WY, Point.Z, RobotSpeed);
+			Walk(UpSegs, Point, RobotSpeed);
 		}
 		TRouteTop = R.Now.T;
-		R.MoveTo(AisleX, AisleY, DeckZ, RobotSpeed);        // 가로 통로를 옆으로 간다
+		Walk(UpSegs, FVec3{DeckRow.U0, DeckRow.V, DeckZ}, RobotSpeed);   // 가로 통로를 옆으로 간다
 		const double TEnter = R.Now.T;
 		R.Move(SpotX, SpotY, RobotSlot);
 		R.Hold(LiftTime, 1.0, 0.0);
@@ -2433,14 +2489,14 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 		R.Move(AisleX, AisleY, RobotSlot * 1.5);
 		TExitB = R.Now.T;
 		TBackIn = R.Now.T;
-		for (size_t I = Level.Route.size(); I-- > 0;)
+		Prev = FVec3{DeckRow.U0, DeckRow.V, DeckZ};
+		for (size_t I = Level.Back.size(); I-- > 0;)
 		{
-			Local(Level.Route[I], WX, WY);
-			R.MoveTo(WX, WY, Level.Route[I].Z, RobotEmpty);
+			Walk(DownSegs, Level.Back[I], RobotEmpty);
 		}
 		if (!Level.Route.empty())
 		{
-			R.MoveTo(S.X, S.Y, S.Z, RobotEmpty);
+			Walk(DownSegs, FVec3{0.0, 0.0, S.Z}, RobotEmpty);
 		}
 		TRouteOut = Level.Route.empty() ? -1.0 : R.Now.T;
 		R.Move(OutX0, OutY0, RobotEmpty);
@@ -2492,13 +2548,14 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 					{
 						Need = std::max(Need, Use.Out1 + RouteGap + 0.01 - TRouteOut);
 					}
-					if (In0 < Use.Out1 + 1.0 && Use.Out0 < In1 + 1.0)                 // 내려오는 조가 있으면 오르지 않는다
+					// 마주 오는 조: 경사로와 곧은 길은 줄이 달라 비켜 가고, 돌아가는 길과 옆으로 건너는 곳에서 겹치면 그 조가 지난 뒤에 간다
+					if (In0 < Use.Out1 + 1.0 && Use.Out0 < In1 + 1.0)
 					{
-						Need = std::max(Need, Use.Out1 + 1.01 - TRouteIn);
+						Need = std::max(Need, RouteClear(UpSegs, Use.Down, Earliest));
 					}
-					if (Out0 < Use.In1 + 1.0 && Use.In0 < Out1 + 1.0)                 // 오르는 조가 있으면 내려오지 않는다
+					if (Out0 < Use.In1 + 1.0 && Use.In0 < Out1 + 1.0)
 					{
-						Need = std::max(Need, Use.In1 + 1.01 - TBackIn);
+						Need = std::max(Need, RouteClear(DownSegs, Use.Up, Earliest));
 					}
 					if (Need > Earliest)
 					{
@@ -2615,7 +2672,7 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 	}
 	if (!Settle(Job, Cut, MinShift, TLift, TDrop, R.Now.T))
 	{
-		++Late;
+		++Late, ++LateBy[3];
 	}
 	if (!Job.Cross.empty())
 	{
@@ -2656,7 +2713,18 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 			{
 				S.RouteUse.erase(S.RouteUse.begin(), S.RouteUse.begin() + 128);
 			}
-			S.RouteUse.push_back({Job.Shift[1] + TRouteIn, Job.Shift[1] + TRouteTop, Job.Shift[2] + TBackIn, Job.Shift[2] + TRouteOut});
+			FShip::FRouteUse Use{Job.Shift[1] + TRouteIn, Job.Shift[1] + TRouteTop, Job.Shift[2] + TBackIn, Job.Shift[2] + TRouteOut, UpSegs, DownSegs};
+			for (FShip::FRouteSeg& Seg : Use.Up)
+			{
+				Seg.T0 += Job.Shift[1];
+				Seg.T1 += Job.Shift[1];
+			}
+			for (FShip::FRouteSeg& Seg : Use.Down)
+			{
+				Seg.T0 += Job.Shift[2];
+				Seg.T1 += Job.Shift[2];
+			}
+			S.RouteUse.push_back(std::move(Use));
 		}
 		S.LastDrop = std::max(S.LastDrop, Job.TDrop);
 		Aboard.push_back({Sequence, Ship, DeckLane, DeckIndex, Job.TDrop, Never});
@@ -2803,7 +2871,7 @@ void FYardFlow::PlanTrip(long long Index)
 	double& Ready = ShuttleReady[static_cast<size_t>(Trip.Shuttle)];
 	if (Ready > Board)
 	{
-		++Late;                                             // 셔틀이 아직 돌아오지 않았다
+		++Late, ++LateBy[4];                                // 셔틀이 아직 돌아오지 않았다
 		Board = Ready;
 	}
 	// 정류장에는 한 대만 선다. 다른 셔틀이 돌아와 비켜 줄 때까지는 차고에서 나오지 않는다.

@@ -278,6 +278,7 @@ public:
 	int NumDrivers() const { return DriverCount; }
 	int NumJobs() const { return static_cast<int>(Jobs.size()); }
 	int NumLate() const { return Late; }                   // 일정이 밀려 무리가 생긴 횟수 (인계 자리 겹침, 작업자·셔틀 지각)
+	int NumLate(int Why) const { return Why >= 0 && Why < 5 ? LateBy[Why] : 0; }   // 0 주차 일정, 1 출구, 2 작업자, 3 선적·재배치 이동, 4 셔틀
 	double Axle() const { return AxleHalf; }
 	double Height(double X, double Y) const { return Ground.Height(X, Y); }
 	const FVec3& Bay(int Index) const { return Bays[static_cast<size_t>(Index)]; }
@@ -379,7 +380,8 @@ private:
 	{
 		int Deck = 0;
 		double Z = 0.0;
-		std::vector<FVec3> Route;
+		std::vector<FVec3> Route;                          // 오르는 길 (경사로의 오르는 줄)
+		std::vector<FVec3> Back;                           // 내려오는 길 (내려오는 줄). 거꾸로 간다. 없으면 Route
 	};
 
 	// 운반선. 주갑판부터 채우고 위층, 아래층 차례로 간다
@@ -393,12 +395,18 @@ private:
 		std::vector<FDeckLane> Lanes;
 		double Pitch = 5.6;
 		std::vector<double> RouteLead;                     // 인계 구역마다, 일을 시작해서 주갑판 가로 통로에 닿기까지 (가장 짧았던 것)
+		// 배 안 길의 한 토막 (배 좌표: U 뱃머리 쪽, V 옆, Z 높이)과 지나간 시간대
+		struct FRouteSeg
+		{
+			double U0 = 0.0, U1 = 0.0, V0 = 0.0, V1 = 0.0, Z0 = 0.0, Z1 = 0.0, T0 = 0.0, T1 = 0.0;
+		};
 		struct FRouteUse
 		{
 			double In0 = 0.0, In1 = 0.0, Out0 = 0.0, Out1 = 0.0;   // 경사로 길을 오른 시간대와 내려온 시간대
+			std::vector<FRouteSeg> Up, Down;                // 오를 때와 내려올 때 지난 토막
 		};
-		// 다른 층에 간 로봇이 경사로 길을 쓴 시간대. 길은 한 줄이라 오르는 조와 내려오는 조는 같이 다니지 않고,
-		// 같은 쪽으로 가는 조는 RouteGap 초씩 띄워 줄지어 다닌다
+		// 다른 층에 간 로봇이 경사로 길을 쓴 시간대. 경사로는 오르는 줄과 내려오는 줄이 따로라 마주 오는 조와는
+		// 돌아가는 길과 옆으로 건너는 곳에서만 비켜 가고, 같은 쪽으로 가는 조는 RouteGap 초씩 띄워 줄지어 다닌다
 		std::vector<FRouteUse> RouteUse;
 		double RouteSpan = 60.0;                           // 그 길을 쓴 가장 긴 시간
 		std::vector<int> Filled;                           // 줄마다 세운 대수
@@ -506,6 +514,8 @@ private:
 	bool PlanRobot(FJob& Job);
 	bool Settle(FJob& Job, const double Cut[2], const double MinShift[3], double TLift, double TDrop, double Duration);
 	int ParkingPairs(int Hub) const;
+	// Mine(이 일의 시각에 Shift 를 더함)이 Theirs 와 같은 때 같은 자리에 있으면, 비키려면 Shift 를 얼마로 늦춰야 하는지. 겹치지 않으면 -Never
+	static double RouteClear(const std::vector<FShip::FRouteSeg>& Mine, const std::vector<FShip::FRouteSeg>& Theirs, double Shift);
 	bool PlanNext(int Hub, double P, std::vector<FYardEvent>& Events);
 	void RoadToShip(FTrack& R, double U, double Lead, int Ship) const;
 	double ShipToRoad(FTrack& R, int Ship, double U) const;
@@ -548,6 +558,7 @@ private:
 	double LastEvPass = 0.0;
 	bool bEvPass = false;
 	double DriveSpeed = 8.0, DriveAccel = 1.2, BoardTime = 6.0;
+	int OpenLevels = 3;                                    // 배에서 같이 채우는 층 수
 	double RouteGap = 8.0;                                 // 경사로 길에서 같은 쪽으로 줄지어 가는 조 사이의 초
 	double AxleHalf = 1.6, RobotSpeed = 2.5, RobotEmpty = 3.0, RobotSlot = 1.2, RobotUnder = 1.0;
 	double TurnTime = 5.0, TurnEmpty = 3.0, GripTime = 3.0, LiftTime = 2.0, LiftHeight = 0.06;
@@ -582,6 +593,7 @@ private:
 	std::vector<double> DropTimes;                         // 오름차순
 	double MaxSpan = 0.0;
 	int Late = 0, Releases = 0;
+	int LateBy[5] = {};
 
 	// 선적
 	std::vector<FShip> LoadShips;
