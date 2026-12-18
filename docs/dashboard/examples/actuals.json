@@ -1,0 +1,12 @@
+{
+  "level": 2,
+  "finished_at_s": 177520,
+  "metrics": {
+    "load_complete_s": 177480, "moved_count": 214, "amr_work_s": 12060,
+    "rehandle_count": 41, "amr_distance_m": 318000,
+    "ships": [
+      {"ship": "S1", "planned_s": 158400, "expected_s": 158100, "on_time": true},
+      {"ship": "S2", "planned_s": 194400, "expected_s": 194400, "on_time": true}
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 # Unreal ↔ 서버 API 요청 사항
 
-Unreal 화면을 만드는 데 서버에서 받아야 하는 API는 필수 4개와 선택 1개다. 주소와 필드 이름은 Unreal 쪽 제안이며, 서버 담당과 맞춘 뒤 확정한다. 서버가 준비되기 전에는 Unreal이 이 문서의 예시 JSON을 가짜 응답으로 써서 개발한다.
+Unreal 화면을 만드는 데 서버에서 받아야 하는 API는 필수 4개와 선택 1개다. 주소와 필드 이름은 Unreal 쪽 제안이며, 서버 담당과 맞춘 뒤 확정한다. 서버가 준비되기 전에는 Unreal이 스스로 만든 가짜 응답을 쓴다. 서버 담당에게 전할 대응표, 값의 범위, 확인 방법은 [backend.md](backend.md), 예시 JSON 파일은 [examples/](examples/)에 있다.
 
 ## 호출 흐름
 
@@ -94,7 +94,7 @@ Unreal은 1초 간격으로 조회한다. `status`는 `QUEUED`, `RUNNING`, `DONE
     {
       "level": 2,
       "name": "부분 재배치",
-      "summary": "A4 차량과 입고 예정 차량을 B3·A5로 이동",
+      "summary": "A4 차량과 입고 예정 차량을 A5·A6로 이동",
       "metrics": {
         "saved_s": 8640, "load_complete_s": 177360, "moved_count": 214, "amr_work_s": 11400,
         "rehandle_count": 44, "amr_distance_m": 325000,
@@ -104,7 +104,7 @@ Unreal은 1초 간격으로 조회한다. `status`는 `QUEUED`, `RUNNING`, `DONE
         ]
       },
       "moves": [
-        {"order": 1, "vin": "KMTGV9EA7TU004821", "from": "A4-012-3", "to": "B3-117-5"},
+        {"order": 1, "vin": "KMTGV9EA7TU004821", "from": "A4-012-3", "to": "A5-031-1"},
         {"order": 2, "vin": "KMTGV9EA1TU005530", "from": null, "to": "B3-120-7"}
       ]
     }
@@ -222,6 +222,7 @@ Unreal은 1초 간격으로 조회한다. `status`는 `QUEUED`, `RUNNING`, `DONE
 
 Unreal 시뮬레이션의 주차 규칙이다. 지키지 않은 항목은 Unreal이 기본 규칙으로 다른 주차면에 세우므로 예측값과 실제값이 어긋난다.
 
+- `to`는 `from`과 같은 주차장(A, B, C)이어야 한다. 주차장 사이를 차를 들고 옮기는 로봇 길이 없다. 다른 주차장으로 보낼 차는 입고 전에 `from: null`로 배정만 바꾼다.
 - 한 열은 8면이고 통로에서 먼 안쪽부터 채운다. 안쪽이 비어 있는데 통로 쪽 면을 지정하면 안쪽 면은 그 뒤로 쓸 수 없다.
 - 앞이 막힌 차량은 꺼낼 수 없다. 앞 차량을 먼저 옮기는 항목이 `order`상 앞에 있어야 한다.
 - 같은 열에 연속으로 배정하면 앞 AMR이 나올 때까지 다음 AMR이 기다린다. 연속된 순서는 다른 열로 나누는 편이 빠르다.

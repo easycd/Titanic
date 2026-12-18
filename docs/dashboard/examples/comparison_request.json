@@ -1,0 +1,34 @@
+{
+  "scenario_id": "SC-03",
+  "base_time_s": 138730,
+  "event": {
+    "type": "ZONE_CLOSED",
+    "zones": ["A4"],
+    "ratio": 1.0,
+    "start_s": 138730,
+    "duration_s": 21600
+  },
+  "yard_state": {
+    "slots": [
+      {"slot": "A4-012-3", "state": "occupied", "vin": "KMTGV9EA7TU004821"},
+      {"slot": "A4-012-4", "state": "occupied", "vin": "KMHKN81AXTU001133"},
+      {"slot": "B3-120-7", "state": "reserved", "vin": "KMTGV9EA1TU005530"}
+    ],
+    "vehicles": [
+      {"vin": "KMTGV9EA7TU004821", "factory": "EV", "model": "GV90", "region": "US",
+       "ship": "S1", "state": "PARKED", "slot": "A4-012-3", "plan_off_s": 132060},
+      {"vin": "KMHKN81AXTU001133", "factory": "F1", "model": "아이오닉 5", "region": "EU",
+       "ship": "S1", "state": "PARKED", "slot": "A4-012-4", "plan_off_s": 131420},
+      {"vin": "KMTGV9EA1TU005530", "factory": "EV", "model": "GV90", "region": "US",
+       "ship": "S2", "state": "IN_TRANSIT", "slot": "B3-120-7", "plan_off_s": 138420}
+    ],
+    "amrs": [
+      {"id": "AMR-B01", "state": "IDLE", "battery": 88, "zone": null},
+      {"id": "AMR-B17", "state": "FAULT", "battery": 12, "zone": "B3"}
+    ],
+    "ships": [
+      {"ship": "S1", "capacity": 1452, "loaded": 812, "departure_s": 158400},
+      {"ship": "S2", "capacity": 1452, "loaded": 168, "departure_s": 194400}
+    ]
+  }
+}
