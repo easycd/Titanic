@@ -13,3 +13,6 @@ yarn-error.log*
 __pycache__/
 *.pyc
 .venv/
+
+# 결과 보고서 CLI 가 만드는 파일
+result-report/out/
