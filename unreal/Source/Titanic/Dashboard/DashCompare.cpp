@@ -592,7 +592,9 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 				Text(Of(Owner, [Level](STwinDashboard& D)
 				{
 					const FDashJob* J = JobOf(D, Level);
-					return D.GetOrder().Status == EDashOrder::Sending ? FString(TEXT("서버에 요청 중")) : J && J->Status == EDashJob::Running ? FString(TEXT("계산 중")) : FString(TEXT("차례 기다리는 중"));
+					// 요청이 거절됐으면(400, 409, 다섯 번 받은 429) 서버는 이 단계를 계산하지 않는다. 까닭은 위쪽에 message 로 보인다
+					return D.GetOrder().Status == EDashOrder::Failed ? FString(TEXT("요청 실패 · 계산하지 않음"))
+						: D.GetOrder().Status == EDashOrder::Sending ? FString(TEXT("서버에 요청 중")) : J && J->Status == EDashJob::Running ? FString(TEXT("계산 중")) : FString(TEXT("차례 기다리는 중"));
 				}), 14.0f, FSlateColor(Sub()))
 			]
 		]
