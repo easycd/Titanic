@@ -39,9 +39,21 @@ constexpr double OrderMoveS = 360.0;                            // 재배치 한
 constexpr double OrderLoadS = 420.0;                            // 선적 한 대에 로봇이 쓰는 시간
 constexpr double OrderMoveM = 180.0;                            // 재배치 한 대의 이동 거리
 
-int64 OrderSeq(const Twin::FVehicleLog& Log, const Twin::FVehicleRecord& R)
+// 생산계획서의 seq. 계획서 밖의 차(실시간 모드)는 일련번호로 대신한다
+int64 OrderSeq(const ATwinFactory& Factory, const Twin::FVehicleRecord& R)
 {
-	return R.Serial - Log.Rule.FirstSerial;
+	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
+	const int32 Index = static_cast<int32>(&R - Log.Vehicles().data());
+	const int64 Plan = Factory.GetPlanSeq(Index);
+	return Plan != MIN_int64 ? Plan : R.Serial - Log.Rule.FirstSerial;
+}
+
+// 공장 출고 계획 시각. 계획서에 plan_off_s 가 없으면 실제로 나온 시각
+double OrderPlanOff(const ATwinFactory& Factory, const Twin::FVehicleRecord& R)
+{
+	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
+	double Off = 0.0;
+	return Factory.GetPlanOff(static_cast<int32>(&R - Log.Vehicles().data()), Off) ? Off : R.TLineOff;
 }
 
 FString OrderShip(const Twin::FVehicleRecord& R)
@@ -141,12 +153,12 @@ FString FDashClient::RequestJson(const ATwinFactory& Factory, const FDashEventIn
 	W->WriteValue(TEXT("base_s"), FMath::FloorToInt64(T));
 	W->WriteObjectStart(TEXT("yard"));
 	W->WriteValue(TEXT("plan_ref"), TEXT("production_plan.csv"));
-	int64 NextSeq = -1, MaxSeq = -1;
+	int64 NextSeq = Factory.GetNextPlanSeq(), MaxSeq = -1;
 	for (const Twin::FVehicleRecord& R : Vehicles)
 	{
-		const int64 Seq = OrderSeq(Log, R);
+		const int64 Seq = OrderSeq(Factory, R);
 		MaxSeq = FMath::Max(MaxSeq, Seq);
-		if (R.State == Twin::EVehicleState::OnLine && (NextSeq < 0 || Seq < NextSeq))
+		if (Factory.GetNextPlanSeq() < 0 && R.State == Twin::EVehicleState::OnLine && (NextSeq < 0 || Seq < NextSeq))
 		{
 			NextSeq = Seq;
 		}
@@ -194,9 +206,10 @@ FString FDashClient::RequestJson(const ATwinFactory& Factory, const FDashEventIn
 		}
 		W->WriteObjectStart();
 		W->WriteValue(TEXT("vin"), OrderUtf8(R.Vin));
-		W->WriteValue(TEXT("seq"), OrderSeq(Log, R));
+		W->WriteValue(TEXT("seq"), OrderSeq(Factory, R));
 		W->WriteValue(TEXT("region"), Dash::RegionCode(OrderUtf8(R.Region)));
 		W->WriteValue(TEXT("ship"), OrderShip(R));
+		W->WriteValue(TEXT("plan_off_s"), FMath::FloorToInt64(OrderPlanOff(Factory, R)));
 		W->WriteValue(TEXT("state"), FString(UTF8_TO_TCHAR(Twin::ToString(R.State))));
 		W->WriteObjectEnd();
 	}
@@ -206,7 +219,7 @@ FString FDashClient::RequestJson(const ATwinFactory& Factory, const FDashEventIn
 	TMap<FString, int32> Hubs;
 	for (int32 P = 0; Flow.IsReady() && P < Flow.NumPairs(); ++P)
 	{
-		++Hubs.FindOrAdd(OrderUtf8(Flow.PairHubId(P)));
+		Hubs.FindOrAdd(OrderUtf8(Flow.PairHubId(P))) += Flow.IsPairDown(P, T) ? 0 : 1;     // 고장 난 조는 뺀다
 	}
 	for (const TPair<FString, int32>& Hub : Hubs)
 	{
@@ -214,7 +227,15 @@ FString FDashClient::RequestJson(const ATwinFactory& Factory, const FDashEventIn
 	}
 	W->WriteObjectEnd();
 
+	// 이미 사용 불가인 칸 (앞서 적용한 이벤트)
 	W->WriteArrayStart(TEXT("closed_slots"));
+	for (size_t I = 0; Flow.IsReady() && Flow.NumClosed() > 0 && I < Log.Slots().size(); ++I)
+	{
+		if (Flow.IsClosed(static_cast<int>(I)))
+		{
+			W->WriteValue(OrderUtf8(Log.Slots()[I].Id));
+		}
+	}
 	W->WriteArrayEnd();
 
 	W->WriteArrayStart(TEXT("ships"));
@@ -411,6 +432,17 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 		Extra = FMath::Min(Event.DelayS, Event.Count * OrderLoadS / Pairs);
 	}
 
+	// 로봇이 지금까지 움직인 빠르기 (지난 4시간). 이벤트와 상관없이 주차·선적으로 움직일 거리를 어림한다
+	double MetersPerS = 0.0;
+	if (Flow.IsReady() && T > Factory.StartTime)
+	{
+		const double From = FMath::Max(Factory.StartTime, T - 4.0 * 3600.0);
+		Twin::FYardTotals Recent;
+		Flow.Totals(From, T, Recent);
+		MetersPerS = Recent.RobotDistanceM / FMath::Max(600.0, T - From);
+	}
+	const double FirstDeparture = First >= 0 ? Sailing.Ships()[static_cast<size_t>(First)].Departure : T;
+
 	int32 Order = 0;
 	TSet<int32> Used;
 	for (int32 L = 0; L < DashLevels; ++L)
@@ -443,7 +475,7 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 			{
 				FDashAssign& Assign = Job.Assignments.AddDefaulted_GetRef();
 				Assign.Vin = OrderUtf8(Incoming[I].Value->Vin);
-				Assign.Seq = OrderSeq(Log, *Incoming[I].Value);
+				Assign.Seq = OrderSeq(Factory, *Incoming[I].Value);
 				Assign.Slot = OrderUtf8(Slots[static_cast<size_t>(To[Next++])].Id);
 			}
 		}
@@ -452,13 +484,14 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 		const double Cover = Affected > 0 ? FMath::Min(1.0, static_cast<double>(S.Moved) / Affected) : 0.0;
 		const double Bonus = L == 3 ? (Pick[3].Num() - Pick[2].Num()) * 0.4 * OrderMoveS / Pairs : 0.0;     // 앞이 막힌 차를 미리 옮겨 줄어드는 시간
 		S.LoadTimeS = FMath::RoundToDouble(BaseLoad + Extra * (1.0 - Cover) - Bonus + S.Moved * OrderMoveS / Pairs * 0.15);
-		S.Relocations = Flow.IsReady() ? Flow.NumRehandles() : 0;
-		S.Relocations += FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.8) - (L == 3 ? (Pick[3].Num() - Pick[2].Num()) / 2 : 0);
-		S.OutOfOrder = (Flow.IsReady() ? Flow.NumOutOfOrder() : 0) + FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.02);
+		// 옮겨 세움과 순서 위반은 지금부터 늘어날 수 (실제값도 적용한 때부터 잰다)
+		S.Relocations = FMath::Max(0, FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.8) - (L == 3 ? (Pick[3].Num() - Pick[2].Num()) / 2 : 0));
+		S.OutOfOrder = FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.02);
 		S.Blocked = 0;
 		S.Departures = 1;
 		S.AmrWorkS = S.Moved * OrderMoveS;
-		S.AmrDistanceM = S.Moved * OrderMoveM + Affected * (1.0 - Cover) * 120.0;
+		// 모든 로봇이 base_s 부터 그 배를 다 실을 때까지 움직인 거리 (실제값과 같은 뜻)
+		S.AmrDistanceM = FMath::RoundToDouble(MetersPerS * (FMath::Max(FirstDeparture, T + S.LoadTimeS) - T) + S.Moved * OrderMoveM + S.Relocations * 120.0);
 		for (int32 I = 0; I < static_cast<int32>(Sailing.Ships().size()); ++I)
 		{
 			const Twin::FSailing& Plan = Sailing.Ships()[static_cast<size_t>(I)];

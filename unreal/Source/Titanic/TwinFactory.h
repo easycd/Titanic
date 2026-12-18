@@ -164,6 +164,38 @@ public:
 	// 화면에 적을 차량 정보 (VIN, 차종, 색, 수출 지역, 상태, 주차 칸, 배, 시각)
 	FString DescribeVehicle(int64 Sequence) const;
 
+	// 운영 이벤트 (대시보드에서 적용한 대응안). 지금 시각부터 적용하고, 처음으로 돌아가면(Restart) 모두 사라진다
+	void CloseSlots(const TArray<int32>& Slots, double Until);       // 사용 불가 칸. Until 이 음수면 끝까지
+	void SetAmrDown(const TArray<int32>& Pairs, double Until);      // 고장 난 로봇 조. 인계 구역마다 한 조는 남긴다
+	bool DelaySource(int32 Source, int32 Count, double DelayS);     // 그 공장의 다음 Count 대가 DelayS 초 늦게 나온다. EV 공장(0)은 안 된다
+	int32 QueueRelocations(const std::vector<Twin::FYardRelocation>& List);
+	// 아직 공장을 나오지 않은 차가 설 칸 (VIN → 칸 번호). 받아들인 수를 돌려준다
+	int32 AddSlotOverrides(const TMap<FString, int32>& ByVin);
+	int32 GetOverrideMisses() const { return OverrideMisses; }      // 정해 준 칸에 세울 수 없어 기본 규칙으로 넘긴 차
+	int32 GetOverridesPending() const { return Overrides.Num(); }   // 아직 공장을 나오지 않아 쓰지 않은 칸 배정
+	int32 GetRecordingStamp() const { return RecordingStamp; }      // 기록을 새로 시작할 때마다 바뀐다
+	// 운항 계획대로 선적: 배마다 출항 LoadLeadHours 시간 전부터 그 배에 실을 차를 싣는다.
+	// Ship 은 운항 계획의 번호. 선적 줄에 넣은 대수, 그 가운데 실린 대수, 마지막으로 실린 시각
+	void ShipProgress(int32 Ship, int32& Queued, int32& Loaded, double& LastLoaded) const;
+	// 그 배의 선적을 시작하는 시각. 운항 계획의 load_start_s, 없으면 출항 LoadLeadHours 시간 전
+	double ShipLoadStart(int32 Ship) const;
+
+	// 시작 상태 파일 (docs/dashboard/api.md 의 yard 모양: slots, vehicles). 기록을 새로 시작할 때마다 그 칸에 차를 세워 두고 시작한다.
+	// 비어 있으면 DefaultGame.ini 의 [/Script/Titanic.TwinDashboardSettings] StartState 를 쓴다. "off" 면 쓰지 않는다
+	void SetStartState(const FString& Path);
+	FString GetStartStatePath() const;                     // 지금 쓰는 파일의 전체 경로. 없으면 빈 문자열
+	int32 GetPreloaded() const { return Preloaded; }        // 시작 상태로 세워 둔 차
+	// 그 기록 번호의 차가 생산계획서의 몇 번째 줄인지 (seq) 와 그 줄. 모르면 MIN_int64, nullptr (시작 상태 파일의 차는 파일의 seq)
+	int64 GetPlanSeq(int32 Vehicle) const { return PlanSeqOfVehicle.IsValidIndex(Vehicle) ? PlanSeqOfVehicle[Vehicle] : MIN_int64; }
+	const Twin::FPlanRow* GetPlanRow(int32 Vehicle) const;
+	// 공장 출고 계획 시각 (계획서의 plan_off_s, 시작 상태 파일의 plan_off_s). 모르면 false
+	bool GetPlanOff(int32 Vehicle, double& Out) const;
+	// 아직 공장을 나오지 않은 첫 차의 계획서 seq. 계획서가 없으면 -1
+	int64 GetNextPlanSeq() const;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin|Simulation", meta = (ClampMin = "0.0"))
+	double LoadLeadHours = 8.0;
+
 	// 실시간 모드로 시작할 때 이미 야적장으로 나가 있던 것으로 치는 차의 수
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin|Vehicles", meta = (ClampMin = "0"))
 	int32 WarmStartCars = 150;
@@ -208,7 +240,14 @@ private:
 	void UpdateVehicleLog();                               // 지금 시각까지 라인에 들어오고 나간 차, 야적장에서 일어난 일을 기록한다
 	void DispatchToYard(int32 Vehicle, int64 Sequence, int32 Source, int64 Nth, double TOff);
 	// 차 한 대를 기록에 올린다. Nth 는 그 공장에서 몇 번째 차인지 (0부터). 기록 번호를 돌려준다
-	int32 ProduceCar(int32 Source, int64 Sequence, int64 Nth, double T, double X, double Y);
+	struct FPreset
+	{
+		std::string Vin, Region, Ship;
+		int64 Seq = MIN_int64;                             // 파일에 적힌 seq (계획서에 없어도 그대로 둔다)
+		TOptional<double> OffS;                            // 파일에 적힌 plan_off_s (0 보다 이를 수 있다)
+	};
+	int32 ProduceCar(int32 Source, int64 Sequence, int64 Nth, double T, double X, double Y, const FPreset* Preset = nullptr);
+	void PreloadYard();                                    // 시작 상태 파일의 차를 칸에 세운다 (BeginRecording 이 부른다)
 	double SourceTime(int32 Source, int64 Nth) const;      // 나머지 공장의 Nth 번째 차가 출구에 나오는 시각
 	int32 VehicleIndex(int64 Sequence) const;              // 순번으로 기록 번호를 찾는다. 없으면 -1
 	void ShipOut(double T);                                // 선적 도로가 없는 자료일 때만: 칸이 다 차면 세워 둔 차를 배에 실은 것으로 치고 비운다
@@ -239,6 +278,11 @@ private:
 	int64 SeqBase = 0, SeqIn = 0, SeqOff = 0;              // EV 공장: 기록의 첫 차 순번, 다음에 들어올 순번, 다음에 나갈 순번
 	TMap<int64, int32> VehicleOf;                          // 순번으로 찾는 기록 번호
 	TArray<int64> SeqOfVehicle;                            // 기록 번호 순서의 순번
+	TArray<int64> PlanSeqOfVehicle;                        // 기록 번호 순서의 계획서 seq (MIN_int64 면 모름)
+	TArray<int64> SourceFirst;                             // 공장마다 시작 상태 뒤로 처음 나올 차 (계획서의 그 공장 안 번호)
+	FString StartStateOverride;
+	TMap<int32, double> PresetOff;                         // 시작 상태로 세운 차의 plan_off_s
+	int32 Preloaded = 0;
 	TArray<int64> SourceNext;                              // 공장마다 다음에 나올 차 (0 번 EV 공장 자리는 쓰지 않는다)
 	double SourceStart = 0.0;                              // 나머지 공장이 차를 내기 시작한 시각
 	Twin::FYardFlow Flow;
@@ -267,4 +311,37 @@ private:
 	double EvaluateMs = 0.0, ApplyMs = 0.0;
 	bool bReady = false;
 	Twin::FSailingPlan Sailing;
+
+	// 운영 이벤트
+	struct FOps
+	{
+		double T = 0.0;
+		int32 Kind = 0;                                    // 0 사용 불가를 푼다, 1 운항 계획의 배를 싣는다
+		int32 Ship = INDEX_NONE;
+		TArray<int32> Slots;
+	};
+	struct FSourceDelay
+	{
+		int64 From = 0, To = 0, Next = 0;                  // 늦게 나오는 차의 Nth 범위와 그 가운데 다음에 나올 차
+		double DelayS = 0.0;
+	};
+	// 정해 준 칸이 있으면 그 칸, 없으면 원래 배치 (FSlotAssignment)
+	struct FOverridePlanner : Twin::IParkingPlanner
+	{
+		ATwinFactory* Owner = nullptr;
+		Twin::IParkingPlanner* Inner = nullptr;
+		virtual int ChooseSlot(const Twin::FParkingRequest& Request, const Twin::FYardFlow& Yard) override;
+	};
+	void AddOps(const FOps& Op);
+	bool RunOps(double T);                                 // T 까지 할 운영 일. 한 일이 있으면 true
+	bool PumpRelocations(double T);
+	void ScheduleShips();
+	int32 StartLoadingShip(int32 Ship, double T);
+	bool NextSourceCar(int32 Source, int64& OutNth, double& OutT) const;
+	TArray<FOps> Ops;                                      // 시각 순서
+	TArray<FSourceDelay> SourceDelays;                     // 공장마다
+	TMap<FString, int32> Overrides;
+	FOverridePlanner OverridePlanner;
+	int32 OverrideMisses = 0, RecordingStamp = 0;
+	TArray<TSet<int64>> ShipCars;                          // 운항 계획의 배마다 선적 줄에 넣은 차
 };

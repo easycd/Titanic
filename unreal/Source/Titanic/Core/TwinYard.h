@@ -172,6 +172,23 @@ struct FPairWork
 	double TStart = 0.0, TFree = 0.0;                      // 이 일을 시작한 때와 대기 자리로 돌아와 끝나는 때
 };
 
+// 재배치 목록의 한 줄. 서 있는 차를 같은 주차장의 다른 칸으로 옮긴다
+struct FYardRelocation
+{
+	long long Sequence = 0;
+	int From = -1, To = -1;
+};
+
+// 한 시간대에 로봇과 출구가 한 일의 합. 실제값을 잴 때 쓴다
+struct FYardTotals
+{
+	double RobotWorkS = 0.0;                               // 로봇 조가 일한 시간의 합 (그 시간대에 시작한 일)
+	double RobotDistanceM = 0.0;                           // 그 일들에서 로봇 조가 움직인 거리의 합
+	double RelocWorkS = 0.0;                               // 그 가운데 재배치 목록의 일
+	double ExitWaitAvgS = 0.0, ExitWaitMaxS = 0.0;         // 공장 출구에 나와 출발하기까지 기다린 시간
+	int Exits = 0;                                         // 그 시간대에 출구에 나온 차
+};
+
 class FYardFlow;
 
 // 세울 칸을 정하는 쪽. 주차 최적화 로직은 이 인터페이스로 끼운다.
@@ -200,6 +217,8 @@ public:
 	bool CanPark(int Slot) const;                          // 비어 있고 통로에서 막히지 않은 칸인가
 	long long Holder(int Slot) const;                      // 그 칸에 서 있거나 설 차의 순번. 없으면 -1 보다 작은 값
 	void Release(int Slot);                                // 선적으로 칸을 비울 때
+	// 시작 상태: 그 차가 T 부터 그 칸에 서 있던 것으로 친다 (로봇 일 없이). 칸이 비어 있지 않으면 false
+	bool Preload(long long Sequence, int Slot, double T);
 
 	// 선적. 지금 칸에 서 있는 차들을 Rank 순서로 싣기 시작한다. 받아들인 대수를 돌려준다.
 	int StartLoading(const std::vector<FLoadCar>& Cars, double T);
@@ -265,6 +284,26 @@ public:
 	double MaxJobSpan() const { return MaxSpan; }
 	double DoorX() const { return Sources[0].Door[0]; }
 	double DoorY() const { return Sources[0].Door[1]; }
+
+	// 운영 이벤트. 아무것도 정하지 않으면 지금까지와 똑같이 움직인다
+	// 사용 불가 칸: 새로 세우지 않고(옮겨 세울 칸으로도 고르지 않는다), 선적할 때 그 칸의 차를 꺼내지 않는다. 재배치 목록은 그 칸에서 차를 꺼낼 수 있다
+	void SetClosed(const std::vector<int>& SlotIds, bool bClosed);
+	bool IsClosed(int Slot) const { return Slot >= 0 && Slot < static_cast<int>(Closed.size()) && Closed[static_cast<size_t>(Slot)] != 0; }
+	int NumClosed() const;
+	// 고장: 그 조는 맡은 일을 마친 뒤 TUntil 까지 새 일을 받지 않는다
+	void SetPairDown(int Pair, double TFrom, double TUntil);
+	bool IsPairDown(int Pair, double T) const;
+	// 재배치 목록을 받는다. 목록 차례대로, 그 차의 앞이 비고 옮길 칸에 닿을 수 있을 때 로봇 조에 준다.
+	// 옮길 칸은 그때까지 다른 차가 쓰지 못하게 잡아 둔다. 같은 주차장이 아니거나 옮길 칸이 비어 있지 않은 줄은 건너뛴다. 받아들인 줄 수를 돌려준다
+	int QueueRelocations(const std::vector<FYardRelocation>& List, double T);
+	void PumpRelocations(double T, std::vector<FYardEvent>& Events);     // T 까지 정할 수 있는 재배치를 정한다. 시각 순서대로 불러야 한다
+	int NumRelocQueued() const { return static_cast<int>(RelocQueue.size()); }
+	int NumRelocated() const { return Relocated; }         // 재배치 목록으로 옮긴 대수
+	int NumRelocSkipped() const { return RelocSkipped; }   // 건너뛴 줄
+	// 건너뛴 까닭별 수: 0 차가 칸을 떠남, 1 옮길 칸을 다른 차가 씀, 2 다른 주차장, 3 오래 옮기지 못함
+	int RelocSkipWhy(int Why) const { return Why >= 0 && Why < 4 ? RelocWhy[Why] : 0; }
+	double LastRelocDrop() const { return RelocLastDrop; } // 재배치로 마지막 차를 내려놓는 시각
+	void Totals(double T0, double T1, FYardTotals& Out) const;
 	static const long long Free = -(1LL << 62);
 
 private:
@@ -553,5 +592,13 @@ private:
 	std::vector<FLoadCar> Queue;                           // 실을 차. Rank 순
 	double LoadNow = 0.0, LastAboard = 0.0, MoveSpan = 0.0;  // LoadNow: 마지막으로 선적 일을 정한 시각. 그보다 앞선 때의 일은 정하지 않는다
 	int Loads = 0, Rehandles = 0, OutOfOrder = 0;
+
+	// 운영 이벤트
+	std::vector<char> Closed, Reserved;                    // 칸마다 사용 불가, 재배치로 잡아 둔 칸
+	std::vector<std::pair<double, double>> PairDown;       // 조마다 고장 난 시간대
+	std::vector<FYardRelocation> RelocQueue;
+	double RelocNow = 0.0, RelocProgress = 0.0, RelocLastDrop = 0.0;
+	int Relocated = 0, RelocSkipped = 0;
+	int RelocWhy[4] = {0, 0, 0, 0};
 };
 }

@@ -597,9 +597,9 @@ TSharedRef<SWidget> YardStatus(const FOwner& Owner)
 					[
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("Rehandles", "옮겨 세움"), [](const FDashSnapshot& S) { return Num(S.Rehandles) + TEXT("회"); })]
-						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("LoadTime", "선적 소요 시간"), [](const FDashSnapshot&) { return FString(TEXT("-")); })]
+						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("LoadTime", "선적 소요 시간"), [](const FDashSnapshot& S) { return S.LoadTimeS < 0.0 ? FString(TEXT("-")) : S.LoadTimeS < 30.0 ? FString(TEXT("0분")) : Duration(S.LoadTimeS); })]
 						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("OutOfOrder", "선적 순서 위반"), [](const FDashSnapshot& S) { return Num(S.OutOfOrder) + TEXT("대"); })]
-						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("Distance", "AMR 이동 거리"), [](const FDashSnapshot&) { return FString(TEXT("-")); })]
+						+ SHorizontalBox::Slot().FillWidth(1.0f)[Metric(LOCTEXT("Distance", "AMR 이동 거리"), [](const FDashSnapshot& S) { return FString::Printf(TEXT("%.1f km"), S.DistanceM / 1000.0); })]
 					]
 				],
 				FMargin(14.0f, 4.0f))

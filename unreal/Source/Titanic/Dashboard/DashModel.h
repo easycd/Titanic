@@ -28,7 +28,8 @@ struct FDashZone
 	int32 Slots = 0, Parked = 0;
 	int32 Incoming = 0;                                    // 이 구역 칸으로 오는 중인 차
 	int32 NextShip = 0;                                    // 서 있는 차 가운데 다음 출항 배에 실을 차
-	bool bClosed = false;                                  // 야적장 사용 불가
+	bool bClosed = false;                                  // 야적장 사용 불가 칸이 있다
+	int32 Closed = 0;                                      // 그 가운데 사용 불가 칸 수
 };
 
 struct FDashLot
@@ -164,6 +165,8 @@ struct FDashSnapshot
 
 	// 최적화 효과 (이번 실행)
 	int32 Rehandles = 0, OutOfOrder = 0;
+	double LoadTimeS = -1.0;                               // 지난 출항 배의 선적 시작부터 출항까지. 아직 없으면 음수
+	double DistanceM = 0.0;                                // 이번 실행 AMR 이동 거리 (열쇠 경로)
 
 	// 재배치 진행. Total 이 0 이면 진행 중인 재배치가 없다
 	int32 RelocDone = 0, RelocTotal = 0;

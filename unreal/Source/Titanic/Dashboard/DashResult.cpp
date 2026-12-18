@@ -1,0 +1,624 @@
+#include "Dashboard/DashResult.h"
+
+#include "Dashboard/DashCommon.h"
+#include "Dashboard/DashSettings.h"
+#include "HttpModule.h"
+#include "Interfaces/IHttpRequest.h"
+#include "Interfaces/IHttpResponse.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Policies/CondensedJsonPrintPolicy.h"
+#include "Serialization/JsonWriter.h"
+#include "Titanic.h"
+#include "TwinFactory.h"
+
+#define LOCTEXT_NAMESPACE "DashResult"
+
+using namespace DashUi;
+
+// 이름이 다른 파일의 도구와 겹치지 않게 (unity 빌드)
+namespace DashResultDetail
+{
+using FDash = TSharedPtr<STwinDashboard>;
+using FResultWriter = TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>;
+
+constexpr double Overtime = 6.0 * 3600.0;                   // 출항 뒤 이만큼 지나도 다 싣지 못하면 거기서 잰다
+
+FString ResultUtf8(const std::string& Text)
+{
+	return Dash::Utf8(Text);
+}
+
+int32 PairByName(const Twin::FYardFlow& Flow, const FString& Amr)
+{
+	for (int32 P = 0; P < Flow.NumPairs(); ++P)
+	{
+		if (Amr == TEXT("AMR-") + ResultUtf8(Flow.PairName(P)))
+		{
+			return P;
+		}
+	}
+	return INDEX_NONE;
+}
+
+// 걸리는 시간. 0 도 "0분" 으로
+FString Span(double Seconds)
+{
+	return FMath::Abs(Seconds) < 30.0 ? FString(TEXT("0분")) : Duration(FMath::Abs(Seconds));
+}
+
+FString Signed(double Seconds)
+{
+	if (FMath::Abs(Seconds) < 30.0)
+	{
+		return TEXT("동일");
+	}
+	return (Seconds > 0.0 ? TEXT("+") : TEXT("−")) + Span(Seconds);
+}
+
+FString SignedCount(int64 Value, const TCHAR* Unit)
+{
+	return Value == 0 ? FString(TEXT("동일")) : FString::Printf(TEXT("%s%s%s"), Value > 0 ? TEXT("+") : TEXT("−"), *Num(FMath::Abs(Value)), Unit);
+}
+
+const FDashShipEta* EtaOf(const FDashSummary& S, const FString& Ship)
+{
+	return S.Ships.FindByPredicate([&Ship](const FDashShipEta& E) { return E.Ship == Ship; });
+}
+
+FString EtaText(const FDashShipEta* E)
+{
+	if (!E)
+	{
+		return TEXT("-");
+	}
+	return FString::Printf(TEXT("%s · %s"), *TimeOfDay(E->ExpectedS), E->bOnTime ? TEXT("정시") : TEXT("지연"));
+}
+
+// 결과 표의 한 줄. 지표, 무대응, 예측값, 실제값, 예측 오차, 무대응 대비
+struct FRow
+{
+	FString Cells[6];
+	int32 Tone[6] = {0, 0, 0, 0, 0, 0};                      // 0 보통, 1 정시(좋음), 2 지연(나쁨)
+};
+
+TArray<FRow> Rows(const FDashRun& Run)
+{
+	TArray<FRow> Out;
+	const FDashOrder& O = Run.Order;
+	const bool bLevel = Run.Level >= 0 && Run.Level < DashLevels;
+	const FDashSummary& N = O.Jobs[0].Summary;
+	const FDashSummary& P = bLevel ? O.Jobs[Run.Level].Summary : N;
+	const FDashSummary& A = Run.Actual;
+	const auto Add = [&Out](const FString& Name, const FString& None, const FString& Pred, const FString& Act, const FString& Err, const FString& Versus) -> FRow&
+	{
+		FRow& R = Out.AddDefaulted_GetRef();
+		R.Cells[0] = Name;
+		R.Cells[1] = None;
+		R.Cells[2] = Pred;
+		R.Cells[3] = Act;
+		R.Cells[4] = Err;
+		R.Cells[5] = Versus;
+		return R;
+	};
+	{
+		const double Cut = N.LoadTimeS - A.LoadTimeS;
+		Add(TEXT("선적 소요 시간"), Span(N.LoadTimeS), Span(P.LoadTimeS), Span(A.LoadTimeS), Signed(A.LoadTimeS - P.LoadTimeS),
+			FMath::Abs(Cut) < 30.0 ? FString(TEXT("동일")) : Span(Cut) + (Cut > 0.0 ? TEXT(" 단축") : TEXT(" 늘어남")));
+	}
+	const FDashSummary& Names = P.Ships.IsEmpty() ? N : P;
+	for (const FDashShipEta& Plan : Names.Ships)
+	{
+		const FDashShipEta* EN = EtaOf(N, Plan.Ship);
+		const FDashShipEta* EP = EtaOf(P, Plan.Ship);
+		const FDashShipEta* EA = EtaOf(A, Plan.Ship);
+		FRow& R = Add(FString::Printf(TEXT("%s 출항 (계획 %s)"), *Plan.Ship, *TimeOfDay(Plan.PlannedS)), EtaText(EN), EtaText(EP), EtaText(EA),
+			EA && EP ? Signed(EA->ExpectedS - EP->ExpectedS) : FString(TEXT("-")),
+			EA && EN ? (FMath::Abs(EN->ExpectedS - EA->ExpectedS) < 30.0 ? FString(TEXT("동일")) : Span(EN->ExpectedS - EA->ExpectedS) + (EN->ExpectedS > EA->ExpectedS ? TEXT(" 단축") : TEXT(" 늦어짐"))) : FString(TEXT("-")));
+		R.Tone[1] = EN ? (EN->bOnTime ? 1 : 2) : 0;
+		R.Tone[2] = EP ? (EP->bOnTime ? 1 : 2) : 0;
+		R.Tone[3] = EA ? (EA->bOnTime ? 1 : 2) : 0;
+	}
+	Add(TEXT("재배치 차량"), Num(N.Moved) + TEXT("대"), Num(P.Moved) + TEXT("대"), Num(A.Moved) + TEXT("대"), SignedCount(A.Moved - P.Moved, TEXT("대")), SignedCount(A.Moved - N.Moved, TEXT("대")));
+	Add(TEXT("AMR 작업 시간"), Span(N.AmrWorkS), Span(P.AmrWorkS), Span(A.AmrWorkS), Signed(A.AmrWorkS - P.AmrWorkS), Signed(A.AmrWorkS - N.AmrWorkS));
+	Add(TEXT("옮겨 세움"), Num(N.Relocations) + TEXT("회"), Num(P.Relocations) + TEXT("회"), Num(A.Relocations) + TEXT("회"), SignedCount(A.Relocations - P.Relocations, TEXT("회")), SignedCount(A.Relocations - N.Relocations, TEXT("회")));
+	Add(TEXT("선적 순서 위반"), Num(N.OutOfOrder) + TEXT("대"), Num(P.OutOfOrder) + TEXT("대"), Num(A.OutOfOrder) + TEXT("대"), SignedCount(A.OutOfOrder - P.OutOfOrder, TEXT("대")), SignedCount(A.OutOfOrder - N.OutOfOrder, TEXT("대")));
+	const auto Km = [](double M) { return FString::Printf(TEXT("%.1f km"), M / 1000.0); };
+	const auto SignedKm = [](double M) { return FMath::Abs(M) < 50.0 ? FString(TEXT("동일")) : FString::Printf(TEXT("%s%.1f km"), M > 0.0 ? TEXT("+") : TEXT("−"), FMath::Abs(M) / 1000.0); };
+	Add(TEXT("AMR 이동 거리"), Km(N.AmrDistanceM), Km(P.AmrDistanceM), Km(A.AmrDistanceM), SignedKm(A.AmrDistanceM - P.AmrDistanceM), SignedKm(A.AmrDistanceM - N.AmrDistanceM));
+	return Out;
+}
+}
+
+using namespace DashResultDetail;
+
+void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Level, FDashRun& Run)
+{
+	Run = FDashRun();
+	Run.bActive = true;
+	Run.Level = Level;
+	Run.Order = Order;
+	Run.T0 = Factory.GetSimTime();
+	Run.Stamp = Factory.GetRecordingStamp();
+	const Twin::FYardFlow& Flow = Factory.GetYardFlow();
+	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
+	const FDashEventInput& E = Order.Event;
+
+	// 이벤트의 효과. 끝나는 시각은 적용한 때부터 잰다
+	const double Until = E.DurationS < 0.0 ? -1.0 : Run.T0 + E.DurationS;
+	switch (E.Kind)
+	{
+	case EDashEvent::ZoneClosed:
+		Factory.CloseSlots(FDashClient::ClosedSlots(Factory, E), Until);
+		break;
+	case EDashEvent::AmrFault:
+	{
+		TArray<int32> Pairs;
+		for (const FString& Amr : E.Amrs)
+		{
+			const int32 P = PairByName(Flow, Amr);
+			if (P != INDEX_NONE)
+			{
+				Pairs.Add(P);
+			}
+		}
+		Factory.SetAmrDown(Pairs, Until);
+		break;
+	}
+	default:
+	{
+		int32 Source = INDEX_NONE;
+		for (int32 I = 0; Flow.IsReady() && I < Flow.NumSources(); ++I)
+		{
+			Source = ResultUtf8(Flow.Source(I).Id) == E.Factory ? I : Source;
+		}
+		if (!Factory.DelaySource(Source, E.Count, E.DelayS))
+		{
+			Run.Note = FString::Printf(TEXT("%s 공장의 출고 지연은 적용하지 못했습니다 (EV 공장은 라인과 묶여 있어 늦출 수 없습니다)."), *E.Factory);
+		}
+		break;
+	}
+	}
+
+	// 재배치 목록과 칸 배정. 목록을 받을 때 건너뛴 줄도 실제값의 blocked 에 넣는다
+	Run.Skipped0 = Flow.NumRelocSkipped();
+	if (Level >= 0 && Level < DashLevels)
+	{
+		const FDashJob& Job = Order.Jobs[Level];
+		std::vector<Twin::FYardRelocation> List;
+		for (const FDashMove& M : Job.Moves)
+		{
+			int64 Sequence = 0;
+			const int From = Log.FindSlot(TCHAR_TO_UTF8(*M.From));
+			const int To = Log.FindSlot(TCHAR_TO_UTF8(*M.To));
+			if (From < 0 || To < 0 || !Factory.FindVehicle(M.Vin, 0, Sequence))
+			{
+				++Run.Rejected;
+				continue;
+			}
+			List.push_back({Sequence, From, To});
+		}
+		if (!List.empty())
+		{
+			Factory.QueueRelocations(List);
+		}
+		TMap<FString, int32> Slots;
+		for (const FDashAssign& A : Job.Assignments)
+		{
+			const int Slot = Log.FindSlot(TCHAR_TO_UTF8(*A.Slot));
+			if (Slot < 0 || A.Vin.IsEmpty())
+			{
+				++Run.Rejected;
+				continue;
+			}
+			Slots.Add(A.Vin, Slot);
+		}
+		Run.Assigned = Factory.AddSlotOverrides(Slots);
+		Run.Rejected += Slots.Num() - Run.Assigned;          // 이미 공장을 나와 칸이 정해진 차
+	}
+
+	// 지금까지의 수. 실제값은 여기서부터 늘어난 만큼이다 (재배치 목록이 건너뛴 줄은 받을 때 센 것까지 넣는다)
+	Run.Rehandles0 = Flow.NumRehandles();
+	Run.OutOfOrder0 = Flow.NumOutOfOrder();
+	Run.Relocated0 = Flow.NumRelocated();
+	Run.Misses0 = Factory.GetOverrideMisses();
+	const Twin::FSailingPlan& Sailing = Factory.GetSailingPlan();
+	Run.Ship = Sailing.Next(Run.T0);
+	if (Run.Ship >= 0)
+	{
+		Run.LoadStart = Factory.ShipLoadStart(Run.Ship);
+	}
+	UE_LOG(LogTitanic, Display, TEXT("대응안 측정 시작: %s, 시각 %.0f s, 잴 배 %s, 받지 못한 줄 %d"), LevelCode(Level), Run.T0,
+		Run.Ship >= 0 ? UTF8_TO_TCHAR(Sailing.Ships()[static_cast<size_t>(Run.Ship)].Ship.c_str()) : TEXT("-"), Run.Rejected);
+}
+
+bool DashResult::Tick(const ATwinFactory& Factory, FDashRun& Run)
+{
+	if (!Run.bActive || Run.bDone || Run.Ship < 0)
+	{
+		return false;
+	}
+	const Twin::FSailing& Plan = Factory.GetSailingPlan().Ships()[static_cast<size_t>(Run.Ship)];
+	const double T = Factory.GetSimTime();
+	int32 Queued = 0, Loaded = 0;
+	double Last = 0.0;
+	Factory.ShipProgress(Run.Ship, Queued, Loaded, Last);
+	const bool bAll = Queued > 0 && Loaded >= Queued;
+	if ((T >= Plan.Departure && bAll) || T >= Plan.Departure + Overtime)
+	{
+		Measure(Factory, Run);
+		Run.bDone = true;
+		return true;
+	}
+	return false;
+}
+
+void DashResult::Measure(const ATwinFactory& Factory, FDashRun& Run)
+{
+	const Twin::FYardFlow& Flow = Factory.GetYardFlow();
+	const Twin::FSailingPlan& Sailing = Factory.GetSailingPlan();
+	const double T = Factory.GetSimTime();
+	Run.TEnd = T;
+	FDashSummary& S = Run.Actual;
+	S = FDashSummary();
+	Twin::FYardTotals Totals;
+	Flow.Totals(Run.T0, T, Totals);
+	S.Relocations = Flow.NumRehandles() - Run.Rehandles0;
+	S.OutOfOrder = Flow.NumOutOfOrder() - Run.OutOfOrder0;
+	const int32 Misses = Factory.GetOverrideMisses() - Run.Misses0;
+	S.Blocked = Run.Rejected + (Flow.NumRelocSkipped() - Run.Skipped0) + Misses;
+	S.Moved = (Flow.NumRelocated() - Run.Relocated0) + FMath::Max(0, Run.Assigned - Misses - Factory.GetOverridesPending());
+	S.ExitWaitAvgS = FMath::RoundToDouble(Totals.ExitWaitAvgS);
+	S.ExitWaitMaxS = FMath::RoundToDouble(Totals.ExitWaitMaxS);
+	S.AmrWorkS = FMath::RoundToDouble(Totals.RelocWorkS);
+	S.AmrDistanceM = FMath::RoundToDouble(Totals.RobotDistanceM);
+	Run.bFinished = false;
+	if (Run.Ship >= 0)
+	{
+		const Twin::FSailing& Plan = Sailing.Ships()[static_cast<size_t>(Run.Ship)];
+		int32 Queued = 0, Loaded = 0;
+		double Last = 0.0;
+		Factory.ShipProgress(Run.Ship, Queued, Loaded, Last);
+		Run.bFinished = Queued > 0 && Loaded >= Queued;
+		const double End = Run.bFinished ? Last : T;
+		S.LoadTimeS = FMath::RoundToDouble(FMath::Max(0.0, End - Run.LoadStart));
+		S.Departures = Run.bFinished ? 1 : 0;
+		// 잰 배만 적는다. 다 싣지 못했으면 지금까지를 출항 예상으로 본다
+		if (Run.bFinished || T > Plan.Departure)
+		{
+			FDashShipEta& Eta = S.Ships.AddDefaulted_GetRef();
+			Eta.Ship = ResultUtf8(Plan.Ship);
+			Eta.PlannedS = Plan.Departure;
+			Eta.ExpectedS = FMath::RoundToDouble(FMath::Max(Plan.Departure, End));
+			Eta.bOnTime = Run.bFinished && Last <= Plan.Departure;
+		}
+	}
+	UE_LOG(LogTitanic, Display, TEXT("실제값: %s"), *ActualJson(Run));
+}
+
+FString DashResult::ActualJson(const FDashRun& Run)
+{
+	const FDashSummary& S = Run.Actual;
+	FString Body;
+	const TSharedRef<FResultWriter> W = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Body);
+	W->WriteObjectStart();
+	W->WriteValue(TEXT("level"), LevelCode(Run.Level));
+	W->WriteObjectStart(TEXT("summary"));
+	W->WriteValue(TEXT("relocations"), S.Relocations);
+	W->WriteValue(TEXT("out_of_order"), S.OutOfOrder);
+	W->WriteValue(TEXT("blocked"), S.Blocked);
+	W->WriteValue(TEXT("load_time_s"), FMath::FloorToInt64(S.LoadTimeS));
+	W->WriteValue(TEXT("exit_wait_avg_s"), FMath::FloorToInt64(S.ExitWaitAvgS));
+	W->WriteValue(TEXT("exit_wait_max_s"), FMath::FloorToInt64(S.ExitWaitMaxS));
+	W->WriteValue(TEXT("departures"), S.Departures);
+	W->WriteValue(TEXT("moved"), S.Moved);
+	W->WriteValue(TEXT("amr_work_s"), FMath::FloorToInt64(S.AmrWorkS));
+	W->WriteValue(TEXT("amr_distance_m"), FMath::FloorToInt64(S.AmrDistanceM));
+	W->WriteArrayStart(TEXT("ships"));
+	for (const FDashShipEta& E : S.Ships)
+	{
+		W->WriteObjectStart();
+		W->WriteValue(TEXT("ship"), E.Ship);
+		W->WriteValue(TEXT("planned_s"), FMath::FloorToInt64(E.PlannedS));
+		W->WriteValue(TEXT("expected_s"), FMath::FloorToInt64(E.ExpectedS));
+		W->WriteValue(TEXT("on_time"), E.bOnTime);
+		W->WriteObjectEnd();
+	}
+	W->WriteArrayEnd();
+	W->WriteObjectEnd();
+	W->WriteObjectEnd();
+	W->Close();
+	return Body;
+}
+
+void DashResult::Send(const TSharedRef<FDashRun>& Run)
+{
+	if (Run->Order.bFake)
+	{
+		Run->Save = EDashSave::Fake;
+		Run->SaveText = TEXT("가짜 응답이라 서버에 보내지 않음");
+		return;
+	}
+	if (Run->bPartial)
+	{
+		Run->Save = EDashSave::Partial;
+		Run->SaveText = TEXT("끝까지 돌리지 않아 서버에 보내지 않음");
+		return;
+	}
+	FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	while (Base.EndsWith(TEXT("/")))
+	{
+		Base.LeftChopInline(1);
+	}
+	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(FString::Printf(TEXT("%s/api/orders/%s/actual"), *Base, *Run->Order.OrderId));
+	Request->SetVerb(TEXT("POST"));
+	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json; charset=utf-8"));
+	Request->SetContentAsString(ActualJson(*Run));
+	Request->SetTimeout(5.0f);
+	Run->Save = EDashSave::Sending;
+	Run->SaveText = TEXT("서버에 보내는 중");
+	const TWeakPtr<FDashRun> Weak = Run;
+	Request->OnProcessRequestComplete().BindLambda([Weak](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
+	{
+		const TSharedPtr<FDashRun> Self = Weak.Pin();
+		if (!Self.IsValid())
+		{
+			return;
+		}
+		const int32 Code = bOk && Response.IsValid() ? Response->GetResponseCode() : 0;
+		if (Code == 200 || Code == 409)
+		{
+			Self->Save = EDashSave::Saved;
+			Self->SaveText = FString::Printf(TEXT("서버 저장 완료 · #%s · %s"), *Self->Order.OrderId.Left(8), *FDateTime::Now().ToString(TEXT("%H:%M:%S")));
+		}
+		else
+		{
+			Self->Save = EDashSave::Failed;
+			Self->SaveText = FString::Printf(TEXT("서버 저장 실패 (응답 %d)"), Code);
+		}
+	});
+	Request->ProcessRequest();
+}
+
+bool DashResult::ExportCsv(const FDashRun& Run, FString& Path)
+{
+	FString Csv = TEXT("지표,무대응,예측값,실제값,예측 오차,무대응 대비\n");
+	for (const FRow& R : Rows(Run))
+	{
+		for (int32 I = 0; I < 6; ++I)
+		{
+			Csv += (I > 0 ? TEXT(",") : TEXT("")) + FString(TEXT("\"")) + R.Cells[I].Replace(TEXT("\""), TEXT("\"\"")) + TEXT("\"");
+		}
+		Csv += TEXT("\n");
+	}
+	Csv += FString::Printf(TEXT("\n# order_id,%s\n# level,%s\n# 측정,%.0f,%.0f\n# actual,\"%s\"\n"), *Run.Order.OrderId, LevelCode(Run.Level), Run.T0, Run.TEnd,
+		*ActualJson(Run).Replace(TEXT("\""), TEXT("\"\"")));
+	Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard"), FString::Printf(TEXT("result_%s.csv"), *Run.Order.OrderId.Left(13))));
+	return FFileHelper::SaveStringToFile(Csv, *Path, FFileHelper::EEncodingOptions::ForceUTF8);
+}
+
+// ---------------------------------------------------------------- 화면
+
+namespace DashResultDetail
+{
+TAttribute<FText> RunText(const FOwner& Owner, TFunction<FString(const FDashRun&)> Fn)
+{
+	return TAttribute<FText>::CreateLambda([Owner, Fn]()
+	{
+		const FDash D = Owner.Pin();
+		return D.IsValid() && D->GetRun().bActive ? FText::FromString(Fn(D->GetRun())) : FText::GetEmpty();
+	});
+}
+
+TFunction<void()> RunDo(const FOwner& Owner, TFunction<void(STwinDashboard&)> Fn)
+{
+	return [Owner, Fn]()
+	{
+		if (const FDash D = Owner.Pin())
+		{
+			Fn(*D);
+		}
+	};
+}
+
+const FDashSummary* LevelSummary(const FDashRun& Run, int32 Level)
+{
+	return Level >= 0 && Level < DashLevels && Run.Order.Jobs[Level].bSummary ? &Run.Order.Jobs[Level].Summary : nullptr;
+}
+
+TSharedRef<SWidget> Card(const FOwner& Owner, const FText& Title, TFunction<FString(const FDashRun&)> Value, TFunction<FString(const FDashRun&)> Note)
+{
+	return Box(
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[Text(Title, 13.0f, FSlateColor(Sub()))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)[SNew(STextBlock).Text(RunText(Owner, Value)).Font(Font(30.0f, true)).ColorAndOpacity(Ink())]
+		+ SVerticalBox::Slot().AutoHeight()[Text(RunText(Owner, Note), 13.0f, FSlateColor(Mark()))],
+		Hex(0x2A2210, 0.85f), Accent(0.0f), FMargin(16.0f, 12.0f, 16.0f, 12.0f));
+}
+
+TSharedRef<SWidget> Table(const FOwner& Owner)
+{
+	static const float Widths[6] = {380.0f, 200.0f, 200.0f, 210.0f, 140.0f, 0.0f};
+	static const TCHAR* Heads[6] = {TEXT("지표"), TEXT("무대응"), TEXT("예측값"), TEXT("실제값"), TEXT("예측 오차"), TEXT("무대응 대비")};
+	constexpr int32 MaxRows = 10;
+	TSharedRef<SVerticalBox> List = SNew(SVerticalBox);
+	const auto Line = [&Owner](int32 Row, bool bHead) -> TSharedRef<SWidget>
+	{
+		TSharedRef<SHorizontalBox> H = SNew(SHorizontalBox);
+		for (int32 C = 0; C < 6; ++C)
+		{
+			const TAttribute<FText> Value = bHead ? TAttribute<FText>(FText::FromString(Heads[C])) : RunText(Owner, [Row, C](const FDashRun& Run)
+			{
+				const TArray<FRow> All = Rows(Run);
+				return All.IsValidIndex(Row) ? All[Row].Cells[C] : FString();
+			});
+			const TAttribute<FSlateColor> Color = bHead ? TAttribute<FSlateColor>(FSlateColor(C == 3 ? Accent() : Sub())) : TAttribute<FSlateColor>::CreateLambda([Owner, Row, C]()
+			{
+				const FDash D = Owner.Pin();
+				if (!D.IsValid())
+				{
+					return FSlateColor(Ink());
+				}
+				const TArray<FRow> All = Rows(D->GetRun());
+				const int32 Tone = All.IsValidIndex(Row) ? All[Row].Tone[C] : 0;
+				return FSlateColor(Tone == 1 ? OnTime() : Tone == 2 ? Late() : C == 5 ? Mark() : C == 1 || C == 4 ? Sub() : Ink());
+			});
+			TSharedRef<SWidget> Cell = Text(Value, bHead ? 13.0f : 15.0f, Color, !bHead && C == 3);
+			if (Widths[C] > 0.0f)
+			{
+				H->AddSlot().AutoWidth()[SNew(SBox).WidthOverride(Widths[C])[Cell]];
+			}
+			else
+			{
+				H->AddSlot().FillWidth(1.0f)[Cell];
+			}
+		}
+		return Ruled(H, FMargin(8.0f, 11.0f));
+	};
+	List->AddSlot().AutoHeight()[Line(0, true)];
+	for (int32 Row = 0; Row < MaxRows; ++Row)
+	{
+		List->AddSlot().AutoHeight()
+			[
+				SNew(SBox)
+				.Visibility(TAttribute<EVisibility>::CreateLambda([Owner, Row]()
+				{
+					const FDash D = Owner.Pin();
+					return D.IsValid() && D->GetRun().bActive && Rows(D->GetRun()).IsValidIndex(Row) ? EVisibility::Visible : EVisibility::Collapsed;
+				}))
+				[Line(Row, false)]
+			];
+	}
+	return List;
+}
+}
+
+TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
+{
+	const auto Meta = [](const FDashRun& Run)
+	{
+		const UTwinDashboardSettings* Settings = GetDefault<UTwinDashboardSettings>();
+		const FDashEventInput& E = Run.Order.Event;
+		FString Target;
+		switch (E.Kind)
+		{
+		case EDashEvent::ZoneClosed:
+			Target = FString::Printf(TEXT("%s %s"), E.Amount >= 1.0f ? *FString::Printf(TEXT("%s 구역"), *E.Zone) : *FString::Printf(TEXT("%s 구역 %d%%"), *E.Zone, FMath::RoundToInt32(E.Amount * 100.0f)),
+				E.DurationS < 0.0 ? TEXT("사용 불가") : *FString::Printf(TEXT("사용 불가 %s"), *Span(E.DurationS)));
+			break;
+		case EDashEvent::AmrFault:
+			Target = E.Amrs.IsEmpty() ? FString(TEXT("AMR 고장")) : FString::Printf(TEXT("%s%s 고장"), *E.Amrs[0], E.Amrs.Num() > 1 ? *FString::Printf(TEXT(" 외 %d대"), E.Amrs.Num() - 1) : TEXT(""));
+			break;
+		default:
+			Target = FString::Printf(TEXT("%s %d대 %s 지연"), *E.Factory, E.Count, *Span(E.DelayS));
+			break;
+		}
+		return FString::Printf(TEXT("시나리오 %s · 이벤트 %s · 선택한 대응안 %s"), *Settings->ScenarioId, *Target, LevelName(Run.Level));
+	};
+	return SNew(SBox)
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Center)
+		[
+			SNew(SBox).WidthOverride(1420.0f)
+			[
+				Sheet(
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 14.0f)
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(LOCTEXT("Title", "결과 요약")).Font(TitleFont(20.0f)).ColorAndOpacity(Accent())]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(14.0f, 0.0f, 0.0f, 0.0f)
+						[
+							Text(RunText(Owner, [](const FDashRun& Run)
+							{
+								const FString Range = FString::Printf(TEXT("측정 %s ~ %s"), *Clock(Run.T0, false), *Clock(Run.TEnd, false));
+								return Run.bPartial ? Range + TEXT(" · 중간 측정") : Run.bFinished ? Range : Range + TEXT(" · 다 싣지 못함");
+							}), 12.5f, FSlateColor(Sub()))
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.0f)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Text(RunText(Owner, Meta), 13.5f, FSlateColor(Ink()))]
+					]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 14.0f, 0.0f)
+						[
+							Card(Owner, LOCTEXT("Saved", "단축 시간"), [](const FDashRun& Run)
+							{
+								const FDashSummary* N = LevelSummary(Run, 0);
+								const double Cut = N ? N->LoadTimeS - Run.Actual.LoadTimeS : 0.0;
+								return Cut >= 30.0 ? Span(Cut) : FString(TEXT("0분"));
+							}, [](const FDashRun& Run)
+							{
+								const FDashSummary* N = LevelSummary(Run, 0);
+								const FDashSummary* P = LevelSummary(Run, Run.Level);
+								return N && P ? FString::Printf(TEXT("예측 %s"), *Span(FMath::Max(0.0, N->LoadTimeS - P->LoadTimeS))) : FString();
+							})
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 14.0f, 0.0f)
+						[
+							Card(Owner, LOCTEXT("Departure", "출항"), [](const FDashRun& Run)
+							{
+								if (Run.Actual.Ships.IsEmpty())
+								{
+									return FString(TEXT("측정 전"));
+								}
+								const FDashShipEta& E = Run.Actual.Ships[0];
+								return E.bOnTime ? FString::Printf(TEXT("%s 정시 출항"), *E.Ship) : FString::Printf(TEXT("%s %s 지연"), *E.Ship, *Span(E.ExpectedS - E.PlannedS));
+							}, [](const FDashRun& Run)
+							{
+								const FDashSummary* N = LevelSummary(Run, 0);
+								const FDashShipEta* E = N && !Run.Actual.Ships.IsEmpty() ? EtaOf(*N, Run.Actual.Ships[0].Ship) : nullptr;
+								return E ? (E->bOnTime ? FString(TEXT("무대응 시 정시")) : FString::Printf(TEXT("무대응 시 %s 지연"), *Span(E->ExpectedS - E->PlannedS))) : FString();
+							})
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.0f)
+						[
+							Card(Owner, LOCTEXT("Moved", "재배치 차량"), [](const FDashRun& Run)
+							{
+								return Num(Run.Actual.Moved) + TEXT("대");
+							}, [](const FDashRun& Run)
+							{
+								const FDashSummary* P = LevelSummary(Run, Run.Level);
+								return FString::Printf(TEXT("예측 %s대 · 건너뜀 %s건"), *Num(P ? P->Moved : 0), *Num(Run.Actual.Blocked));
+							})
+						]
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 18.0f, 0.0f, 0.0f)[Table(Owner)]
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
+					[
+						Text(RunText(Owner, [](const FDashRun& Run) { return Run.Note; }), 12.5f, FSlateColor(Late()))
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 22.0f, 0.0f, 0.0f)
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+						[
+							Text(RunText(Owner, [](const FDashRun& Run) { return (Run.Save == EDashSave::Saved ? TEXT("✓ ") : TEXT("")) + Run.SaveText; }), 13.0f,
+								TAttribute<FSlateColor>::CreateLambda([Owner]()
+								{
+									const FDash D = Owner.Pin();
+									const EDashSave Save = D.IsValid() ? D->GetRun().Save : EDashSave::None;
+									return FSlateColor(Save == EDashSave::Saved ? OnTime() : Save == EDashSave::Failed ? Late() : Sub());
+								}))
+						]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)
+						[
+							Button(LOCTEXT("Csv", "실제값 CSV 내보내기"), RunDo(Owner, [](STwinDashboard& D) { D.ExportResult(); }), false, EButton::Normal, 14.0f, FMargin(16.0f, 9.0f))
+						]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)
+						[
+							Button(LOCTEXT("Rerun", "다른 대응안으로 다시 실행"), RunDo(Owner, [](STwinDashboard& D) { D.Rerun(); }), false, EButton::Normal, 14.0f, FMargin(16.0f, 9.0f))
+						]
+						+ SHorizontalBox::Slot().AutoWidth()
+						[
+							Button(LOCTEXT("New", "새 시나리오"), RunDo(Owner, [](STwinDashboard& D) { D.NewScenario(); }), false, EButton::Primary, 14.0f, FMargin(22.0f, 9.0f))
+						]
+					],
+					FMargin(34.0f, 22.0f, 34.0f, 26.0f))
+			]
+		];
+}
+
+#undef LOCTEXT_NAMESPACE

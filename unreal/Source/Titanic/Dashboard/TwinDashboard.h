@@ -3,6 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "Dashboard/DashOrder.h"
+#include "Dashboard/DashResult.h"
 #include "Widgets/SCompoundWidget.h"
 
 class ATwinFactory;
@@ -56,7 +57,15 @@ public:
 	void Retry(int32 Level);
 	const FDashOrder& GetOrder() const { return Client->Get(); }
 	int32 GetPreview() const { return PreviewLevel; }
-	bool SaveRequest(FString& Path) const;                 // 지금 상태의 요청 본문을 Saved/Dashboard/order_request.json 에
+	// 지금 상태의 요청 본문을 Saved/Dashboard/order_request.json 에 (Name 이 있으면 order_request_<Name>.json)
+	bool SaveRequest(FString& Path, const FString& Name = FString()) const;
+
+	// 적용한 대응안의 측정과 결과 요약
+	const FDashRun& GetRun() const { return *Run; }
+	void FinishRun(bool bPartial);                         // 지금까지로 재고 결과 요약을 연다
+	bool ExportResult(FString* OutPath = nullptr);         // 실제값 CSV 를 Saved/Dashboard 에
+	void Rerun();                                          // 이벤트를 넣은 시각으로 돌아가 대응안 비교 화면을 다시 연다
+	void NewScenario();                                    // 처음부터 다시 재생한다
 
 	FDashEventInput Draft;                                 // 입력 창의 값
 	const FDashImpact& GetImpact() const { return Impact; }
@@ -98,4 +107,6 @@ private:
 	int32 PreviewLevel = INDEX_NONE;
 	bool bWasPaused = false;                               // 입력 창을 열기 전에 멈춰 있었나
 	int32 EventKind = 0;
+	TSharedPtr<FDashRun> Run;
+	void ResetRun();
 };

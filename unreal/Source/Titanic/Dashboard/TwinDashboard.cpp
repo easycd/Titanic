@@ -6,6 +6,7 @@
 #include "Dashboard/DashMap.h"
 #include "Dashboard/DashModel.h"
 #include "Dashboard/DashPanels.h"
+#include "Dashboard/DashResult.h"
 #include "Dashboard/DashSettings.h"
 #include "Dashboard/DashTheme.h"
 #include "Engine/Engine.h"
@@ -88,6 +89,7 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 	Hud = InHud;
 	Model = MakeShared<FDashModel>();
 	Client = MakeShared<FDashClient>();
+	Run = MakeShared<FDashRun>();
 	SetVisibility(EVisibility::SelfHitTestInvisible);
 
 	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
@@ -132,6 +134,10 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 		]
 		+ SOverlay::Slot()
 		[
+			SNew(SBox).Visibility(ModeIs({EDashMode::Summary}))[DashResult::Build(Weak)]
+		]
+		+ SOverlay::Slot()
+		[
 			SNew(SConstraintCanvas)
 			.Visibility(EVisibility::SelfHitTestInvisible)
 			+ SConstraintCanvas::Slot().Alignment(FVector2D::ZeroVector).Anchors(FAnchors(0.0f, 0.0f, 1.0f, 0.0f)).Offset(FMargin(0.0f, 0.0f, 0.0f, 52.0f))
@@ -172,6 +178,102 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 	{
 		PreviewLevel = Order.Recommended != INDEX_NONE ? Order.Recommended : 0;
 	}
+
+	// 적용한 대응안의 측정. 처음으로 돌아가면 (기록 번호가 바뀌면) 측정과 이벤트 목록을 버린다
+	if (Run->bActive)
+	{
+		if (ATwinFactory* F = Factory())
+		{
+			if (F->GetRecordingStamp() != Run->Stamp)
+			{
+				ResetRun();
+				Model->ClearEvents();
+				if (Mode == EDashMode::Summary)
+				{
+					SetMode(EDashMode::Play);
+				}
+			}
+			else if (DashResult::Tick(*F, *Run))
+			{
+				FinishRun(false);
+			}
+		}
+	}
+}
+
+void STwinDashboard::ResetRun()
+{
+	Run = MakeShared<FDashRun>();                          // 보내는 중인 요청은 옛것을 붙잡고 끝난다
+}
+
+void STwinDashboard::FinishRun(bool bPartial)
+{
+	ATwinFactory* F = Factory();
+	if (!F || !Run->bActive)
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("적용한 대응안이 없어 결과를 잴 수 없습니다."));
+		return;
+	}
+	if (!Run->bDone)
+	{
+		DashResult::Measure(*F, *Run);
+		Run->bDone = true;
+		Run->bPartial = bPartial;
+	}
+	if (Run->Save == EDashSave::None)
+	{
+		DashResult::Send(Run.ToSharedRef());
+	}
+	F->bPaused = true;
+	SetMode(EDashMode::Summary);
+	UE_LOG(LogTitanic, Display, TEXT("결과 요약: %s, 측정 %.0f ~ %.0f s%s"), LevelCode(Run->Level), Run->T0, Run->TEnd, Run->bPartial ? TEXT(" (중간 측정)") : TEXT(""));
+}
+
+bool STwinDashboard::ExportResult(FString* OutPath)
+{
+	FString Path;
+	if (!Run->bDone || !DashResult::ExportCsv(*Run, Path))
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("결과 CSV 를 쓰지 못했습니다."));
+		return false;
+	}
+	UE_LOG(LogTitanic, Display, TEXT("결과 CSV 를 저장했습니다: %s"), *Path);
+	if (OutPath)
+	{
+		*OutPath = Path;
+	}
+	return true;
+}
+
+void STwinDashboard::Rerun()
+{
+	ATwinFactory* F = Factory();
+	if (!F || !Run->bActive)
+	{
+		return;
+	}
+	const double Base = Run->T0;
+	ResetRun();
+	Model->ClearEvents();
+	F->SeekTo(Base);                                       // 처음부터 다시 쌓아 그 시각으로. 적용했던 이벤트는 사라진다
+	F->bPaused = true;
+	PreviewLevel = INDEX_NONE;
+	SetMode(Client->Get().Status == EDashOrder::Done ? EDashMode::Compare : EDashMode::EventInput);
+	UE_LOG(LogTitanic, Display, TEXT("다시 실행: %.0f s 로 돌아가 대응안 비교를 다시 엽니다."), F->GetSimTime());
+}
+
+void STwinDashboard::NewScenario()
+{
+	ResetRun();
+	Model->ClearEvents();
+	Client->Clear();
+	PreviewLevel = INDEX_NONE;
+	if (ATwinFactory* F = Factory())
+	{
+		F->Restart();
+		F->bPaused = false;
+	}
+	SetMode(EDashMode::Play);
 }
 
 void STwinDashboard::Refresh()
@@ -326,6 +428,10 @@ void STwinDashboard::Apply(int32 Level)
 	}
 	Event.Target += FString::Printf(TEXT(" · %s 적용"), LevelName(Level));
 	Model->AddEvent(Event);
+	if (ATwinFactory* F = Factory())
+	{
+		DashResult::Begin(*F, Order, Level, *Run);
+	}
 	UE_LOG(LogTitanic, Display, TEXT("대응안 적용: %s (%s), 재배치 %d대, 칸 배정 %d대"), LevelName(Level), LevelCode(Level),
 		Level >= 0 && Level < DashLevels ? Order.Jobs[Level].Moves.Num() : 0, Level >= 0 && Level < DashLevels ? Order.Jobs[Level].Assignments.Num() : 0);
 	if (ATwinFactory* F = Factory())
@@ -336,7 +442,7 @@ void STwinDashboard::Apply(int32 Level)
 	SetMode(EDashMode::Play);
 }
 
-bool STwinDashboard::SaveRequest(FString& Path) const
+bool STwinDashboard::SaveRequest(FString& Path, const FString& Name) const
 {
 	const ATwinFactory* F = Factory();
 	if (!F)
@@ -345,7 +451,7 @@ bool STwinDashboard::SaveRequest(FString& Path) const
 	}
 	FDashEventInput Event = Draft;
 	Event.StartS = F->GetSimTime();
-	Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard"), TEXT("order_request.json")));
+	Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard"), Name.IsEmpty() ? FString(TEXT("order_request.json")) : FString::Printf(TEXT("order_request_%s.json"), *Name)));
 	return FFileHelper::SaveStringToFile(FDashClient::RequestJson(*F, Event), *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
@@ -802,7 +908,7 @@ struct FDashScript
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 	TEXT("Titanic.Dashboard"),
-	TEXT("대시보드. show | hide | toggle | map | play | run <명령; wait 초; shot 이름; quit>"),
+	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | dump | finish | summary | export | rerun | new | play | run <명령; wait 초; shot 이름; quit>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
@@ -907,10 +1013,34 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 		else if (Verb == TEXT("dump"))
 		{
 			FString Path;
-			if (Dashboard->SaveRequest(Path))
+			if (Dashboard->SaveRequest(Path, Args.Num() > 1 ? Args[1] : FString()))
 			{
 				UE_LOG(LogTitanic, Display, TEXT("요청 본문을 저장했습니다: %s"), *Path);
 			}
+		}
+		else if (Verb == TEXT("finish"))
+		{
+			// 끝까지 돌리지 않고 지금까지로 잰다 (서버에는 보내지 않는다)
+			Dashboard->FinishRun(true);
+		}
+		else if (Verb == TEXT("summary"))
+		{
+			if (Dashboard->GetRun().bDone)
+			{
+				Dashboard->SetMode(EDashMode::Summary);
+			}
+		}
+		else if (Verb == TEXT("export"))
+		{
+			Dashboard->ExportResult();
+		}
+		else if (Verb == TEXT("rerun"))
+		{
+			Dashboard->Rerun();
+		}
+		else if (Verb == TEXT("new"))
+		{
+			Dashboard->NewScenario();
 		}
 		else if (Verb == TEXT("play"))
 		{

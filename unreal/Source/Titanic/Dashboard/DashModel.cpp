@@ -296,17 +296,20 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 	{
 		S.Markers.Add({E.T, E.Kind == EDashEvent::DeliveryDelay ? Dash::RegionME() : Dash::Fault()});
 	}
+	// 사용 불가는 시뮬레이션이 막아 둔 칸으로 본다
 	for (FDashZone& Zone : S.Zones)
 	{
 		Zone.bClosed = false;
+		Zone.Closed = 0;
 	}
-	for (const FDashEvent& E : S.Events)
 	{
-		if (E.Kind == EDashEvent::ZoneClosed && E.Status == TEXT("진행 중"))
+		const Twin::FYardFlow& Yard = Factory.GetYardFlow();
+		for (int32 I = 0; Yard.IsReady() && Yard.NumClosed() > 0 && I < SlotZone.Num(); ++I)
 		{
-			for (FDashZone& Zone : S.Zones)
+			if (Yard.IsClosed(I))
 			{
-				Zone.bClosed |= E.Target.StartsWith(Zone.Id);
+				S.Zones[SlotZone[I]].bClosed = true;
+				++S.Zones[SlotZone[I]].Closed;
 			}
 		}
 	}
@@ -332,6 +335,27 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 
 	S.Rehandles = Flow.NumRehandles();
 	S.OutOfOrder = Flow.NumOutOfOrder();
+	// 선적 소요: 선적을 시작한 마지막 배의 선적 시작(출항 LoadLeadHours 전)부터 마지막 차를 실은 때까지
+	S.LoadTimeS = -1.0;
+	for (int32 I = static_cast<int32>(Sailing.Ships().size()) - 1; I >= 0; --I)
+	{
+		int32 Queued = 0, Loaded = 0;
+		double Last = -1.0;
+		Factory.ShipProgress(I, Queued, Loaded, Last);
+		if (Loaded > 0 && Last <= S.T)
+		{
+			const double Start = Factory.ShipLoadStart(I);
+			S.LoadTimeS = FMath::Max(0.0, Last - Start);
+			break;
+		}
+	}
+	S.DistanceM = 0.0;
+	if (Flow.IsReady())
+	{
+		Twin::FYardTotals Totals;
+		Flow.Totals(Factory.StartTime, S.T, Totals);
+		S.DistanceM = Totals.RobotDistanceM;
+	}
 
 	ReadRobots(Factory);
 	ReadVehicle(Factory, Pawn);
@@ -443,6 +467,12 @@ void FDashModel::ReadRobots(const ATwinFactory& Factory)
 					: ColumnOf(SlotId(Work.Phase == 0 && Work.From >= 0 ? Work.From : Work.Slot));
 				R.Job = FString::Printf(TEXT("%s → %s"), Verb, *Dash::Utf8(SlotId(Work.Slot)));
 			}
+		}
+		if (Flow.IsPairDown(P, S.T) && Work.Kind == Twin::EPairWork::Idle)
+		{
+			R.State = EDashRobot::Fault;                    // 맡은 일을 마친 뒤로 고장
+			R.Place = R.Hub + TEXT(" 대기소");
+			R.Job = TEXT("고장");
 		}
 		++S.RobotCount[static_cast<int32>(R.State)];
 	}
