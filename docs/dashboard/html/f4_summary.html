@@ -1,0 +1,100 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1920px;height:1080px;background:#0b1016;color:#E6EBF2;font-family:Pretendard,sans-serif;font-size:14px;overflow:hidden;
+ font-feature-settings:"tnum"}
+.top{height:60px;display:flex;align-items:center;gap:22px;padding:0 20px;background:#111821;border-bottom:1px solid #222c38}
+.brand{font-weight:700;font-size:17px;letter-spacing:-.2px}
+.brand small{display:block;font-weight:500;font-size:11.5px;color:#8a96a8;margin-top:1px}
+.pill{padding:6px 12px;border-radius:2px;background:#18212c;border:1px solid #263241;font-size:13px;color:#cbd3df;white-space:nowrap}
+.pill b{color:#fff;font-weight:600}
+.clock{font-size:22px;font-weight:700;letter-spacing:.5px}
+.clock small{font-size:12px;color:#8a96a8;font-weight:500;margin-right:6px}
+.ctrl{display:flex;gap:4px}
+.ctrl span{width:32px;height:30px;border-radius:2px;background:#18212c;border:1px solid #263241;display:flex;align-items:center;justify-content:center;font-size:12px}
+.ctrl span.on{background:rgba(255,179,0,.25);border-color:#4F8EF7}
+.speed span{width:auto;padding:0 9px}
+.scrub{flex:1;position:relative;height:30px}
+.scrub .bar{position:absolute;left:0;right:0;top:13px;height:4px;background:#263241;border-radius:2px}
+.scrub .fill{position:absolute;left:0;top:13px;height:4px;background:#FFB300;border-radius:2px}
+.scrub .mk{position:absolute;top:6px;width:3px;height:18px;border-radius:2px}
+.scrub .tk{position:absolute;top:24px;font-size:10px;color:#6e7b8f;transform:translateX(-50%)}
+.btn{padding:7px 14px;border-radius:2px;background:rgba(255,179,0,.25);border:1px solid #3d5273;font-size:13px;font-weight:600;white-space:nowrap}
+.btn.ghost{background:transparent;border-color:#33404f;color:#cbd3df}
+.panel{background:#111821;border:1px solid #222c38;border-radius:10px;padding:14px 16px;position:relative}
+.ph{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.ph h3{font-size:15px;font-weight:700}
+.ph .num{font-size:11px;color:#8a96a8;margin-right:6px;font-weight:600}
+.ph .meta{font-size:12px;color:#8a96a8}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;padding:2px 8px;border-radius:10px;font-weight:600}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:0}
+.mut{color:#8a96a8}
+.new{position:absolute;top:-9px;right:12px;font-size:10.5px;font-weight:700;background:#FFD54A;color:#1a1a1a;padding:2px 7px;border-radius:9px}
+
+body{background:#000 none center/cover no-repeat}
+.top{background:rgba(9,13,19,.80);border-bottom:1px solid rgba(255,255,255,.10);height:52px;position:absolute;left:0;right:0;top:0;gap:16px}
+.panel{background:rgba(9,13,19,.80);border:1px solid rgba(255,255,255,.13);border-radius:8px;position:absolute;backdrop-filter:blur(6px)}
+.pill{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.14)}
+.ctrl span{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.14)}
+.btn.ghost{border-color:rgba(255,255,255,.18)}
+.row{border-top:1px solid rgba(255,255,255,.08)}
+.tag{position:absolute;transform:translate(-50%,-100%);font-size:12.5px;font-weight:600;padding:4px 9px;border-radius:5px;background:rgba(9,13,19,.85);border:1px solid rgba(255,255,255,.3);white-space:nowrap}
+.tag:after{content:"";position:absolute;left:50%;top:100%;width:2px;height:26px;background:inherit;border-left:1px solid rgba(255,255,255,.5)}
+.key{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 5px;border-radius:3px;border:1px solid rgba(255,255,255,.35);color:#cbd3df;margin-left:6px}
+table{width:100%;border-collapse:collapse;font-size:12.5px} td{padding:6px 4px;border-top:1px solid rgba(255,255,255,.08);white-space:nowrap}
+th{text-align:left;font-weight:500;color:#8a96a8;font-size:11.5px;padding:0 4px 6px}
+
+body:before{content:"";position:absolute;inset:0;background:
+ linear-gradient(90deg,rgba(0,0,0,.72),rgba(0,0,0,0) 32%,rgba(0,0,0,0) 72%,rgba(0,0,0,.72)),
+ linear-gradient(180deg,rgba(0,0,0,.6),rgba(0,0,0,0) 14%,rgba(0,0,0,0) 74%,rgba(0,0,0,.78))}
+body{text-shadow:0 1px 3px rgba(0,0,0,.9)}
+.panel,.top{background:none;border:0;border-radius:0;backdrop-filter:none;z-index:2}
+.panel{border-left:3px solid #FFB300;padding-top:4px !important;padding-bottom:4px !important}
+.top{border-bottom:1px solid rgba(255,255,255,.25)}
+h3,.brand{letter-spacing:1.5px;font-weight:700;color:#FFB300}
+.pill,.ctrl span,.btn.ghost{background:none;border-radius:2px;border-color:rgba(255,255,255,.4)}
+.ctrl span.on{border-color:#FFB300;background:rgba(255,179,0,.25)}
+.mut,.ph .meta,th{color:#b9c0ca !important}
+.row,td{border-top-color:rgba(255,255,255,.18) !important}
+.tag{background:none;border:0;border-bottom:2px solid #FFB300;border-radius:0;padding:2px 4px;font-size:13.5px;z-index:2}
+.tag:after{background:#FFB300;border:0}
+.scrub .fill{background:#FFB300}
+.sheet{position:absolute;z-index:3;background:linear-gradient(180deg,rgba(6,8,11,.90),rgba(6,8,11,.80));border-top:3px solid #FFB300}
+.lab{font-size:12px;color:#b9c0ca;letter-spacing:1px;margin-bottom:7px}
+.seg{display:flex;gap:6px}
+.seg span{padding:8px 14px;border:1px solid rgba(255,255,255,.4);border-radius:2px;font-size:13.5px}
+.seg span.on{border-color:#FFB300;background:rgba(255,179,0,.22);color:#fff;font-weight:600}
+.go{padding:10px 22px;background:#FFB300;color:#111;font-weight:700;border-radius:2px;text-shadow:none;font-size:14px}
+.sl{height:4px;background:rgba(255,255,255,.25);position:relative;border-radius:2px}
+.sl i{position:absolute;left:0;top:0;height:4px;background:#FFB300;border-radius:2px}
+.sl b{position:absolute;top:-6px;width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid #FFB300;margin-left:-8px}
+.ok{color:#7fd6a4} .bad{color:#ff8a87}
+</style></head><body>
+<div class="top">
+  <div class="brand" style="font-size:15.5px">야적장 주차 최적화 시뮬레이션</div>
+  <div class="pill" style="font-size:12.5px">시나리오 <b>SC-03 복합 이벤트</b></div>
+  <div class="clock" style="font-size:19px">D+2 01:18:40</div>
+  <div class="pill" style="border-color:#FFB300;color:#FFB300;font-weight:700;padding:4px 10px">종료</div><div class="ctrl"><span>⏮</span><span class="on">❚❚</span><span>⏭</span></div>
+  <div class="ctrl speed"><span>1×</span><span>4×</span><span class="on">16×</span><span>60×</span></div>
+  <div class="scrub"><div class="bar"></div><div class="fill" style="width:100%"></div><div class="mk" style="left:17%;background:#EF5350"></div><div class="mk" style="left:41%;background:#DB7A26"></div><div class="mk" style="left:44%;background:#EF5350"></div><div class="mk" style="left:52%;background:#FFD54A"></div>
+    <div style="position:absolute;left:100%;top:7px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:#fff;border:3px solid #4F8EF7"></div><div class="tk" style="left:0.0%">06:00</div><div class="tk" style="left:12.5%">08:00</div><div class="tk" style="left:25.0%">10:00</div><div class="tk" style="left:37.5%">12:00</div><div class="tk" style="left:50.0%">14:00</div><div class="tk" style="left:62.5%">16:00</div><div class="tk" style="left:75.0%">18:00</div><div class="tk" style="left:87.5%">20:00</div><div class="tk" style="left:100.0%">22:00</div></div>
+  <div style="display:flex;gap:4px;align-items:center"><span class="mut" style="font-size:12px;margin-right:2px">카메라</span><span class="pill" style="padding:4px 9px;font-size:12px">공장 내부</span><span class="pill" style="padding:4px 9px;font-size:12px">완성차 출구</span><span class="pill" style="padding:4px 9px;font-size:12px;background:rgba(255,179,0,.25);border-color:#4F8EF7">야적장</span><span class="pill" style="padding:4px 9px;font-size:12px">선적부두</span></div>
+  <div class="pill" style="padding:4px 9px;font-size:12px">디지털 보기</div>
+  <div class="pill" style="padding:4px 9px;font-size:12px">패널 숨기기<span class='key'>Tab</span></div>
+</div>
+<div style="position:absolute;z-index:2;left:14px;top:64px;width:1892px;display:flex;align-items:center;gap:26px;padding:8px 4px;border-bottom:1px solid rgba(255,255,255,.25);font-size:13px">
+ <span><span class="mut" style="margin-right:8px">현재 시각</span><b style="font-size:16px">D+2 01:18</b></span>
+ <span style="display:flex;align-items:center;gap:8px"><span class="mut">야적장 점유율</span>
+  <span style="width:170px;height:8px;background:rgba(255,255,255,.22);display:inline-block"><span style="display:block;width:47%;height:8px;background:#FFB300"></span></span><b style="font-size:16px">47%</b><span class="mut">5,710 / 12,150</span></span>
+ <span style="margin-left:auto"><span class="mut" style="margin-right:8px">다음 출항</span><b style="font-size:16px">S2 출항 4시간 42분 전</b></span></div>
+<div style="position:absolute;inset:0;background:rgba(0,0,0,.35);z-index:1"></div>
+<div class="sheet" style="left:250px;top:170px;width:1420px;height:640px;padding:26px 34px">
+ <div style="display:flex;justify-content:space-between;align-items:baseline">
+  <div style="font-size:22px;font-weight:700;letter-spacing:1.5px;color:#FFB300">결과 요약</div>
+  <div class="mut" style="font-size:13px">시나리오 SC-03 · 이벤트 <b style="color:#fff">A4 사용 불가 6시간</b> · 선택한 대응안 <b style="color:#fff">2단계 부분 재배치</b></div></div>
+ <div style="display:flex;gap:14px;margin-top:20px"><div style="flex:1;border-top:3px solid #FFB300;background:rgba(255,179,0,.08);padding:12px 16px"><div class="mut" style="font-size:12.5px">단축 시간</div><div style="font-size:30px;font-weight:700">2시간 22분</div><div style="font-size:12.5px;color:#ffe2a0">예측 2시간 24분</div></div><div style="flex:1;border-top:3px solid #FFB300;background:rgba(255,179,0,.08);padding:12px 16px"><div class="mut" style="font-size:12.5px">S1 출항</div><div style="font-size:30px;font-weight:700">정시 출항</div><div style="font-size:12.5px;color:#ffe2a0">미대응 시 2시간 10분 지연</div></div><div style="flex:1;border-top:3px solid #FFB300;background:rgba(255,179,0,.08);padding:12px 16px"><div class="mut" style="font-size:12.5px">재배치 차량</div><div style="font-size:30px;font-weight:700">214대</div><div style="font-size:12.5px;color:#ffe2a0">전체 8,642대 중 2.5%</div></div></div>
+ <table style="margin-top:22px"><tr><th style="font-size:12.5px;padding:0 8px 8px">지표</th><th style="font-size:12.5px;padding:0 8px 8px">미대응</th><th style="font-size:12.5px;padding:0 8px 8px">예측값</th><th style="font-size:12.5px;padding:0 8px 8px;color:#FFB300 !important">실제값</th><th style="font-size:12.5px;padding:0 8px 8px">예측 오차</th><th style="font-size:12.5px;padding:0 8px 8px">미대응 대비</th></tr><tr><td style="padding:11px 8px;font-size:14px">선적 완료 시각</td><td style="padding:11px 8px;font-size:14px" class="mut">D+2 03:40</td><td style="padding:11px 8px;font-size:14px">D+2 01:16</td><td style="padding:11px 8px;font-size:15px;font-weight:700">D+2 01:18</td><td style="padding:11px 8px;font-size:13px" class="mut">+2분</td><td style="padding:11px 8px;font-size:13.5px;color:#ffe2a0">2시간 22분 단축</td></tr><tr><td style="padding:11px 8px;font-size:14px">S1 출항 (계획 20:00)</td><td style="padding:11px 8px;font-size:14px" class="mut"><span class="bad">22:10 · 지연</span></td><td style="padding:11px 8px;font-size:14px"><span class="ok">19:52</span></td><td style="padding:11px 8px;font-size:15px;font-weight:700"><span class="ok">19:55 · 정시</span></td><td style="padding:11px 8px;font-size:13px" class="mut">+3분</td><td style="padding:11px 8px;font-size:13.5px;color:#ffe2a0">2시간 15분 단축</td></tr><tr><td style="padding:11px 8px;font-size:14px">S2 출항 (계획 D+2 06:00)</td><td style="padding:11px 8px;font-size:14px" class="mut"><span class="ok">정시</span></td><td style="padding:11px 8px;font-size:14px"><span class="ok">정시</span></td><td style="padding:11px 8px;font-size:15px;font-weight:700"><span class="ok">정시</span></td><td style="padding:11px 8px;font-size:13px" class="mut">동일</td><td style="padding:11px 8px;font-size:13.5px;color:#ffe2a0">동일</td></tr><tr><td style="padding:11px 8px;font-size:14px">재배치 차량</td><td style="padding:11px 8px;font-size:14px" class="mut">0대</td><td style="padding:11px 8px;font-size:14px">214대</td><td style="padding:11px 8px;font-size:15px;font-weight:700">214대</td><td style="padding:11px 8px;font-size:13px" class="mut">동일</td><td style="padding:11px 8px;font-size:13.5px;color:#ffe2a0">+214대</td></tr><tr><td style="padding:11px 8px;font-size:14px">AMR 작업 시간</td><td style="padding:11px 8px;font-size:14px" class="mut">0</td><td style="padding:11px 8px;font-size:14px">3시간 10분</td><td style="padding:11px 8px;font-size:15px;font-weight:700">3시간 21분</td><td style="padding:11px 8px;font-size:13px" class="mut">+11분</td><td style="padding:11px 8px;font-size:13.5px;color:#ffe2a0">+3시간 21분</td></tr><tr><td style="padding:11px 8px;font-size:14px">선적 중 재이동 횟수</td><td style="padding:11px 8px;font-size:14px" class="mut">285회</td><td style="padding:11px 8px;font-size:14px">44회</td><td style="padding:11px 8px;font-size:15px;font-weight:700">41회</td><td style="padding:11px 8px;font-size:13px" class="mut">−3회</td><td style="padding:11px 8px;font-size:13.5px;color:#ffe2a0">−244회</td></tr><tr><td style="padding:11px 8px;font-size:14px">AMR 이동 거리</td><td style="padding:11px 8px;font-size:14px" class="mut">412 km</td><td style="padding:11px 8px;font-size:14px">325 km</td><td style="padding:11px 8px;font-size:15px;font-weight:700">318 km</td><td style="padding:11px 8px;font-size:13px" class="mut">−7 km</td><td style="padding:11px 8px;font-size:13.5px;color:#ffe2a0">−94 km</td></tr></table>
+ <div style="position:absolute;left:34px;right:34px;bottom:24px;display:flex;align-items:center;gap:12px">
+  <span style="font-size:13px"><span class="ok">✓ 서버 저장 완료</span> <span class="mut">· #R-0147 · 01:18:44</span></span>
+  <span style="margin-left:auto" class="btn ghost">실제값 CSV 내보내기</span><span class="btn ghost">다른 대응안으로 다시 실행</span><span class="go">새 시나리오</span></div>
+</div></body></html>
