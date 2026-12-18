@@ -2,6 +2,7 @@
 
 #include "Containers/Ticker.h"
 #include "Dashboard/DashCanvas.h"
+#include "Dashboard/DashMap.h"
 #include "Dashboard/DashModel.h"
 #include "Dashboard/DashPanels.h"
 #include "Dashboard/DashSettings.h"
@@ -104,6 +105,10 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 		+ SOverlay::Slot()[BuildPlayPanels()]
 		+ SOverlay::Slot()
 		[
+			SNew(SBox).Visibility(ModeIs({EDashMode::Map}))[DashMap::Build(Weak)]
+		]
+		+ SOverlay::Slot()
+		[
 			// 입력 창과 결과 요약이 떠 있는 동안 3D 를 어둡게
 			SNew(SBorder)
 			.BorderImage(WhiteBrush())
@@ -155,6 +160,13 @@ void STwinDashboard::Refresh()
 void STwinDashboard::SetMode(EDashMode InMode)
 {
 	Mode = InMode;
+	if (Mode == EDashMode::Map && !Snap().Zones.IsValidIndex(MapZone))
+	{
+		// 카메라가 보는 구역, 없으면 가장 큰 주차장의 첫 구역
+		const FDashSnapshot& S = Snap();
+		MapZone = S.Zones.IsValidIndex(S.FocusZone) ? S.FocusZone : S.Zones.IndexOfByPredicate([](const FDashZone& Z) { return Z.Id == TEXT("B1"); });
+	}
+	SyncView();
 }
 
 void STwinDashboard::ToggleMap()
@@ -164,8 +176,46 @@ void STwinDashboard::ToggleMap()
 
 void STwinDashboard::OpenMap(int32 Zone)
 {
+	if (Zone != MapZone)
+	{
+		MapSlot = INDEX_NONE;
+	}
 	MapZone = Zone;
 	SetMode(EDashMode::Map);
+}
+
+void STwinDashboard::SelectSlot(int32 Slot)
+{
+	MapSlot = Slot;
+	SyncView();
+}
+
+void STwinDashboard::SyncView()
+{
+	Model->SetView(Mode == EDashMode::Map ? MapZone : INDEX_NONE, MapSlot);
+	Refresh();
+}
+
+bool STwinDashboard::FindVin(const FString& Tail)
+{
+	const FString Want = Tail.TrimStartAndEnd().ToUpper();
+	if (Want.IsEmpty())
+	{
+		return false;
+	}
+	for (const TPair<int32, FDashCell>& Cell : Snap().View.Cells)
+	{
+		if (Cell.Value.Vin.EndsWith(Want))
+		{
+			SelectSlot(Cell.Key);
+			if (RevealSlot)
+			{
+				RevealSlot(Cell.Key);
+			}
+			return true;
+		}
+	}
+	return false;
 }
 
 void STwinDashboard::OpenEventInput(int32 Kind)
@@ -664,7 +714,25 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 		}
 		else if (Verb == TEXT("map"))
 		{
-			Dashboard->SetMode(EDashMode::Map);
+			// map [구역] [VIN 끝자리]
+			const FDashSnapshot& S = Dashboard->Snap();
+			const int32 Zone = Args.Num() > 1 ? S.Zones.IndexOfByPredicate([&Args](const FDashZone& Z) { return Z.Id == Args[1].ToUpper(); }) : INDEX_NONE;
+			if (Zone != INDEX_NONE)
+			{
+				Dashboard->OpenMap(Zone);
+			}
+			else
+			{
+				Dashboard->SetMode(EDashMode::Map);
+			}
+			if (Args.Num() > 2)
+			{
+				Dashboard->FindVin(Args[2]);
+			}
+		}
+		else if (Verb == TEXT("find") && Args.Num() > 1)
+		{
+			Dashboard->FindVin(Args[1]);
 		}
 		else if (Verb == TEXT("play"))
 		{

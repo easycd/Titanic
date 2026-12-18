@@ -32,7 +32,7 @@ struct FDashZone
 struct FDashLot
 {
 	FString Id;
-	int32 Slots = 0, Parked = 0, Closed = 0;               // Closed: 사용 불가인 면
+	int32 Slots = 0, Parked = 0, Closed = 0;               // Closed: 사용 불가인 칸
 	int32 Region[DashRegions] = {0, 0, 0};
 };
 
@@ -47,6 +47,8 @@ struct FDashRobot
 	float Battery = 0.0f;                                  // %
 	FVector2f Pos = FVector2f::ZeroVector;                 // 공장 좌표 (m)
 	double Z = 0.0;
+	int32 Slot = INDEX_NONE;                               // 지금 일의 대상 칸 (없으면 INDEX_NONE)
+	int32 Zone = INDEX_NONE;                               // 그 칸의 구역
 };
 
 struct FDashShip
@@ -57,11 +59,54 @@ struct FDashShip
 	TArray<FVector2f> Outline;                             // 지도에 그릴 선체 네 모서리
 };
 
+// 차량 이력 한 줄 (이벤트 종류는 vehicle_events.csv 의 이름)
+struct FDashHistory
+{
+	double T = 0.0;
+	FString Type, Place;
+};
+
 struct FDashVehicle
 {
 	bool bValid = false;
-	FString Vin, Model, Region, Slot, PrevSlot, Ship, Status;
+	FString Vin, Model, Factory, Region, Slot, PrevSlot, Ship, Status;
 	int32 Blockers = -1;                                   // 출차할 때 앞을 막는 차
+	int32 SlotIndex = INDEX_NONE;
+	TArray<FDashHistory> History;                          // 지도 화면에서 고른 차만. 오래된 것부터
+};
+
+// 2D 지도 확대: 띠 안의 열. 칸은 남쪽부터 (FYardSlot::Row 차례)
+struct FDashColumn
+{
+	int32 Number = 0;
+	TArray<int32> Slots;                                   // 칸 번호 (FVehicleLog::Slots 의 차례)
+};
+
+struct FDashBand
+{
+	int32 Number = 0;
+	int32 Rows = 0;                                        // 가장 긴 열의 칸 수
+	TArray<FDashColumn> Columns;
+};
+
+enum class EDashCell : uint8 { Empty, Parked, Incoming };
+
+struct FDashCell
+{
+	EDashCell State = EDashCell::Empty;
+	FString Vin, Model, Ship;
+	int32 Region = INDEX_NONE;
+};
+
+// 지도 확대 화면에서 보는 구역. Zone 이 없으면 비어 있다
+struct FDashZoneView
+{
+	int32 Zone = INDEX_NONE;
+	int32 FirstColumn = 0, LastColumn = 0;
+	int32 Slots = 0, Parked = 0, Incoming = 0, Empty = 0;
+	int32 Region[DashRegions] = {0, 0, 0};
+	TMap<int32, FDashCell> Cells;                          // 빈칸이 아닌 칸만
+	TArray<int32> Robots;                                  // 이 구역에서 일하는 AMR (Robots 의 번호)
 };
 
 // 3D 화면 위의 꼬리표. World 는 공장 좌표 (m)
@@ -122,6 +167,10 @@ struct FDashSnapshot
 	double RelocReceived = -1.0;                           // 서버 결과를 받은 시각
 
 	FDashVehicle Vehicle;
+	TArray<TArray<FDashBand>> ZoneBands;                   // 구역마다 띠와 열. 한 번만 만든다
+	TArray<FVector2f> SlotPos;                             // 칸마다 공장 좌표 (m)
+	TArray<FString> SlotIds;
+	FDashZoneView View;
 	TArray<FDashTag> Tags;
 	TArray<FDashEvent> Events;
 
@@ -136,6 +185,8 @@ public:
 	// 지난번에 읽은 뒤로 Interval 초가 지났거나 bForce 면 다시 읽는다
 	void Refresh(UWorld* World, double RealTime, bool bForce = false);
 	const FDashSnapshot& Get() const { return Snap; }
+	// 지도 확대 화면에서 볼 구역과 고른 칸. Zone 이 INDEX_NONE 이면 구역을 읽지 않는다
+	void SetView(int32 Zone, int32 Slot) { ViewZone = Zone; ViewSlot = Slot; }
 
 	static constexpr double Interval = 0.25;
 
@@ -144,10 +195,14 @@ private:
 	void BuildMap(const ATwinFactory& Factory);            // 구역 모양처럼 바뀌지 않는 것. 한 번만 만든다
 	void ReadRobots(const ATwinFactory& Factory);
 	void ReadVehicle(const ATwinFactory& Factory, const ATwinPawn* Pawn);
+	void ReadView(const ATwinFactory& Factory);
 
 	FDashSnapshot Snap;
 	double LastRead = -1.0;
 	bool bMap = false;
 	TArray<int32> SlotZone;                                // 칸마다 Zones 의 번호
 	TArray<int32> SlotLot;
+	int32 ViewZone = INDEX_NONE, ViewSlot = INDEX_NONE;
+	int32 HistoryVehicle = -1;                             // History 를 만든 차와 그때의 이벤트 수
+	size_t HistoryEvents = 0;
 };

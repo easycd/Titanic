@@ -97,6 +97,7 @@ public:
 	const Twin::FVehicleLog& GetVehicleLog() const { return VehicleLog; }
 	const Twin::FYardFlow& GetYardFlow() const { return Flow; }
 	const Twin::JValue& GetLayout() const { return Scene.Layout(); }
+	const Twin::FYardFrame& GetYardFrame() const { return YardFrame; }    // 칸이 정해졌고 아직 서지 않은 차 (Targets) 등
 	// 순번으로 찾은 차량 기록. 없으면 nullptr
 	const Twin::FVehicleRecord* GetRecord(int64 Sequence) const { return RecordOf(Sequence); }
 

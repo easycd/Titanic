@@ -50,8 +50,20 @@ public:
 	// 지도 확대 화면을 그 구역으로 연다
 	void OpenMap(int32 Zone);
 	int32 GetMapZone() const { return MapZone; }
+	// 지도 확대 화면에서 칸 하나를 고른다 (INDEX_NONE 이면 고르지 않음)
+	void SelectSlot(int32 Slot);
+	int32 GetMapSlot() const { return MapSlot; }
+	// 지금 구역에서 VIN 끝자리가 Tail 인 차를 찾아 고르고 격자를 그 칸으로 옮긴다
+	bool FindVin(const FString& Tail);
 
 	bool bAmrExpanded = false;                             // AMR 목록을 모두 보인다
+
+	// 지도 확대 화면의 표시 설정
+	bool bTail6 = false;                                   // VIN 뒤 6자리 (아니면 4자리)
+	bool bRegionOn[3] = {true, true, true};                // 수출국 거르기. 미국, 유럽, 중동
+	bool bShowRelocated = true;                            // 재배치 차량 표시
+	int32 MapLabel = 0;                                    // 칸 아랫줄: 0 수출국, 1 차종, 2 선적 배
+	TFunction<void(int32)> RevealSlot;                     // 격자를 그 칸이 보이게 옮긴다 (지도 화면이 정한다)
 
 private:
 	TSharedRef<SWidget> BuildTopBar();
@@ -59,11 +71,13 @@ private:
 	TSharedRef<SWidget> BuildTimeline();
 	TSharedRef<SWidget> BuildEdges();
 	TSharedRef<SWidget> BuildPlayPanels();
+	void SyncView();                                       // 지도 화면의 구역과 칸을 모형에 알린다
 
 	TWeakObjectPtr<ATwinHUD> Hud;
 	TSharedPtr<FDashModel> Model;
 	EDashMode Mode = EDashMode::Play;
 	bool bHidden = false;
 	int32 MapZone = INDEX_NONE;
+	int32 MapSlot = INDEX_NONE;
 	int32 EventKind = 0;
 };
