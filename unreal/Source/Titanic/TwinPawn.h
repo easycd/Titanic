@@ -15,7 +15,8 @@ enum class ETwinPlace : uint8
 };
 
 // 공장 안팎을 날아다니며 둘러보는 카메라.
-// WASD 이동, 마우스 버튼을 누른 채 끌면 시점, 휠과 [ ] 로 카메라 속도, 1~4 로 장소 이동, G 디지털 보기, P 일시정지, - = 배속.
+// WASD 이동, 마우스 버튼을 누른 채 끌면 시점, 휠과 [ ] 로 카메라 속도, 1~4 로 장소 이동, G 디지털 보기, P 일시정지, - = 배속,
+// Tab 패널 숨기기, M 2D 지도.
 // VIN 이 있는 차를 누르면 그 차 뒤에 붙어 따라간다. 끌어서 둘러보고 휠로 거리를 바꾼다. 다른 곳을 누르면 풀린다.
 UCLASS()
 class TITANIC_API ATwinPawn : public ASpectatorPawn
@@ -40,6 +41,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	void GoToPlace(ETwinPlace Place);
 
+	// 마지막으로 간 장소 (ETwinPlace 번호). 그 뒤로 카메라를 움직였어도 그대로 둔다. 간 적이 없으면 INDEX_NONE
+	int32 GetLastPlace() const { return LastPlace; }
+
 	// 카메라가 나는 속도 (m/s). 2 에서 400 사이로 맞춘다.
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	void SetCameraSpeed(float MetersPerSecond);
@@ -60,6 +64,8 @@ private:
 	void GoLineOff() { GoToPlace(ETwinPlace::LineOff); }
 	void GoYard() { GoToPlace(ETwinPlace::Yard); }
 	void GoPier() { GoToPlace(ETwinPlace::Pier); }
+	void TogglePanels();
+	void ToggleMap();
 
 	bool bFollowing = false;
 	int64 FollowSequence = 0;
@@ -69,4 +75,5 @@ private:
 	FVector2D PressAt = FVector2D::ZeroVector;
 	FRotator PressView = FRotator::ZeroRotator;
 	bool bPressValid = false;
+	int32 LastPlace = INDEX_NONE;
 };

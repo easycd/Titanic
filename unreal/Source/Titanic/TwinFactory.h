@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TwinOps.h"
 #include "TwinPlan.h"
 #include "TwinScene.h"
 #include "TwinVehicleLog.h"
@@ -38,11 +39,29 @@ public:
 
 	static ATwinFactory* Find(UWorld* World);
 
+	// 공장 데이터를 읽고 차량 기록을 시작했으면 true
+	bool IsReady() const { return bReady; }
+
 	UFUNCTION(BlueprintPure, Category = "Twin")
 	double GetSimTime() const { return SimTime; }
 
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	void SetSimTime(double Seconds);
+
+	// 처음 시각으로 돌아가 기록과 야적장을 다시 시작한다
+	UFUNCTION(BlueprintCallable, Category = "Twin")
+	void Restart();
+
+	// 그 시각으로 간다. 지난 시각이면 처음부터 다시 돌려서 간다
+	UFUNCTION(BlueprintCallable, Category = "Twin")
+	void SeekTo(double Seconds);
+
+	// 다음 배가 출항하는 시각으로 간다. 남은 배가 없으면 false
+	UFUNCTION(BlueprintCallable, Category = "Twin")
+	bool SkipToNextDeparture();
+
+	// 운항 계획 (sim/sailing_plan.csv). 없으면 비어 있다
+	const Twin::FSailingPlan& GetSailingPlan() const { return Sailing; }
 
 	UFUNCTION(BlueprintPure, Category = "Twin")
 	int32 GetNumWorkers() const { return Scene.NumWorkers(); }
@@ -161,7 +180,7 @@ public:
 
 	// 화면 왼쪽 위에 시각과 상태를 적는다
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin")
-	bool bShowStatus = true;
+	bool bShowStatus = false;
 
 private:
 	struct FSlotView
@@ -202,6 +221,7 @@ private:
 	FLinearColor ColorOf(int64 Sequence) const;
 	int32 KindOf(int64 Sequence) const;                    // 야적장에서 그릴 차종 번호 (FTwinYardView::KindOfModel)
 	void LoadCarModels();                                  // car_models.json: 차종별 모델과 대표 색
+	void LoadSailingPlan();                                // sim/sailing_plan.csv
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ATwinUnit>> Units;                   // 묶음 번호 순서, 고정물 자리는 비어 있다
@@ -242,4 +262,5 @@ private:
 	double SimTime = 0.0;
 	double EvaluateMs = 0.0, ApplyMs = 0.0;
 	bool bReady = false;
+	Twin::FSailingPlan Sailing;
 };

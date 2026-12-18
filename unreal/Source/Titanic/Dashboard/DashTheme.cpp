@@ -1,0 +1,232 @@
+#include "Dashboard/DashTheme.h"
+
+#include "Brushes/SlateColorBrush.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Styling/CoreStyle.h"
+#include "TwinOps.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Text/STextBlock.h"
+
+namespace Dash
+{
+namespace
+{
+FSlateRoundedBoxBrush MakeBrush(const FLinearColor& Fill, const FLinearColor& Outline, float Width, float Radius = 2.0f)
+{
+	FSlateRoundedBoxBrush Brush(Fill, Radius);
+	Brush.OutlineSettings = FSlateBrushOutlineSettings(FVector4(Radius, Radius, Radius, Radius), FSlateColor(Outline), Width);
+	return Brush;
+}
+
+const FSlateBrush* ButtonBrush(EButton Kind, bool bOn, bool bHover)
+{
+	static const FSlateRoundedBoxBrush Normal = MakeBrush(FLinearColor::Transparent, White(0.4f), 1.0f);
+	static const FSlateRoundedBoxBrush NormalHover = MakeBrush(White(0.10f), White(0.6f), 1.0f);
+	static const FSlateRoundedBoxBrush On = MakeBrush(Accent(0.25f), Accent(), 1.0f);
+	static const FSlateRoundedBoxBrush Primary = MakeBrush(Accent(), Accent(), 1.0f);
+	static const FSlateRoundedBoxBrush PrimaryHover = MakeBrush(Hex(0xFFC433), Hex(0xFFC433), 1.0f);
+	static const FSlateRoundedBoxBrush GhostHover = MakeBrush(White(0.08f), FLinearColor::Transparent, 0.0f);
+	static const FSlateColorBrush None(FLinearColor::Transparent);
+	switch (Kind)
+	{
+	case EButton::Primary: return bHover ? &PrimaryHover : &Primary;
+	case EButton::Ghost: return bOn ? static_cast<const FSlateBrush*>(&On) : bHover ? static_cast<const FSlateBrush*>(&GhostHover) : &None;
+	default: return bOn ? &On : bHover ? &NormalHover : &Normal;
+	}
+}
+
+const FButtonStyle& BareButton()
+{
+	static const FButtonStyle Style = []()
+	{
+		FButtonStyle S;
+		const FSlateColorBrush None(FLinearColor::Transparent);
+		S.SetNormal(None).SetHovered(None).SetPressed(None).SetDisabled(None);
+		S.SetNormalPadding(FMargin(0.0f)).SetPressedPadding(FMargin(0.0f));
+		return S;
+	}();
+	return Style;
+}
+}
+
+FSlateFontInfo Font(float Px, bool bBold)
+{
+	return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Px * 0.75f);
+}
+
+FLinearColor RegionColor(const FString& Region)
+{
+	const FString Code = RegionCode(Region);
+	return Code == TEXT("US") ? RegionUS() : Code == TEXT("EU") ? RegionEU() : Code == TEXT("ME") ? RegionME() : Idle();
+}
+
+FString RegionCode(const FString& Region)
+{
+	if (Region == TEXT("미국") || Region == TEXT("US"))
+	{
+		return TEXT("US");
+	}
+	if (Region == TEXT("유럽") || Region == TEXT("EU"))
+	{
+		return TEXT("EU");
+	}
+	if (Region == TEXT("중동") || Region == TEXT("ME"))
+	{
+		return TEXT("ME");
+	}
+	return TEXT("-");
+}
+
+FString RegionName(const FString& Region)
+{
+	const FString Code = RegionCode(Region);
+	return Code == TEXT("US") ? TEXT("미국") : Code == TEXT("EU") ? TEXT("유럽") : Code == TEXT("ME") ? TEXT("중동") : TEXT("-");
+}
+
+FString Num(int64 Value)
+{
+	FString Digits = FString::Printf(TEXT("%lld"), Value < 0 ? -Value : Value);
+	for (int32 I = Digits.Len() - 3; I > 0; I -= 3)
+	{
+		Digits.InsertAt(I, TEXT(','));
+	}
+	return Value < 0 ? TEXT("-") + Digits : Digits;
+}
+
+FString Utf8(const std::string& Text)
+{
+	return FString(UTF8_TO_TCHAR(Text.c_str()));
+}
+
+FString Clock(double T, bool bSeconds)
+{
+	return Utf8(Twin::FormatClock(T, bSeconds));
+}
+
+FString TimeOfDay(double T)
+{
+	return Utf8(Twin::FormatTimeOfDay(T));
+}
+
+FString Duration(double Seconds)
+{
+	return Utf8(Twin::FormatDuration(Seconds));
+}
+
+TSharedRef<STextBlock> Text(const TAttribute<FText>& Value, float Px, const TAttribute<FSlateColor>& Color, bool bBold)
+{
+	return SNew(STextBlock)
+		.Text(Value)
+		.Font(Font(Px, bBold))
+		.ColorAndOpacity(Color)
+		.ShadowOffset(FVector2D(0.0, 1.0))
+		.ShadowColorAndOpacity(Black(0.9f));
+}
+
+TSharedRef<STextBlock> Text(const FString& Value, float Px, const FLinearColor& Color, bool bBold)
+{
+	return Text(TAttribute<FText>(FText::FromString(Value)), Px, TAttribute<FSlateColor>(FSlateColor(Color)), bBold);
+}
+
+TSharedRef<SWidget> Button(const TSharedRef<SWidget>& Content, TFunction<void()> OnClick, const TAttribute<bool>& bOn, EButton Kind, FMargin Pad)
+{
+	TSharedPtr<SButton> Self;
+	TSharedRef<SButton> Widget = SAssignNew(Self, SButton)
+		.ButtonStyle(&BareButton())
+		.IsFocusable(false)                                  // 누른 뒤에도 키보드가 카메라에 남는다
+		.ContentPadding(FMargin(0.0f))
+		.OnClicked_Lambda([OnClick]()
+		{
+			if (OnClick)
+			{
+				OnClick();
+			}
+			return FReply::Handled();
+		});
+	const TWeakPtr<SButton> Weak = Self;
+	Widget->SetContent(
+		SNew(SBorder)
+		.Padding(Pad)
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Center)
+		.BorderImage_Lambda([Weak, bOn, Kind]()
+		{
+			const TSharedPtr<SButton> Pinned = Weak.Pin();
+			return ButtonBrush(Kind, bOn.Get(), Pinned.IsValid() && Pinned->IsHovered());
+		})
+		[
+			Content
+		]);
+	return Widget;
+}
+
+TSharedRef<SWidget> Button(const TAttribute<FText>& Label, TFunction<void()> OnClick, const TAttribute<bool>& bOn, EButton Kind, float Px, FMargin Pad)
+{
+	TSharedRef<STextBlock> Caption = Kind == EButton::Primary
+		? SNew(STextBlock).Text(Label).Font(Font(Px, true)).ColorAndOpacity(Hex(0x111111))
+		: Text(Label, Px, TAttribute<FSlateColor>::CreateLambda([bOn]() { return FSlateColor(bOn.Get() ? FLinearColor::White : Ink()); }), false);
+	if (Kind != EButton::Primary)
+	{
+		TAttribute<FSlateFontInfo> FontOf = TAttribute<FSlateFontInfo>::CreateLambda([bOn, Px]() { return Font(Px, bOn.Get()); });
+		Caption->SetFont(FontOf);
+	}
+	return Button(Caption, MoveTemp(OnClick), bOn, Kind, Pad);
+}
+
+TSharedRef<SWidget> Panel(const TSharedRef<SWidget>& Content, FMargin Pad)
+{
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			SNew(SBox).WidthOverride(3.0f)
+			[
+				SNew(SImage).Image(WhiteBrush()).ColorAndOpacity(Accent())
+			]
+		]
+		+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(Pad)
+		[
+			Content
+		];
+}
+
+TSharedRef<SWidget> Sheet(const TSharedRef<SWidget>& Content, FMargin Pad)
+{
+	return SNew(SBorder)
+		.BorderImage(WhiteBrush())
+		.BorderBackgroundColor(SheetFill())
+		.Padding(0.0f)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[HRule(Accent(), 3.0f)]
+			+ SVerticalBox::Slot().FillHeight(1.0f).Padding(Pad)[Content]
+		];
+}
+
+TSharedRef<SWidget> HRule(const FLinearColor& Color, float Thickness)
+{
+	return SNew(SBox).HeightOverride(Thickness)
+		[
+			SNew(SImage).Image(WhiteBrush()).ColorAndOpacity(Color)
+		];
+}
+
+TSharedRef<SWidget> Swatch(const TAttribute<FSlateColor>& Color, float Size, bool bRound)
+{
+	static const FSlateRoundedBoxBrush Square(FLinearColor::White, 2.0f);
+	static const FSlateRoundedBoxBrush Round(FLinearColor::White, 99.0f);
+	return SNew(SBox).WidthOverride(Size).HeightOverride(Size).VAlign(VAlign_Center)
+		[
+			SNew(SImage).Image(bRound ? &Round : &Square).ColorAndOpacity(Color)
+		];
+}
+
+const FSlateBrush* WhiteBrush()
+{
+	return FCoreStyle::Get().GetBrush("WhiteBrush");
+}
+}
