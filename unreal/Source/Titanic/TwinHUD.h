@@ -29,7 +29,7 @@ public:
 	virtual void BeginPlay() override;
 };
 
-// 화면 위의 것들: 대시보드 (Dashboard/), 차량 위의 VIN·수출 지역 표시, 누른 차의 정보 (왼쪽 위).
+// 화면 위의 것들: 대시보드 (Dashboard/) 와 차량 위의 VIN·수출 지역 표시.
 UCLASS()
 class TITANIC_API ATwinHUD : public AHUD
 {
@@ -51,10 +51,9 @@ public:
 	STwinDashboard* GetDashboard() const { return Dashboard.Get(); }
 
 private:
-	TSharedRef<SWidget> BuildVehicleInfo();                // 따라가는 차의 정보 (왼쪽 위)
 
 	TSharedPtr<STwinDashboard> Dashboard;
-	TSharedPtr<SWidget> LabelLayer, VehicleInfo;
+	TSharedPtr<SWidget> LabelLayer;
 	TArray<FTwinDrawnLabel> Drawn;
 	TArray<FTwinLabel> Labels;
 };

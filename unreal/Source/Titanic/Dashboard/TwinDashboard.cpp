@@ -3,6 +3,7 @@
 #include "Containers/Ticker.h"
 #include "Dashboard/DashCanvas.h"
 #include "Dashboard/DashModel.h"
+#include "Dashboard/DashPanels.h"
 #include "Dashboard/DashSettings.h"
 #include "Dashboard/DashTheme.h"
 #include "Engine/Engine.h"
@@ -13,6 +14,7 @@
 #include "Titanic.h"
 #include "TwinFactory.h"
 #include "TwinHUD.h"
+#include "TwinData.h"
 #include "TwinPawn.h"
 #include "UnrealClient.h"
 #include "Widgets/Layout/SBorder.h"
@@ -63,21 +65,6 @@ TSharedRef<SWidget> Icon(EIcon Kind)
 		});
 }
 
-// 버튼 옆의 단축키 표시
-TSharedRef<SWidget> KeyCap(const FString& Key)
-{
-	static const FSlateRoundedBoxBrush Brush = []()
-	{
-		FSlateRoundedBoxBrush B(FLinearColor::Transparent, 3.0f);
-		B.OutlineSettings = FSlateBrushOutlineSettings(FVector4(3.0, 3.0, 3.0, 3.0), FSlateColor(White(0.35f)), 1.0f);
-		return B;
-	}();
-	return SNew(SBorder).BorderImage(&Brush).Padding(FMargin(5.0f, 0.0f, 5.0f, 1.0f))
-		[
-			SNew(STextBlock).Text(FText::FromString(Key)).Font(Font(10.5f, true)).ColorAndOpacity(Hex(0xCBD3DF))
-		];
-}
-
 // 시각에 맞춰 고른 눈금 간격 (시간)
 double TickHours(double Span)
 {
@@ -114,6 +101,7 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 		SNew(SOverlay)
 		.Visibility(EVisibility::SelfHitTestInvisible)
 		+ SOverlay::Slot()[BuildEdges()]
+		+ SOverlay::Slot()[BuildPlayPanels()]
 		+ SOverlay::Slot()
 		[
 			// 입력 창과 결과 요약이 떠 있는 동안 3D 를 어둡게
@@ -172,6 +160,64 @@ void STwinDashboard::SetMode(EDashMode InMode)
 void STwinDashboard::ToggleMap()
 {
 	SetMode(Mode == EDashMode::Map ? EDashMode::Play : EDashMode::Map);
+}
+
+void STwinDashboard::OpenMap(int32 Zone)
+{
+	MapZone = Zone;
+	SetMode(EDashMode::Map);
+}
+
+void STwinDashboard::OpenEventInput(int32 Kind)
+{
+	EventKind = Kind;
+	UE_LOG(LogTitanic, Display, TEXT("이벤트 입력 (종류 %d) 은 4단계에서 붙인다"), Kind);
+}
+
+bool STwinDashboard::Project(const FVector& World, const FGeometry& Geometry, FVector2f& Out) const
+{
+	const ATwinHUD* Owner = Hud.Get();
+	const APlayerController* Player = Owner ? Owner->GetOwningPlayerController() : nullptr;
+	FVector2D Screen;
+	if (!Player || !Player->ProjectWorldLocationToScreen(TwinData::ToPoint(World.X, World.Y, World.Z), Screen, false))
+	{
+		return false;
+	}
+	const float ToLocal = Geometry.Scale > 0.0f ? 1.0f / Geometry.Scale : 1.0f;      // 화면 픽셀을 위젯 단위로
+	Out = FVector2f(Screen) * ToLocal;
+	return true;
+}
+
+void STwinDashboard::LookAt(const FVector2f& At, double Z)
+{
+	if (ATwinPawn* P = Pawn())
+	{
+		P->LookAtGround(At.X, At.Y, Z, 40.0);
+	}
+}
+
+TSharedRef<SWidget> STwinDashboard::BuildPlayPanels()
+{
+	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
+#define DASH_CORNER(AX, AY, X, Y) SConstraintCanvas::Slot().Anchors(FAnchors(AX, AY)).Alignment(FVector2D(AX, AY)).Offset(FMargin(X, Y, 0.0f, 0.0f)).AutoSize(true)
+	return SNew(SOverlay)
+		.Visibility_Lambda([Weak]()
+		{
+			const TSharedPtr<STwinDashboard> D = Weak.Pin();
+			return D.IsValid() && D->GetMode() == EDashMode::Play && !D->ArePanelsHidden() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+		})
+		+ SOverlay::Slot()[DashPanels::Tags(Weak)]
+		+ SOverlay::Slot()
+		[
+			SNew(SConstraintCanvas)
+			.Visibility(EVisibility::SelfHitTestInvisible)
+			+ DASH_CORNER(0.0f, 0.0f, 14.0f, 66.0f)[DashPanels::Events(Weak)]
+			+ DASH_CORNER(1.0f, 0.0f, -14.0f, 66.0f)[DashPanels::Amr(Weak)]
+			+ DASH_CORNER(0.0f, 1.0f, 14.0f, -14.0f)[DashPanels::Minimap(Weak)]
+			+ DASH_CORNER(0.0f, 1.0f, 602.0f, -14.0f)[DashPanels::YardStatus(Weak)]
+			+ DASH_CORNER(1.0f, 1.0f, -14.0f, -14.0f)[DashPanels::Vehicle(Weak)]
+		];
+#undef DASH_CORNER
 }
 
 ATwinFactory* STwinDashboard::Factory() const

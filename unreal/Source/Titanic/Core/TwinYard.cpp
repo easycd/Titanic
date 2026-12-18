@@ -3453,4 +3453,107 @@ int FYardFlow::Check(double T0, double T1, double Step, std::string& Report) con
 	}
 	return Bad;
 }
+
+std::string FYardFlow::PairName(int Pair) const
+{
+	if (Pair < 0 || Pair >= NumPairs())
+	{
+		return std::string();
+	}
+	const FHub& Hub = Hubs[static_cast<size_t>(PairHub[static_cast<size_t>(Pair)])];
+	char Name[16];
+	std::snprintf(Name, sizeof(Name), "%s%02d", Hub.Id.c_str(), Pair - Hub.FirstPair + 1);
+	return Name;
+}
+
+void FYardFlow::PairWork(int Pair, double T, FPairWork& Out) const
+{
+	Out = FPairWork();
+	if (!bReady || Pair < 0 || Pair >= NumPairs())
+	{
+		return;
+	}
+	Out.X = Homes[static_cast<size_t>(Pair)].X;
+	Out.Y = Homes[static_cast<size_t>(Pair)].Y;
+	const std::vector<int>& List = PairJobs[static_cast<size_t>(Pair)];
+	for (size_t I = List.size(); I-- > 0;)
+	{
+		const FJob& Job = Work(List[I]);
+		if (Job.TStart > T)
+		{
+			continue;
+		}
+		if (T > Job.TFree)
+		{
+			break;                                          // 마지막 일을 마치고 대기 자리에 있다
+		}
+		FKey Key;
+		PoseOf(Job, T, Key);
+		Out.X = Key.X;
+		Out.Y = Key.Y;
+		Out.Kind = Job.Kind == 1 ? EPairWork::Load : Job.Kind == 2 ? EPairWork::Rehandle : Job.Kind == 3 ? EPairWork::Relocate : EPairWork::Park;
+		Out.Phase = T < Job.TLift ? 0 : T < Job.TDrop ? 1 : 2;
+		Out.Sequence = Job.Sequence;
+		Out.Slot = Job.Kind == 1 ? -1 : Job.Slot;
+		Out.From = Job.Kind == 0 ? -1 : Job.From;
+		Out.Ship = Job.Kind == 1 ? Job.Ship : -1;
+		Out.TStart = Job.TStart;
+		Out.TFree = Job.TFree;
+		return;
+	}
+}
+
+void FYardFlow::PairSpans(int Pair, double T, std::vector<std::pair<double, double>>& Out) const
+{
+	Out.clear();
+	if (!bReady || Pair < 0 || Pair >= NumPairs())
+	{
+		return;
+	}
+	for (const int Ref : PairJobs[static_cast<size_t>(Pair)])
+	{
+		const FJob& Job = Work(Ref);
+		if (Job.TStart > T)
+		{
+			break;
+		}
+		Out.emplace_back(Job.TStart, Job.TFree);
+	}
+}
+
+int FYardFlow::Blockers(int Slot) const
+{
+	if (Slot < 0 || Slot >= static_cast<int>(Access.size()) || Access[static_cast<size_t>(Slot)].Column < 0)
+	{
+		return -1;
+	}
+	const FAccess& A = Access[static_cast<size_t>(Slot)];
+	const std::vector<int>& Rows = Columns[static_cast<size_t>(A.Column)].Rows;
+	int N = 0;
+	for (size_t I = 0; I < Rows.size(); ++I)
+	{
+		const FAccess& Other = Access[static_cast<size_t>(Rows[I])];
+		const bool bFront = A.bFromNorth ? static_cast<int>(I) > A.Index : static_cast<int>(I) < A.Index;
+		N += bFront && Other.bFromNorth == A.bFromNorth && Held[static_cast<size_t>(Rows[I])] != Free ? 1 : 0;
+	}
+	return N;
+}
+
+void FYardFlow::ShipSpot(int Ship, double& X, double& Y, double& Z) const
+{
+	const FShip& S = LoadShips[static_cast<size_t>(Ship)];
+	X = S.X;
+	Y = S.Y;
+	Z = S.Z;
+}
+
+int FYardFlow::NumAboardShip(int Ship, double T) const
+{
+	int N = 0;
+	for (const FDeckStay& Stay : Aboard)
+	{
+		N += Stay.Ship == Ship && Stay.TIn <= T && T < Stay.TOut ? 1 : 0;
+	}
+	return N;
+}
 }

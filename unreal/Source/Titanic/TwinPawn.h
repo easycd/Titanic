@@ -44,6 +44,9 @@ public:
 	// 마지막으로 간 장소 (ETwinPlace 번호). 그 뒤로 카메라를 움직였어도 그대로 둔다. 간 적이 없으면 INDEX_NONE
 	int32 GetLastPlace() const { return LastPlace; }
 
+	// 공장 좌표 (m) 의 그 자리를 남쪽 위에서 내려다본다
+	void LookAtGround(double X, double Y, double Z, double Distance = 60.0);
+
 	// 카메라가 나는 속도 (m/s). 2 에서 400 사이로 맞춘다.
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	void SetCameraSpeed(float MetersPerSecond);

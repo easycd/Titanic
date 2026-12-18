@@ -225,6 +225,26 @@ TSharedRef<SWidget> Swatch(const TAttribute<FSlateColor>& Color, float Size, boo
 		];
 }
 
+TSharedRef<SWidget> Box(const TSharedRef<SWidget>& Content, const FLinearColor& Fill, const FLinearColor& Line, FMargin Pad)
+{
+	const TSharedRef<FSlateRoundedBoxBrush> Brush = MakeShared<FSlateRoundedBoxBrush>(MakeBrush(Fill, Line, 1.0f));
+	return SNew(SBorder)
+		.BorderImage_Lambda([Brush]() { return &Brush.Get(); })
+		.Padding(Pad)
+		[
+			Content
+		];
+}
+
+TSharedRef<SWidget> KeyCap(const FString& Key)
+{
+	static const FSlateRoundedBoxBrush Brush = MakeBrush(FLinearColor::Transparent, White(0.35f), 1.0f, 3.0f);
+	return SNew(SBorder).BorderImage(&Brush).Padding(FMargin(5.0f, 0.0f, 5.0f, 1.0f))
+		[
+			SNew(STextBlock).Text(FText::FromString(Key)).Font(Font(10.5f, true)).ColorAndOpacity(Hex(0xCBD3DF))
+		];
+}
+
 const FSlateBrush* WhiteBrush()
 {
 	return FCoreStyle::Get().GetBrush("WhiteBrush");

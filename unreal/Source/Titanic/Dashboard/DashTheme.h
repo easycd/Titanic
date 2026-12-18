@@ -80,5 +80,10 @@ TSharedRef<SWidget> HRule(const FLinearColor& Color = Rule(), float Thickness = 
 // 색 사각형 (범례, 지역 표시)
 TSharedRef<SWidget> Swatch(const TAttribute<FSlateColor>& Color, float Size = 10.0f, bool bRound = false);
 
+// 바탕색과 테두리가 있는 상자 (모서리 2px)
+TSharedRef<SWidget> Box(const TSharedRef<SWidget>& Content, const FLinearColor& Fill, const FLinearColor& Line, FMargin Pad);
+// 단축키 표시 [Tab]
+TSharedRef<SWidget> KeyCap(const FString& Key);
+
 const FSlateBrush* WhiteBrush();
 }

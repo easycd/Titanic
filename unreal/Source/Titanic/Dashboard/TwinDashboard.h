@@ -40,14 +40,30 @@ public:
 	const FDashSnapshot& Snap() const;
 	void Refresh();                                        // 바로 다시 읽는다
 
+	// 공장 좌표 (m) 의 점을 이 위젯 안의 위치로. 카메라 뒤면 false
+	bool Project(const FVector& World, const FGeometry& Geometry, FVector2f& Out) const;
+	// 카메라를 공장 좌표 (m) 의 그 자리로
+	void LookAt(const FVector2f& At, double Z);
+
+	// 이벤트 입력 창을 연다. Kind 는 EDashEvent 번호
+	void OpenEventInput(int32 Kind);
+	// 지도 확대 화면을 그 구역으로 연다
+	void OpenMap(int32 Zone);
+	int32 GetMapZone() const { return MapZone; }
+
+	bool bAmrExpanded = false;                             // AMR 목록을 모두 보인다
+
 private:
 	TSharedRef<SWidget> BuildTopBar();
 	TSharedRef<SWidget> BuildStatusBar();
 	TSharedRef<SWidget> BuildTimeline();
 	TSharedRef<SWidget> BuildEdges();
+	TSharedRef<SWidget> BuildPlayPanels();
 
 	TWeakObjectPtr<ATwinHUD> Hud;
 	TSharedPtr<FDashModel> Model;
 	EDashMode Mode = EDashMode::Play;
 	bool bHidden = false;
+	int32 MapZone = INDEX_NONE;
+	int32 EventKind = 0;
 };

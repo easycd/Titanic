@@ -199,6 +199,22 @@ void ATwinPawn::GoToPlace(ETwinPlace Place)
 	SetCameraSpeed(View.Speed);
 }
 
+void ATwinPawn::LookAtGround(double X, double Y, double Z, double Distance)
+{
+	StopFollowing();
+	const FVector Target = TwinData::ToPoint(X, Y, Z);
+	const FVector Eye = TwinData::ToPoint(X, Y - Distance * 0.75, Z + Distance * 0.65);
+	SetActorLocation(Eye, false, nullptr, ETeleportType::TeleportPhysics);
+	if (UPawnMovementComponent* Movement = GetMovementComponent())
+	{
+		Movement->StopMovementImmediately();
+	}
+	if (AController* Player = GetController())
+	{
+		Player->SetControlRotation((Target - Eye).Rotation());
+	}
+}
+
 void ATwinPawn::SpeedUp()
 {
 	if (bFollowing)

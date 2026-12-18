@@ -114,4 +114,62 @@ std::string FormatDuration(double Seconds)
 	}
 	return Text;
 }
+
+FBattery BatteryAt(const std::vector<std::pair<double, double>>& Busy, double T0, double T, int Seed, const FBatteryModel& Model)
+{
+	FBattery B;
+	B.Level = 60.0 + static_cast<double>((static_cast<unsigned>(Seed) * 37u) % 40u);
+	double Now = T0;
+	const auto Rest = [&](double Until)
+	{
+		const double Span = Until - Now;
+		if (Span <= 0.0)
+		{
+			return;
+		}
+		if (!B.bCharging && B.Level < Model.Low)
+		{
+			B.bCharging = true;
+		}
+		if (B.bCharging)
+		{
+			const double Need = (Model.High - B.Level) / Model.Charge * 3600.0;
+			if (Span >= Need)
+			{
+				B.Level = Model.High;
+				B.bCharging = false;
+			}
+			else
+			{
+				B.Level += Span / 3600.0 * Model.Charge;
+			}
+		}
+		Now = Until;
+	};
+	const auto Work = [&](double Until)
+	{
+		const double Span = Until - Now;
+		if (Span > 0.0)
+		{
+			B.Level = std::max(B.Level - Span / 3600.0 * Model.Drain, Model.Floor);
+			B.bCharging = false;                            // 일을 받으면 충전을 멈추고 나간다
+			Now = Until;
+		}
+	};
+	for (const std::pair<double, double>& Span : Busy)
+	{
+		if (Span.first >= T)
+		{
+			break;
+		}
+		Rest(std::max(Span.first, T0));
+		Work(std::min(Span.second, T));
+	}
+	Rest(T);
+	if (B.bCharging)
+	{
+		B.ToFull = (Model.High - B.Level) / Model.Charge * 3600.0;
+	}
+	return B;
+}
 }

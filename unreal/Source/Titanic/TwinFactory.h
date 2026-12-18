@@ -96,6 +96,9 @@ public:
 
 	const Twin::FVehicleLog& GetVehicleLog() const { return VehicleLog; }
 	const Twin::FYardFlow& GetYardFlow() const { return Flow; }
+	const Twin::JValue& GetLayout() const { return Scene.Layout(); }
+	// 순번으로 찾은 차량 기록. 없으면 nullptr
+	const Twin::FVehicleRecord* GetRecord(int64 Sequence) const { return RecordOf(Sequence); }
 
 	// 시뮬레이션 모드. 켜면 Content/Data/sim/production_plan.csv 를 읽어 그 차례대로 차를 내보내고,
 	// 같은 폴더에 parking_assignment.csv 가 있으면 그 배치대로 세운다 (없으면 기본 규칙). 켜고 끌 때 야적장과 기록을 비운다.
