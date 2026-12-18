@@ -663,9 +663,10 @@ void FDashClient::Send()
 		}
 		Self->bWaiting = false;
 		const int32 Code = Response.IsValid() ? Response->GetResponseCode() : 0;
-		if (!bOk || Code == 0 || Code == 404 || Code >= 500)
+		if (!bOk || Code == 0)
 		{
-			UE_LOG(LogTitanic, Display, TEXT("서버에 닿지 않아 가짜 응답을 씁니다 (응답 %d)"), Code);
+			// 서버에 연결되지 않았다(응답 없음). 이때만 가짜 응답을 쓴다
+			UE_LOG(LogTitanic, Display, TEXT("서버에 닿지 않아 가짜 응답을 씁니다"));
 			Self->UseFake();
 			return;
 		}
@@ -682,11 +683,18 @@ void FDashClient::Send()
 		}
 		if (Code != 200 && Code != 202)
 		{
-			// 400, 409, 429: 오류 본문의 message 를 그대로 보인다
+			// 400, 404, 409, 429, 500 이상: 가짜 응답으로 바꾸지 않고 오류로 보인다. 본문에 message 가 있으면 그것을 보인다
 			TSharedPtr<FJsonObject> Error;
-			FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Error);
+			FString Message;
+			if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Error) && Error.IsValid())
+			{
+				Error->TryGetStringField(TEXT("message"), Message);
+			}
 			Self->Order.Status = EDashOrder::Failed;
-			Self->Order.Error = Error.IsValid() ? Error->GetStringField(TEXT("message")) : FString::Printf(TEXT("요청이 거절되었습니다 (%d)"), Code);
+			Self->Order.Error = Code >= 500
+				? FString::Printf(TEXT("서버 오류 (%d)%s%s"), Code, Message.IsEmpty() ? TEXT("") : TEXT(": "), *Message)
+				: !Message.IsEmpty() ? Message : FString::Printf(TEXT("요청이 거절되었습니다 (%d)"), Code);
+			UE_LOG(LogTitanic, Warning, TEXT("대응안 요청 실패 (응답 %d): %s"), Code, *Self->Order.Error);
 			return;
 		}
 		Self->Order.Status = EDashOrder::Running;
@@ -765,9 +773,16 @@ void FDashClient::Poll()
 		}
 		Self->bWaiting = false;
 		Self->NextPoll = FPlatformTime::Seconds() + PollInterval;
-		if (bOk && Response.IsValid() && Response->GetResponseCode() == 200 && Self->Order.Status == EDashOrder::Running)
+		const int32 Code = bOk && Response.IsValid() ? Response->GetResponseCode() : 0;
+		if (Code == 200 && Self->Order.Status == EDashOrder::Running)
 		{
+			Self->Order.Error.Reset();
 			Self->Parse(Response->GetContentAsString());
+		}
+		else if (Code >= 500 && Self->Order.Status == EDashOrder::Running)
+		{
+			Self->Order.Error = FString::Printf(TEXT("서버 오류 (%d). 다시 묻는 중"), Code);       // 가짜 응답으로 바꾸지 않고 다음 물음을 기다린다
+			UE_LOG(LogTitanic, Warning, TEXT("대응안 상태를 묻다 서버 오류 (응답 %d)"), Code);
 		}
 	});
 	bWaiting = true;

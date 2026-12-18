@@ -1076,7 +1076,7 @@ TSharedRef<SWidget> BuildEventInput(const FOwner& Owner)
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
 						[
-							Text(LOCTEXT("EventHint", "요청하면 무대응·덜 바꿈·중간·많이 바꿈 네 대응안을 서버가 계산합니다. 서버에 닿지 않으면 가짜 응답으로 채웁니다."), 12.5f, FSlateColor(Sub()))
+							Text(LOCTEXT("EventHint", "요청하면 무대응·덜 바꿈·중간·많이 바꿈 네 대응안을 서버가 계산합니다. 서버에 연결되지 않으면 가짜 응답으로 채우고, 서버 오류는 그대로 보입니다."), 12.5f, FSlateColor(Sub()))
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 8.0f, 0.0f)
 						[
