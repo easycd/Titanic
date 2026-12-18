@@ -123,9 +123,14 @@ TArray<FRow> Rows(const FDashRun& Run)
 	Add(TEXT("AMR 작업 시간"), Span(N.AmrWorkS), Span(P.AmrWorkS), Span(A.AmrWorkS), Signed(A.AmrWorkS - P.AmrWorkS), Signed(A.AmrWorkS - N.AmrWorkS));
 	Add(TEXT("옮겨 세움"), Num(N.Relocations) + TEXT("회"), Num(P.Relocations) + TEXT("회"), Num(A.Relocations) + TEXT("회"), SignedCount(A.Relocations - P.Relocations, TEXT("회")), SignedCount(A.Relocations - N.Relocations, TEXT("회")));
 	Add(TEXT("선적 순서 위반"), Num(N.OutOfOrder) + TEXT("대"), Num(P.OutOfOrder) + TEXT("대"), Num(A.OutOfOrder) + TEXT("대"), SignedCount(A.OutOfOrder - P.OutOfOrder, TEXT("대")), SignedCount(A.OutOfOrder - N.OutOfOrder, TEXT("대")));
-	const auto Km = [](double M) { return FString::Printf(TEXT("%.1f km"), M / 1000.0); };
-	const auto SignedKm = [](double M) { return FMath::Abs(M) < 50.0 ? FString(TEXT("동일")) : FString::Printf(TEXT("%s%.1f km"), M > 0.0 ? TEXT("+") : TEXT("−"), FMath::Abs(M) / 1000.0); };
-	Add(TEXT("AMR 이동 거리"), Km(N.AmrDistanceM), Km(P.AmrDistanceM), Km(A.AmrDistanceM), SignedKm(A.AmrDistanceM - P.AmrDistanceM), SignedKm(A.AmrDistanceM - N.AmrDistanceM));
+	// 서버가 null 로 준 값(-1)은 "-", 그 값이 들어간 차이도 "-"
+	const auto Km = [](double M) { return M < 0.0 ? FString(TEXT("-")) : FString::Printf(TEXT("%.1f km"), M / 1000.0); };
+	const auto SignedKm = [](double X, double Y)
+	{
+		const double M = X - Y;
+		return X < 0.0 || Y < 0.0 ? FString(TEXT("-")) : FMath::Abs(M) < 50.0 ? FString(TEXT("동일")) : FString::Printf(TEXT("%s%.1f km"), M > 0.0 ? TEXT("+") : TEXT("−"), FMath::Abs(M) / 1000.0);
+	};
+	Add(TEXT("AMR 이동 거리"), Km(N.AmrDistanceM), Km(P.AmrDistanceM), Km(A.AmrDistanceM), SignedKm(A.AmrDistanceM, P.AmrDistanceM), SignedKm(A.AmrDistanceM, N.AmrDistanceM));
 	return Out;
 }
 }
