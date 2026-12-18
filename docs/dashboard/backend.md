@@ -26,7 +26,7 @@
 
 | 항목 | 형식 | 값 |
 | --- | --- | --- |
-| 시각 | 시뮬레이션 시각, 초 | `138730` = D+1 14:32:10 (일 = 초 ÷ 86400, 나머지가 하루 안 시각) |
+| 시각 | 시뮬레이션 시각, 초 | `52330` = D+0 14:32:10, `158400` = D+1 20:00 (일 = 초 ÷ 86400, 나머지가 하루 안 시각) |
 | 주차장 | 한 글자 | `A`(2,156칸), `B`(8,226칸), `C`(1,768칸). 합계 12,150칸 |
 | 구역 | 주차장 + 번호 | `A1`~`A6`, `B1`~`B6`, `C1`~`C6` |
 | 칸 | `구역-열-칸` | `B3-117-5`. 열은 세 자리, 칸은 1~8 (열마다 칸 수가 다르다) |
@@ -119,6 +119,21 @@ B1-073-4,S,-132.00,3,1
 
 옮겨 갈 칸은 같은 주차장에서 Unreal 의 기본 채움 순서(`FYardFlow::FillOrder`)로, 비어 있고 통로에서 막히지 않은 칸을 고른다. 요약 숫자는 대수에 평균 작업 시간(재배치 한 대 6분, 선적 한 대 7분)을 곱한 어림값이다. AMR 고장과 출고 지연에는 옮기는 차가 없고, 무대응과 같은 숫자의 카드를 준다. 추천은 두 배가 모두 정시인 단계 가운데 `moved` 가 가장 적은 것이다.
 
+## 생산계획서와 시작 상태
+
+- 생산계획서 `unreal/Content/Data/sim/production_plan.csv` 의 제목은 `seq, factory, vin, model, color, region, ship, plan_off_s` 다. `plan_off_s` 는 그 차가 공장을 나올 계획 시각(초, t=0 부터)이고, 시뮬레이션 모드에서 EV 를 뺀 공장(F1~F5)의 차는 이 시각에 출구에 나온다. EV 공장은 조립 라인의 택트가 나오는 시각을 정하므로 `plan_off_s` 를 따르지 않는다. 같은 공장 안에서 앞 줄보다 이른 값은 앞 줄 시각으로 맞춘다. 열이 없으면 지금처럼 공장마다 택트 간격으로 나온다.
+- 요청 본문의 `seq` 는 생산계획서의 `seq` 이고 `next_seq` 는 공장마다 다음에 나올 줄 가운데 가장 작은 `seq` 다 (시뮬레이션 모드). 실시간 모드에는 계획서가 없어서 차의 일련번호를 대신 쓴다.
+- 시작 상태: `unreal/Config/DefaultGame.ini` 의 `[/Script/Titanic.TwinDashboardSettings] StartState` 에 파일을 주면, 기록을 새로 시작할 때마다(처음 실행, 처음으로, 다시 실행) 그 파일의 차를 칸에 세워 둔 채 시작한다. 상대 경로는 `unreal/Content/Data` 기준이다. 콘솔에서는 `Titanic.StartState <경로>`(경로가 `Saved/` 로 시작하면 `unreal/Saved` 기준) 로 바꾸고 바로 처음부터 다시 시작한다. `Titanic.StartState off` 면 빈 야적장으로 시작한다. 파일이 없거나 읽지 못하면 빈 야적장으로 시작하고 로그에 남긴다.
+- 시작 상태 파일의 모양은 `POST /api/orders` 요청 본문의 `yard` 와 같다. 요청 본문 전체를 줘도 되고 `yard` 안의 내용만 줘도 된다. 읽는 칸:
+
+| 칸 | 쓰는 방법 |
+| --- | --- |
+| `slots[]` 의 `slot`, `vin`, `state` | `state` 가 `occupied` 인 칸에 그 `vin` 의 차를 세운다. `reserved` 는 세우지 않는다. 모르는 칸, 겹친 칸은 건너뛴다 |
+| `vehicles[]` 의 `vin`, `seq`, `region`, `ship`, `plan_off_s` | 그 차의 수출 지역과 배, 출고 계획 시각. `seq` 가 생산계획서에 있으면 차종과 색, 만든 공장을 그 줄에서 가져온다 (시뮬레이션 모드). 없으면 EV 공장 GV90 으로 세우고 `seq` 는 파일 값을 그대로 쓴다 |
+| `next_seq` | 시작 상태에 세운 차가 없는 공장은 이 `seq` 앞의 줄을 이미 나온 것으로 친다. 세운 차가 있는 공장은 세운 차 가운데 가장 뒤의 줄 다음부터 낸다 |
+
+다른 칸(`robots`, `closed_slots`, `ships`, `base_s`)은 읽지 않는다. 시작 시각은 늘 처음(0초)이다. `Titanic.Dashboard dump` 로 뽑은 파일을 다시 읽으면 같은 칸에 같은 VIN 의 차가 선다.
+
 ## 확인 방법
 
 - 실제 요청 본문: Unreal 에서 `Titanic.Dashboard dump` 를 실행하면 그 순간의 `POST /api/orders` 본문이 `unreal/Saved/Dashboard/order_request.json` 에 저장된다. 이벤트는 입력 창의 값이다(`Titanic.Dashboard event zone B1 0.5 6` 으로 정한 뒤 `dump`). 이 파일을 서버 테스트 입력으로 쓴다.
@@ -138,6 +153,6 @@ curl -s -X POST http://localhost:8080/api/orders/{order_id}/actual -H "Content-T
 | `yard.ships`, `yard.closed_slots`, 요약 숫자의 `ships`, `amr_work_s`, `amr_distance_m` | 넣자고 제안 |
 | 다른 주차장으로 옮기는 재배치를 허용할지 | 허용하지 않음 (위 조건) |
 | 계산 제한 시간 | 30초가 지나면 화면에 실패로 표시 |
-| 처음부터 야적장에 있던 차의 `seq` | 계획서에 없어서 음수 (첫 계획 차가 0) |
+| 처음부터 야적장에 있던 차의 `seq` | 시작 상태 파일의 값을 그대로 쓴다. 계획서에 없는 차는 음수로 주기를 권한다 |
 | 아직 선박이 정해지지 않은 차의 `ship` | 빈 글자 `""` |
 | 서버 주소 | `Config/DefaultGame.ini` 의 `ServerUrl="http://localhost:8080"` (따옴표가 없으면 `//` 뒤가 잘린다) |

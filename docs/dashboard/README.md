@@ -98,17 +98,20 @@
 
 화면만으로는 안 되고 계산 코드(`Source/Titanic/Core`)가 바뀌어야 하는 것들이다.
 
-| 항목 | 지금 | 필요한 것 |
+| 항목 | 지금 (5단계 뒤) | 남은 것 |
 | --- | --- | --- |
-| AMR 상태 | 조마다 위치만 얻는다(`FYardFlow::Evaluate`) | 조마다 지금 하는 일(이송, 선적, 재배치, 복귀, 대기), 대상 칸, 위치한 구역 |
-| 배터리 | 없다 | 일한 시간에 따라 줄고 대기소에서 충전되는 간단한 모형. 가정이라는 것을 문서에 적는다 |
-| 운항 계획 | 없다(갑판이 차면 출항) | 선박별 출항 예정 시각과 적재 대수. `Content/Data/sim/sailing_plan.csv` |
-| 야적장 사용 불가 | 없다 | 그 구역(또는 비율만큼의 열)에 새로 세우지 않고, 서버가 준 재배치 목록대로 비운다 |
-| AMR 고장 | 없다 | 그 조에 새 일을 주지 않는다 |
-| 출고 지연 | 없다 | 그 공장의 다음 N 대가 지연 시간만큼 늦게 나온다 |
-| 재배치 실행 | 선적 중 앞을 막은 차를 옮겨 세우는 일(`PlanMove` 의 Kind 2)만 있다 | 재배치 목록의 `order` 대로 차를 옮긴다. `assignments` 는 아직 주차하지 않은 차의 배정 칸만 바꾼다 |
-| 실제값 | 옮겨 세움, 선적 대수만 센다 | 명세의 요약 숫자(`relocations`, `out_of_order`, `blocked`, `load_time_s` 등), 선박별 출항 시각, 선박별 출항 시각, AMR 작업 시간과 이동 거리 |
-| 야적장 상태 내보내기 | CSV 파일 | 같은 내용을 [api.md](api.md)의 `yard` JSON 으로 |
+| AMR 상태 | 조마다 지금 하는 일과 대상 칸, 구역 (`FYardFlow::PairWork`). 고장 난 조는 `고장` | - |
+| 배터리 | 일한 시간에 따라 줄고 대기 자리에서 충전되는 가정 모형 (2단계) | 실제 AMR 사양을 받으면 값을 바꾼다 |
+| 운항 계획 | `Content/Data/sim/sailing_plan.csv` 의 배마다 `load_start_s`(없으면 출항 `LoadLeadHours`=8시간 전)부터 그 배에 실을 차를 선적 줄에 넣고, 출항 전까지 30분마다 새로 선 차를 더 넣는다 | - |
+| 야적장 사용 불가 | 그 칸에 새로 세우지 않고 옮겨 세울 칸으로도 고르지 않는다. 선적할 때 그 칸의 차는 꺼내지 않는다(그래서 앞줄 차가 그 칸에 있으면 그 지역 선적이 멈출 수 있다). 기간이 끝나면 푼다 | 칸에 오던 중인 차는 그대로 그 칸에 선다 |
+| AMR 고장 | 그 조는 맡은 일을 마친 뒤 기간 동안 새 일을 받지 않는다. 인계 구역마다 한 조는 남긴다 | - |
+| 출고 지연 | 그 공장(F1~F5)의 다음 N 대가 지연 시간만큼 늦게 나오고, 뒤의 차는 제때 나온다 | EV 공장은 조립 라인과 묶여 있어 늦추지 못한다(결과 요약에 적는다) |
+| 재배치 실행 | 재배치 목록의 `order` 대로, 앞이 비고 옮길 칸에 닿을 때 로봇 조에 준다(`PlanMove` 의 Kind 3). 옮길 칸은 미리 잡아 둔다. `assignments` 는 아직 공장을 나오지 않은 차의 칸만 바꾼다 | 다른 주차장으로 옮기기, 이미 공장을 나온 차의 칸 바꾸기는 건너뛰고 `blocked` 에 센다 |
+| 실제값 | 적용한 때부터 잰 배가 다 실리고 출항 시각이 지날 때(늦어도 출항 6시간 뒤)까지 요약 숫자를 재서 결과 요약에 보이고 M6 으로 보낸다. 가짜 응답이었으면 보내지 않는다 | 실제값 `ships[]` 는 잰 배 하나만 적는다 |
+| 야적장 상태 내보내기 | [api.md](api.md) 의 `yard` JSON (`Titanic.Dashboard dump`) | - |
+| 시작 상태 | 그 JSON 을 읽어 칸에 차를 세운 채 시작한다 ([backend.md](backend.md) 의 "생산계획서와 시작 상태") | - |
+
+가짜 응답의 `load_time_s` 는 요청한 때부터 어림하고, 실제값은 그 배의 선적을 시작한 때부터 잰다. 서버가 붙으면 서버의 값이 실제값과 같은 정의를 따른다(backend.md).
 
 ## 서버가 없을 때
 
@@ -135,8 +138,12 @@
 | `Titanic.Dashboard preview LARGE` | 그 단계의 재배치를 목록과 3D 에 보인다 |
 | `Titanic.Dashboard apply MEDIUM` | 그 단계를 적용하고 재생을 잇는다 (이벤트 목록과 타임라인에 남는다) |
 | `Titanic.Dashboard cancel` | 아무것도 보내지 않고 재생을 잇는다 |
-| `Titanic.Dashboard dump` | 지금 상태의 `POST /api/orders` 본문을 `unreal/Saved/Dashboard/order_request.json` 에 저장한다 |
+| `Titanic.Dashboard dump [이름]` | 지금 상태의 `POST /api/orders` 본문을 `unreal/Saved/Dashboard/order_request.json` (이름을 주면 `order_request_<이름>.json`) 에 저장한다 |
 | `Titanic.Dashboard map B1 1013`, `find 1013` | 2D 지도 확대 (3단계) |
+| `Titanic.Dashboard finish` | 끝까지 돌리지 않고 지금까지로 재서 결과 요약을 연다 (서버에 보내지 않는다) |
+| `Titanic.Dashboard summary`, `export` | 결과 요약을 다시 연다, 실제값 CSV 를 `unreal/Saved/Dashboard/result_<order_id>.csv` 에 쓴다 |
+| `Titanic.Dashboard rerun`, `new` | 이벤트를 넣은 시각으로 돌아가 대응안 비교를 다시 연다, 처음부터 새로 재생한다 |
+| `Titanic.StartState Saved/Dashboard/order_request.json`, `off` | 시작 상태 파일을 정하고 처음부터 다시 시작한다 |
 
 ## 만드는 순서
 

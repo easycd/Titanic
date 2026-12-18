@@ -21,7 +21,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | --- | --- |
 | 형식 | JSON, UTF-8. 칸 이름은 소문자와 밑줄 |
 | 주소 | Unreal 설정 `unreal/Config/DefaultGame.ini` 의 `ServerUrl`. 기본값 `http://localhost:8080` |
-| 시각 | 시뮬레이션 시각, 초. 이름 끝에 `_s`. 예: 둘째 날 14:32:10 = `138730` |
+| 시각 | 시뮬레이션 시각, 초. 이름 끝에 `_s`. 예: 첫날 14:32:10 = `52330` |
 | 차 | `vin` 17자리, 계획서 순번은 `seq` |
 | 칸 | `구역-열-칸`. 예: `B3-117-5`. 구역은 `A1`~`A6`, `B1`~`B6`, `C1`~`C6` |
 | 배 | `S1`, `S2` |
@@ -41,7 +41,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `yard.plan_ref` | 읽은 생산계획서 파일 이름 (`production_plan.csv`) |
 | `yard.next_seq` | 아직 공장을 나오지 않은 첫 차의 `seq` |
 | `yard.slots[]` | 빈칸이 아닌 칸만. `slot`, `state`(`occupied`, `reserved`), `vin` |
-| `yard.vehicles[]` | 공장을 나왔고 아직 실리지 않은 차. `vin`, `seq`, `region`, `ship`, `state` |
+| `yard.vehicles[]` | 공장을 나왔고 아직 실리지 않은 차. `vin`, `seq`, `region`, `ship`, `plan_off_s`(생산계획서의 공장 출고 계획 시각, 없으면 실제로 나온 시각), `state` |
 | `yard.robots` | 인계 구역별 조 수 `{"B": 28, "C": 16}`. 고장 난 조는 뺀 수 |
 | `yard.closed_slots` | **제안.** 사용 불가인 칸 목록. 재배치가 그 칸을 고르지 않게 한다 |
 | `yard.ships[]` | **제안.** 운항 계획. `ship`, `departure_s`, `capacity`, `loaded`(실린 대수) |
@@ -56,7 +56,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `type` | 대상 칸 | 세기 칸 | 예 |
 | --- | --- | --- | --- |
 | `ZONE_CLOSED` 야적장 사용 불가 | `target`: 구역 하나 (`A4`) | `amount`: 막는 열의 비율 0.25, 0.5, 0.75, 1 | A4 구역 전체, 6시간 |
-| `AMR_FAULT` AMR 고장 | `targets`: AMR 목록 (`AMR-B17`) | 없음 | AMR-B17 외 2대, 2시간 |
+| `AMR_FAULT` AMR 고장 | `targets`: AMR 목록 (`AMR-B17`) | 없음 | AMR-B17 외 2대, 3시간 |
 | `DELIVERY_DELAY` 출고 지연 | `target`: 공장 (`F2`), `count`: 대수 | `delay_s`: 늦어지는 초 | F2 38대, 2시간 지연 |
 
 `duration_s` 는 끝까지 이어지면 비운다(`null`). 출고 지연은 한 번에 끝나는 종류라 `duration_s` 를 쓰지 않는다.

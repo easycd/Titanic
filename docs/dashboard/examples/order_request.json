@@ -1,26 +1,26 @@
 {
-  "base_s": 138730,
+  "base_s": 52330,
   "yard": {
     "plan_ref": "production_plan.csv",
-    "next_seq": 5531,
+    "next_seq": 2431,
     "slots": [
       {"slot": "A4-012-3", "state": "occupied", "vin": "KMTGV9EA7TU004821"},
       {"slot": "A4-012-4", "state": "occupied", "vin": "KMHKN81AXTU001133"},
       {"slot": "B3-120-7", "state": "reserved", "vin": "KMTGV9EA1TU005530"}
     ],
     "vehicles": [
-      {"vin": "KMTGV9EA7TU004821", "seq": 4821, "region": "미국", "ship": "S1", "state": "PARKED"},
-      {"vin": "KMHKN81AXTU001133", "seq": 4807, "region": "유럽", "ship": "S1", "state": "PARKED"},
-      {"vin": "KMTGV9EA1TU005530", "seq": 5530, "region": "미국", "ship": "S2", "state": "IN_TRANSIT"}
+      {"vin": "KMTGV9EA7TU004821", "seq": 2321, "region": "미국", "ship": "S1", "plan_off_s": 50120, "state": "PARKED"},
+      {"vin": "KMHKN81AXTU001133", "seq": 2307, "region": "유럽", "ship": "S1", "plan_off_s": 49930, "state": "PARKED"},
+      {"vin": "KMTGV9EA1TU005530", "seq": 2430, "region": "미국", "ship": "S2", "plan_off_s": 52210, "state": "IN_TRANSIT"}
     ],
     "robots": {"B": 27, "C": 16},
     "closed_slots": [],
     "ships": [
-      {"ship": "S1", "departure_s": 158400, "capacity": 1452, "loaded": 812},
-      {"ship": "S2", "departure_s": 194400, "capacity": 1452, "loaded": 168}
+      {"ship": "S1", "departure_s": 158400, "capacity": 1452, "loaded": 0},
+      {"ship": "S2", "departure_s": 194400, "capacity": 1452, "loaded": 0}
     ]
   },
   "events": [
-    {"type": "ZONE_CLOSED", "target": "A4", "amount": 1, "start_s": 138730, "duration_s": 21600}
+    {"type": "ZONE_CLOSED", "target": "A4", "amount": 1, "start_s": 52330, "duration_s": 21600}
   ]
 }
