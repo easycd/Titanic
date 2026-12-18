@@ -1,0 +1,12 @@
+{
+  "level": "MEDIUM",
+  "summary": {
+    "relocations": 41, "out_of_order": 1, "blocked": 2, "load_time_s": 38790,
+    "exit_wait_avg_s": 4, "exit_wait_max_s": 95, "departures": 1, "moved": 212,
+    "amr_work_s": 12060, "amr_distance_m": 318000,
+    "ships": [
+      {"ship": "S1", "planned_s": 158400, "expected_s": 158100, "on_time": true},
+      {"ship": "S2", "planned_s": 194400, "expected_s": 194400, "on_time": true}
+    ]
+  }
+}

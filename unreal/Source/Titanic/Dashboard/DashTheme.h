@@ -44,7 +44,7 @@ FSlateFontInfo Font(float Px, bool bBold = false);
 
 // 수출 지역. 기록에는 미국·유럽·중동으로 적혀 있다
 FLinearColor RegionColor(const FString& Region);
-FString RegionCode(const FString& Region);                         // US, EU, ME
+FString RegionCode(const FString& Region);                         // 명세의 지역 값: 미국, 유럽, 중동 (US, EU, ME 도 받는다)
 FString RegionName(const FString& Region);                         // 미국, 유럽, 중동
 
 FString Num(int64 Value);                                          // 8,642

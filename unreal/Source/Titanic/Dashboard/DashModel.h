@@ -17,7 +17,7 @@ struct FDashMarker
 // 수출 지역 번호. 미국, 유럽, 중동 차례
 constexpr int32 DashRegions = 3;
 
-// 야적장의 구역 (A1~C6). 모양은 주차면 중심을 감싼 볼록 다각형 (공장 좌표, m)
+// 야적장의 구역 (A1~C6). 모양은 칸 중심을 감싼 볼록 다각형 (공장 좌표, m)
 struct FDashZone
 {
 	FString Id;
@@ -94,7 +94,7 @@ struct FDashSnapshot
 	bool bDigital = false;
 	int32 Place = INDEX_NONE;                              // 카메라가 마지막으로 간 곳 (ETwinPlace)
 
-	int32 Slots = 0, Parked = 0;                           // 야적장 주차면, 차가 선 면
+	int32 Slots = 0, Parked = 0;                           // 야적장 칸, 차가 선 칸
 	int32 Region[DashRegions] = {0, 0, 0};
 	TArray<FDashLot> Lots;
 	TArray<FDashZone> Zones;
@@ -148,6 +148,6 @@ private:
 	FDashSnapshot Snap;
 	double LastRead = -1.0;
 	bool bMap = false;
-	TArray<int32> SlotZone;                                // 주차면마다 Zones 의 번호
+	TArray<int32> SlotZone;                                // 칸마다 Zones 의 번호
 	TArray<int32> SlotLot;
 };

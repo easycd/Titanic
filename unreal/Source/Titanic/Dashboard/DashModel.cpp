@@ -14,7 +14,7 @@ namespace
 int32 RegionIndex(const std::string& Region)
 {
 	const FString Code = Dash::RegionCode(Dash::Utf8(Region));
-	return Code == TEXT("US") ? 0 : Code == TEXT("EU") ? 1 : Code == TEXT("ME") ? 2 : INDEX_NONE;
+	return Code == TEXT("미국") ? 0 : Code == TEXT("유럽") ? 1 : Code == TEXT("중동") ? 2 : INDEX_NONE;
 }
 
 // 볼록 껍질 (반시계)
@@ -148,7 +148,7 @@ void FDashModel::BuildMap(const ATwinFactory& Factory)
 		Zone.Hull = Hull(Points[Z]);
 		for (FVector2f& P : Zone.Hull)
 		{
-			P += (P - Zone.Center).GetSafeNormal() * 3.0f;     // 주차면 중심을 감쌌으니 면의 반쯤 넓힌다
+			P += (P - Zone.Center).GetSafeNormal() * 3.0f;     // 칸 중심을 감쌌으니 칸의 반쯤 넓힌다
 			S.MapBounds += P;
 		}
 		Zone.Z = Flow.IsReady() ? Flow.Height(Zone.Center.X, Zone.Center.Y) : 0.0;
@@ -350,7 +350,7 @@ void FDashModel::ReadRobots(const ATwinFactory& Factory)
 			}
 			else
 			{
-				const TCHAR* Verb = Work.Kind == Twin::EPairWork::Park ? TEXT("이송") : Work.Kind == Twin::EPairWork::Rehandle ? TEXT("재이동") : TEXT("재배치");
+				const TCHAR* Verb = Work.Kind == Twin::EPairWork::Park ? TEXT("이송") : Work.Kind == Twin::EPairWork::Rehandle ? TEXT("옮겨 세움") : TEXT("재배치");
 				R.Place = Work.Phase == 0 && Work.Kind == Twin::EPairWork::Park ? R.Hub + TEXT(" 인계 구역")
 					: ColumnOf(SlotId(Work.Phase == 0 && Work.From >= 0 ? Work.From : Work.Slot));
 				R.Job = FString::Printf(TEXT("%s → %s"), Verb, *Dash::Utf8(SlotId(Work.Slot)));

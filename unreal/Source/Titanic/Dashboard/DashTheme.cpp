@@ -62,30 +62,29 @@ FSlateFontInfo Font(float Px, bool bBold)
 FLinearColor RegionColor(const FString& Region)
 {
 	const FString Code = RegionCode(Region);
-	return Code == TEXT("US") ? RegionUS() : Code == TEXT("EU") ? RegionEU() : Code == TEXT("ME") ? RegionME() : Idle();
+	return Code == TEXT("미국") ? RegionUS() : Code == TEXT("유럽") ? RegionEU() : Code == TEXT("중동") ? RegionME() : Idle();
 }
 
 FString RegionCode(const FString& Region)
 {
 	if (Region == TEXT("미국") || Region == TEXT("US"))
 	{
-		return TEXT("US");
+		return TEXT("미국");
 	}
 	if (Region == TEXT("유럽") || Region == TEXT("EU"))
 	{
-		return TEXT("EU");
+		return TEXT("유럽");
 	}
 	if (Region == TEXT("중동") || Region == TEXT("ME"))
 	{
-		return TEXT("ME");
+		return TEXT("중동");
 	}
 	return TEXT("-");
 }
 
 FString RegionName(const FString& Region)
 {
-	const FString Code = RegionCode(Region);
-	return Code == TEXT("US") ? TEXT("미국") : Code == TEXT("EU") ? TEXT("유럽") : Code == TEXT("ME") ? TEXT("중동") : TEXT("-");
+	return RegionCode(Region);
 }
 
 FString Num(int64 Value)
