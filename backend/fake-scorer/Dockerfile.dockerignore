@@ -1,0 +1,6 @@
+# 빌드 기준 폴더가 저장소 맨 위라서, 쓰는 파일만 보낸다
+*
+!backend/fake-scorer/requirements.txt
+!backend/fake-scorer/app/
+!unreal/Content/Data/layout.json
+**/__pycache__

@@ -3,6 +3,7 @@
 생산계획서를 받아 차량별 야적장 칸을 배정하고, 그 결과를 언리얼에 넘기는 서버가 들어갈 자리.
 
 - `server/`: 미리 보기 서버(Spring Boot 4.1, Java 21, PostgreSQL). 만드는 순서와 확인 방법은 [`server/README.md`](server/README.md). 띄우는 구성은 `../infra/`, CI 는 `.github/workflows/server.yml`
+- `fake-scorer/`: 진짜 계산 서버가 나오기 전에 서버와 Unreal 연결을 시험하는 가짜 계산 서버(Python FastAPI). 명세 `docs/specs/02-interface.md` 4절의 `/evaluate`, `/recommend`, `/health`. [`fake-scorer/README.md`](fake-scorer/README.md)
 - 맡는 일: 생산계획서 입력, 차량→칸 배정과 생산 지연·품질 보류 때의 재배치 계산, 언리얼에 결과 전송
 - 맡지 않는 일: 로봇과 차량의 교통 정리, 화면 표시 (언리얼 담당)
 - 주고받는 데이터 형식은 [`../docs/simulation.md`](../docs/simulation.md)를 따른다.
