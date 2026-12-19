@@ -11,7 +11,7 @@ class ATwinFactory;
 struct FDashEventInput
 {
 	EDashEvent Kind = EDashEvent::ZoneClosed;
-	FString Zone = TEXT("A4");                             // 야적장 사용 불가
+	FString Zone = TEXT("B1");                             // 야적장 사용 불가 (시작 상태에서 S1 차가 가장 많은 구역)
 	float Amount = 1.0f;                                   // 막는 열의 비율 0.25, 0.5, 0.75, 1
 	TArray<FString> Amrs;                                  // AMR 고장 (AMR-B17)
 	FString Factory = TEXT("F2");                          // 출고 지연
