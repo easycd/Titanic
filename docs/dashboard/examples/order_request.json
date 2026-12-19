@@ -19,11 +19,11 @@
       {"zone": "B5", "columns": [1, 56], "until_s": 43200}
     ],
     "ships": [
-      {"ship": "S1", "load_start_s": 0, "departure_s": 138600, "capacity": 10800, "loaded": 830},
-      {"ship": "S2", "load_start_s": 138600, "departure_s": 299400, "capacity": 10800, "loaded": 0}
+      {"ship": "S1", "load_start_s": 0, "departure_s": 127600, "capacity": 10800, "loaded": 830},
+      {"ship": "S2", "load_start_s": 127600, "departure_s": 275400, "capacity": 10800, "loaded": 0}
     ]
   },
   "events": [
-    {"type": "ZONE_CLOSED", "target": "A4", "amount": 1, "start_s": 36000, "duration_s": 21600}
+    {"type": "ZONE_CLOSED", "target": "B1", "amount": 0.5, "start_s": 36000, "duration_s": 43200}
   ]
 }
