@@ -16,10 +16,12 @@
 #include "Engine/SpotLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Factories/MaterialFactoryNew.h"
 #include "Factories/MaterialInstanceConstantFactoryNew.h"
+#include "Factories/TextureFactory.h"
 #include "FileHelpers.h"
 #include "GameFramework/PlayerStart.h"
 #include "HAL/FileManager.h"
@@ -37,6 +39,7 @@
 #include "Materials/MaterialExpressionSceneTexture.h"
 #include "Materials/MaterialExpressionScreenPosition.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
+#include "Materials/MaterialExpressionTextureObject.h"
 #include "Materials/MaterialExpressionTime.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionVertexColor.h"
@@ -229,6 +232,38 @@ UMaterial* FTwinBuilder::MasterMaterial(bool bTranslucent, bool bClip)
 // 불투명 면은 메시마다 한 구역으로 합치고 색을 UV 에 싣는다. 구역 수가 그리기 호출 수라서 프레임에 바로 영향을 준다.
 //   UV1 = (R, G), UV2 = (B, 금속성), UV3 = (거칠기, 발광 세기), UV4 = (표면 무늬 번호, 0)
 // 표면 무늬(풀밭, 물결, 창, 차선 등)는 TwinDetailShader.h 의 코드가 계산으로 그린다.
+// 도로와 보도의 색을 담은 텍스처. SourceArt/Road/RoadAtlas.png 를 /Game/Art/Road/T_RoadAtlas 로 한 번 들여온다 (출처는 docs/road-model.md)
+UTexture2D* FTwinBuilder::RoadAtlas()
+{
+	const FString Name = TEXT("T_RoadAtlas");
+	const FString PackageName = TEXT("/Game/Art/Road/") + Name;
+	if (UTexture2D* Existing = LoadExisting<UTexture2D>(PackageName, Name))
+	{
+		return Existing;
+	}
+	const FString File = FPaths::ProjectDir() / TEXT("SourceArt/Road/RoadAtlas.png");
+	UTextureFactory* Factory = NewObject<UTextureFactory>();
+	Factory->AddToRoot();
+	Factory->SuppressImportOverwriteDialog();
+	bool bCancelled = false;
+	UTexture2D* Texture = Cast<UTexture2D>(Factory->ImportObject(
+		UTexture2D::StaticClass(), CreatePackage(*PackageName), *Name, RF_Public | RF_Standalone, File, nullptr, bCancelled));
+	Factory->RemoveFromRoot();
+	if (!Texture)
+	{
+		UE_LOG(LogTemp, Error, TEXT("도로 텍스처를 들여오지 못함: %s"), *File);
+		return nullptr;
+	}
+	Texture->SRGB = true;
+	Texture->VirtualTextureStreaming = false;
+	Texture->LODGroup = TEXTUREGROUP_World;
+	Texture->PostEditChange();
+	FAssetRegistryModule::AssetCreated(Texture);
+	Texture->MarkPackageDirty();
+	Touched.AddUnique(Texture->GetPackage());
+	return Texture;
+}
+
 UMaterial* FTwinBuilder::PaintMaterial(bool bClip)
 {
 	const FString Name = bClip ? TEXT("M_TwinPaintClip") : TEXT("M_TwinPaint");
@@ -339,8 +374,12 @@ UMaterial* FTwinBuilder::PaintMaterial(bool bClip)
 	Detail->Code = FString(TwinDetailVersion) + TEXT("\n") + TwinDetailCode;
 	Detail->OutputType = CMOT_Float3;
 	Detail->Inputs.Reset();
-	UMaterialExpression* Sources[] = {Base, Channel(2, false, 300), Channel(3, true, 450), Glow, Kind, WorldPos, UV0, VertexNormal, Time};
-	const TCHAR* Names[] = {TEXT("Base"), TEXT("Metal"), TEXT("Rough"), TEXT("Glow"), TEXT("Kind"), TEXT("WP"), TEXT("UV"), TEXT("VN"), TEXT("T")};
+	UMaterialExpressionTextureObject* Atlas = CastChecked<UMaterialExpressionTextureObject>(
+		UMaterialEditingLibrary::CreateMaterialExpression(Mat, UMaterialExpressionTextureObject::StaticClass(), -550, 2000));
+	Atlas->Texture = RoadAtlas();
+	Atlas->SamplerType = SAMPLERTYPE_Color;
+	UMaterialExpression* Sources[] = {Base, Channel(2, false, 300), Channel(3, true, 450), Glow, Kind, WorldPos, UV0, VertexNormal, Time, Atlas};
+	const TCHAR* Names[] = {TEXT("Base"), TEXT("Metal"), TEXT("Rough"), TEXT("Glow"), TEXT("Kind"), TEXT("WP"), TEXT("UV"), TEXT("VN"), TEXT("T"), TEXT("Atlas")};
 	for (int32 I = 0; I < UE_ARRAY_COUNT(Names); ++I)
 	{
 		FCustomInput& Input = Detail->Inputs.AddDefaulted_GetRef();
