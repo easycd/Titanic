@@ -38,7 +38,7 @@ import roadkit
 import siteland as SL
 
 ROAD_CLASS = {"trunk", "primary", "secondary", "tertiary", "unclassified", "motorway", "residential", "living_street", "service", "road"}
-STEP, COVER, FLOAT = 0.15, 0.5, 0.6
+COVER, FLOAT = 0.5, 0.6                                     # 노면 위로 이 높이 안에 올라온 바닥은 덮임, 땅에서 이보다 뜨면 뜬 자리로 본다
 BANK = 2.5                                                  # 이보다 높은 찻길 옆면(둑)은 참고로 적는다
 SLIVER = 0.05                                               # 두 길이 겹친 넓이가 이보다 작으면 넘어간다 (m2)
 BANK_MAX = 8.0                                              # 이보다 높으면 문제
@@ -77,7 +77,6 @@ class Check:
             R = pickle.load(f)
         self.strips, self.tris, self.uvs = R["strips"], R["tris"], R["uvs"]
         self.tri_strip, self.tri_quad, self.extra = R["tri_strip"], R["tri_quad"], R["extra"]
-        self.dropped = set(map(tuple, R["dropped"]))               # 큰 길에 덮여 버린 네모 (띠, 번호)
         self.kind = np.array([s["kind"] for s in self.strips])
         self.way = np.array([s["way"] for s in self.strips])
         self.poly = shapely.polygons(self.tris[:, [0, 1, 2, 0], :2])
@@ -128,19 +127,17 @@ class Check:
             l, r, z = st["left"], st["right"], st["z"]
             for t in (0.04, 0.5, 0.96):                             # 네모 안쪽의 점만 본다 (모서리 위의 점은 판정이 흔들린다)
                 lt, rt, zt = l[:-1] + (l[1:] - l[:-1]) * t, r[:-1] + (r[1:] - r[:-1]) * t, z[:-1] + (z[1:] - z[:-1]) * t
-                live = np.array([(k, i) not in self.dropped for i in range(len(zt))], bool)
                 for f in (0.06, 0.5, 0.94):
-                    pts.append((lt + (rt - lt) * f)[live])
-                    zs.append(zt[live])
-                    own.append(np.full(int(live.sum()), k))
+                    pts.append(lt + (rt - lt) * f)
+                    zs.append(zt)
+                    own.append(np.full(len(zt), k))
         pts, zs, own = np.vstack(pts), np.concatenate(zs), np.concatenate(own)
         inside = np.zeros(len(pts), bool)                           # 건물 안은 길을 벽에서 끊은 자리다
         inside[STRtree(self.blocks()).query(shapely.points(pts), predicate="intersects")[0]] = True
         lift = np.array([bool(st["info"].get("lift")) or st["info"].get("c") == "transfer" for st in self.strips])
         keep = ~inside | lift[own]
         pts, zs, own = pts[keep], zs[keep], own[keep]
-        i, t, h = self.hit(pts, zs, own=own)
-        walk = self.kind[own] == "walk"
+        i, _, _ = self.hit(pts, zs, own=own)
         covered = np.zeros(len(pts), bool)
         covered[i] = True
         miss = np.flatnonzero(~covered)                             # 면 사이의 실틈(1 cm 안)에 떨어진 점은 덮인 것으로 본다
@@ -176,7 +173,7 @@ class Check:
     def slivers(self, tile=250.0, r=0.4):
         """노면 사이에 낀 좁은 틈. 노면을 r 만큼 부풀렸다 줄이면 메워지는 자리 가운데 넓이가 있는 것."""
         road = np.flatnonzero(np.isin(self.kind[self.tri_strip], ("road", "fill")))
-        lo, hi = self.tris[road][:, :, :2].min(axis=(0, 1)), self.tris[road][:, :, :2].max(axis=(0, 1))
+        lo = self.tris[road][:, :, :2].min(axis=(0, 1))
         cen = self.tris[road][:, :, :2].mean(axis=1)
         cell = np.floor((cen - lo) / tile).astype(int)
         for cx, cy in np.unique(cell, axis=0):
@@ -217,7 +214,7 @@ class Check:
                 if any(j in drawn for j, _ in others):
                     self.found["끊김"].append((*at, f"{self.name(k)} 끝이 이어진 길에 닿지 않음 ({len(np.unique(hit))}/3)"))
                 elif any(c.replace("_link", "") in ROAD_CLASS for _, c in others):
-                    self.notes["먼 곳이라 이어진 길을 그리지 않음" if st["info"]["d"] > 1500.0 else "이어진 길을 그리지 않음"].append((*at, self.name(k)))
+                    self.notes["먼 곳이라 이어진 길을 그리지 않음" if st["info"]["d"] > NEAR else "이어진 길을 그리지 않음"].append((*at, self.name(k)))
                 elif node is None and 0 < len(np.unique(hit)) < len(pts):
                     self.found["끊김"].append((*at, f"{self.name(k)} 끝이 반만 닿음 ({len(np.unique(hit))}/3)"))
 
@@ -267,7 +264,6 @@ class Check:
         for q in np.flatnonzero(np.isfinite(gap) & (gap > FLOAT)):
             st = self.strips[own[q]]
             d = float(site_dist(*pts[q, :2]))
-            far = float(np.interp(d, [800.0, 1100.0, 2500.0, 3200.0], [0.0, 0.2, 0.2, 0.85]))   # 먼 길은 거친 지면에 묻히지 않게 띄워 둔다
             if not st["info"].get("lift") and own[q] not in seen and st["kind"] == "road" and gap[q] > BANK:        # 뜬 가장자리는 옆면(둑)이 막는다. 그 둑이 터무니없이 높으면 문제
                 seen.add(own[q])
                 note = "땅이 꺼진 자리를 둑으로 받침" if d < NEAR else "먼 곳의 비탈에서 노면 한쪽이 뜸"
@@ -313,7 +309,7 @@ class Check:
             l, r = st["left"], st["right"]
             full = 0.5 * np.abs((r[1:, 0] - l[:-1, 0]) * (l[1:, 1] - r[:-1, 1]) - (l[1:, 0] - r[:-1, 0]) * (r[1:, 1] - l[:-1, 1]))
             ratio = left / np.maximum(full, 1e-9)
-            part = (ratio < 0.90) & np.array([(k, i) not in self.dropped for i in range(n)], bool)
+            part = ratio < 0.90
             hf = np.abs(st["half"] - st["width"] / 2).max(axis=1) > 0.01     # 나란한 길과 폭을 나눠 가졌거나 넓혀 붙인 곳은 깎인 것이 아니다
             part &= ~(hf[:-1] | hf[1:])
             run = 0

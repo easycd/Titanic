@@ -7,7 +7,8 @@
 차로 수에 맞춰 정한다. 아래 ATLAS 의 숫자는 셰이더와 Tools/check/roads.py 의 그림이 같이 쓴다.
 
 띠가 겹치는 곳(교차로, 이어지는 길)은 순서가 높은 길이 낮은 길을 잘라 낸다. 같은 높이에 면이 둘 있으면 화면에서
-번갈아 보이기 때문이다. 높이가 1 m 넘게 다른 곳(다리 아래)은 자르지 않는다.
+번갈아 보이기 때문이다. 다리가 낀 쌍은 위의 면이 아래 면을 자르고, 높이가 Z_CLEAR 넘게 다른 곳(다리 아래)은 자르지 않는다.
+잘라 만든 면은 마지막에 이음매의 높이를 맞추고(_seal), 찻길 사이에 갇힌 작은 구멍을 메운다(_fill).
 """
 import os
 import pickle
@@ -32,9 +33,9 @@ ATLAS = dict(
 )
 WALK_WIDTH, CURB = 2.5, 0.18                              # 보도 폭과 그 가운데 연석의 폭 (m)
 Z_NEAR = 1.0                                              # 다리와 다른 길이 이보다 가까우면 이어진 면으로 본다
-TIE = 0.6                                                           # 이음매를 맞추다 남은 턱에서 한 뭉치로 묶는 거리
-Z_SAME = 0.3                                                        # 다리와 다른 길의 높이 차가 이보다 작으면 같은 높이로 본다
+Z_SAME = 0.3                                              # 다리와 다른 길의 높이 차가 이보다 작으면 같은 높이로 본다
 Z_CLEAR = 3.0                                             # 다리 밑의 길이 이보다 가까우면 그리지 않는다
+TIE = 0.6                                                 # 이음매를 맞추다 남은 턱에서 한 뭉치로 묶는 거리
 
 
 def _inverse(q, pts):
@@ -146,17 +147,18 @@ class Surface:
             for k in sorted(road, key=lambda k: -rank[k]):          # 순서 낮은 길이 높은 길의 노면을 따른다
                 st = self.strips[k]
                 own_lift = bool(st["info"].get("lift"))
+                joins = list(st["info"].get("joins", ()))             # 지도에서 이 길의 끝이 닿는 길
                 ts, i, q, d = touch(k)
                 want = {}
                 if len(i):
                     tip = (ts - ts[0] < 30.0) | (ts[-1] - ts < 30.0)
-                    fork = lifted[q] & own_lift & tip[i] & np.isin(ways[q], list(st["info"].get("joins", ())))    # 이 다리의 끝이 닿는 다리
+                    fork = lifted[q] & own_lift & tip[i] & np.isin(ways[q], joins)    # 이 다리의 끝이 닿는 다리
                     nodes = st["info"].get("nodes") or (None, None)
                     mine = np.where(ts[i] - ts[0] < 30.0, 0, 1)         # 어느 끝인가
                     through = np.array([f and nodes[e] not in self.strips[o]["info"].get("nodes", ()) for f, e, o in zip(fork, mine, own[q])], bool)
-                    climb = lifted[q] & (not own_lift) & tip[i] & np.isin(ways[q], list(st["info"].get("joins", ())))   # 땅의 길 끝이 다리에 붙는다: 그 끝만 다리로 올라간다
+                    climb = lifted[q] & (not own_lift) & tip[i] & np.isin(ways[q], joins)   # 땅의 길 끝이 다리에 붙는다: 그 끝만 다리로 올라간다
                     ok = ((ranks[q] > rank[k]) | through | climb) & (~lifted[q] | fork | climb)     # 땅의 길은 다리에 맞추지 않는다. 다리끼리는 갈라지는 끝에서만 맞춘다 (지나가는 다리의 중간에 붙는 끝은 순서와 상관없이)
-                    joined = tip[i] & ~lifted[q] & (not own_lift) & np.isin(ways[q], list(st["info"].get("joins", ())))      # 지도에서 이어진 땅의 길
+                    joined = tip[i] & ~lifted[q] & (not own_lift) & np.isin(ways[q], joins)      # 지도에서 이어진 땅의 길
                     ok &= np.abs(d) < np.where(fork, 20.0, np.where(climb, 4.0, np.where(lifted[q] | own_lift, Z_NEAR, np.where(joined, 8.0, 4.0))))
                     for e in (0, 1):                                    # 다리에 붙어 올라가는 끝은 그 둘레에서 땅의 길에 맞추지 않는다. 한 점은 올라가고 옆 점은 내려가 벼랑이 진다
                         if ((fork | climb) & ok & (mine == e)).any():
@@ -294,7 +296,6 @@ class Surface:
                 out.append(g)
             return out
 
-        self.dropped = []
         recs = []                                                   # 띠마다 그릴 것. 이음매를 맞춘 뒤에 한꺼번에 넣는다
         tri_quad = []                                               # 검사용 기록: 띠 안의 네모 번호
         for k, st in enumerate(self.strips):
@@ -525,7 +526,8 @@ class Surface:
             if not len(o):
                 break
             gap = np.linalg.norm(pts[T[t[o]]][:, :, :2] - pts[i[o], None, :2], axis=2)
-            o, near, gap = o[gap.min(axis=1) < TIE], T[t[o], gap.argmin(axis=1)][gap.min(axis=1) < TIE], None
+            close = gap.min(axis=1) < TIE
+            o, near = o[close], T[t[o], gap.argmin(axis=1)][close]
             if not len(o):
                 break
             m_ = comp.max() + 1
@@ -628,7 +630,7 @@ class Surface:
         return bool(self.covered([[x, y]], pad)[0])
 
     def outside(self, line, pad=0.0):
-        """꺾인 선 (n, 2) 에서 땅의 찻길 밖에 있는 토막들. pad 만큼 길을 넓게 본다."""
+        """꺾인 선 (n, 2) 에서 땅의 찻길과 보도 밖에 있는 토막들. pad 만큼 길을 넓게 본다."""
         if not hasattr(self, "_cover"):
             q = [np.stack([st["left"][:-1], st["left"][1:], st["right"][1:], st["right"][:-1], st["left"][:-1]], axis=1)
                  for st in self.strips if not (st.get("info") or {}).get("lift")]
@@ -647,7 +649,7 @@ class Surface:
         keys = ("p", "z", "s", "left", "right", "width", "half", "mat", "order", "way", "kind", "info")
         with open(path, "wb") as f:
             pickle.dump(dict(strips=[{k: st[k] for k in keys} for st in self.strips], tris=self.tris, uvs=self.uvs, tri_strip=self.tri_strip,
-                             tri_quad=self.tri_quad, dropped=self.dropped, extra=extra or {}), f)
+                             tri_quad=self.tri_quad, extra=extra or {}), f)
 
 
 def atlas_uv(detail, u, s):

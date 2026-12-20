@@ -548,7 +548,7 @@ class Roads:
                 drawn[at[i]] = (w, spec, d, p, s, z, lift)
         touch = self._touch(joins)
         for n, (w, spec, d, p, s, z, lift) in enumerate(drawn):     # 다른 길의 중간에 닿는 끝: 그 길의 (다듬은) 중심선까지 잇는다
-            for k, e in enumerate(w["ends"]):
+            for k, e in enumerate(() if w["i"] in pads else w["ends"]):    # 회차로 바닥은 늘이지 않는다
                 if (w["i"], k) in caps:
                     continue
                 shared = (w["i"], k) in reach_out or len(joins.get(e, ())) != 1     # 여러 길의 끝이 모인 자리: 굽이를 펴느라 이 점에서 물러난 길만 본다
@@ -732,7 +732,7 @@ class Roads:
         return out
 
     def _touch(self, joins):
-        """그린 길의 끝마다, 지도에서 그 점을 지나는 다른 길 (번호, 종류). 검사에서 끊긴 곳을 가릴 때 쓴다."""
+        """그린 길의 끝마다, 지도에서 그 점을 지나는 길 (번호, 종류). 끝을 상대 길까지 잇고, 나란한 길의 폭을 나누고, 검사에서 끊긴 곳을 가릴 때 쓴다."""
         at = defaultdict(list)
         for i, r in enumerate(self.data["roads"]):
             if not r.get("t"):
