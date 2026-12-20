@@ -198,9 +198,19 @@ class Check:
             if st["kind"] != "road":
                 continue
             for e, on in enumerate(st["info"]["ends"]):
-                if not on or st["info"]["out"][e]:                  # 교차로 안으로 내민 끝은 틈 검사(slivers)가 본다
+                if not on:
                     continue
                 i = 0 if e == 0 else -1
+                if st["info"]["out"][e]:                            # 교차로 안으로 내민 끝: 끝 네모에 다른 길의 노면이 맞닿아 있어야 한다 (좁은 틈은 slivers 가 본다)
+                    j = 1 if e == 0 else -2
+                    box = shapely.Polygon([st["left"][i], st["left"][j], st["right"][j], st["right"][i]])
+                    t = self.tree.query(box if box.is_valid else box.buffer(0), predicate="dwithin", distance=0.05)
+                    t = t[(self.way[self.tri_strip[t]] != st["way"]) & np.isin(self.kind[self.tri_strip[t]], ("road", "fill"))]
+                    far = np.array([roadkit.Z_NEAR if st["info"].get("lift") or self.strips[o]["info"].get("lift") else 4.0 for o in self.tri_strip[t]])
+                    node = st["info"]["nodes"][e] if st["info"]["nodes"] else None
+                    if not (np.abs(self.zmean[t] - st["z"][i]) < far).any() and any(o in drawn for o, _ in self.extra["touch"].get(node, []) if o != st["way"]):
+                        self.found["끊김"].append((*st["p"][i], f"{self.name(k)} 끝에 맞닿은 노면이 없음"))
+                    continue
                 l, r = st["left"][i], st["right"][i]
                 out = st["p"][i] - st["p"][1 if e == 0 else -2]
                 out = out / max(np.hypot(*out), 1e-9) * 0.15
