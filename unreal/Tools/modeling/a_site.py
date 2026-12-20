@@ -353,6 +353,17 @@ def runs(ok):
     return out
 
 
+def cliffs(s, z, steep=0.6, rise=3.0):
+    """길을 따라 벼랑처럼 선 구간의 점들 (기울기 steep 초과로 rise 넘게 오르내린다). 지도의 길은 굴이나 깎은 비탈로 들어가는데
+    지면 자료에는 산만 있는 자리다. 거기는 길을 그리지 않는다."""
+    out = np.zeros(len(z), bool)
+    g = np.abs(np.diff(z)) > steep * np.maximum(np.diff(s), 1e-6)
+    for run in runs(np.r_[g, False] | np.r_[False, g]):
+        if np.ptp(z[run]) > rise:
+            out[run] = True
+    return out
+
+
 def unfold(c, p, width):
     """굽이 안쪽에서 뒤집히는(가장자리가 거꾸로 가는) 점을 뺀 번호. 보도처럼 길 옆으로 밀어 낸 선에 쓴다."""
     keep = np.arange(len(c))
@@ -613,14 +624,34 @@ class Roads:
             if up.max() > 0:
                 drawn[n] = (w, spec, d, p, s, z + up, lift)
         halves = self._abreast(drawn, touch)
+        tips = {w["i"]: set(w["ends"]) for w, *_ in drawn}
+
+        def tee(w):
+            """길 w 의 끝이 중간에 붙는 길 가운데, 그 자리에서 둘 중 하나가 15% 넘게 기운 길. 붙는 길의 끝이 지나가는 길을 덮으면
+            지나가는 길이 그 기울기에 맞춰 비틀린다. 붙는 쪽이 따르고 잘린다."""
+            out = set()
+            _, _, _, pw, sw, zw, _ = drawn[at[w["i"]]]
+            own = np.abs(np.gradient(zw, sw)) if len(pw) > 2 else np.zeros(len(pw))
+            for k, e in enumerate(w["ends"]):
+                for j, _ in touch.get(e, ()):
+                    if j != w["i"] and j in at and e not in tips[j] and j not in pads:
+                        _, _, _, pj, sj, zj, lj = drawn[at[j]]
+                        if lj is None and len(pj) > 2 and max(abs(np.gradient(zj, sj)[int(np.argmin(np.hypot(*(pj - e).T)))]), own[:3].max() if k == 0 else own[-3:].max()) > 0.15:
+                            out.add(j)
+            return out
         for n, half in enumerate(halves):
             w, spec, d, p, s, z, lift = drawn[n]                    # _abreast 가 점을 더 찍었을 수 있다
             mat, width, pri, reach = spec
             keep = ~in_rect(BLD, p[:, 0], p[:, 1], 0.0 if w["c"] == "transfer" else width / 2 + 0.3)
             keep &= in_rect(SL.FAR, p[:, 0], p[:, 1], -(width / 2 + 60.0))    # 자료 밖은 지평선까지 숲으로 덮는다. 가장자리에서는 땅이 꺼져 길이 뜬다
+            gone = cliffs(s, z) if lift is None and w["c"] != "transfer" else np.zeros(len(p), bool)
+            keep &= ~gone
             for run in runs(keep):
+                if s[run][-1] - s[run][0] < 30.0 and ((run.start > 0 and gone[run.start - 1]) or (run.stop < len(p) and gone[run.stop])):
+                    continue                                        # 벼랑 사이에 남은 토막
                 top.add(p[run], z[run], s[run], width, mat, (1, pri, round(width * 10) * 100000 + w["i"]), way=w["i"],     # 같은 등급이면 넓은 길이 좁은 길(연결로)을 자른다
-                        info=dict(c=w["c"], lift=lift is not None, d=d, joins={j for e in w["ends"] for j, _ in touch.get(e, ())}, bank=float(road_lift(*p[run].T).max()) + 0.25, ends=(run.start == 0, run.stop == len(p)), nodes=w["ends"],
+                        info=dict(c=w["c"], lift=lift is not None, d=d, joins={j for e in w["ends"] for j, _ in touch.get(e, ())},
+                                  tee=tee(w) if lift is None else set(), bank=float(road_lift(*p[run].T).max()) + 0.25, ends=(run.start == 0, run.stop == len(p)), nodes=w["ends"],
                                   out=((w["i"], 0) in reach_out, (w["i"], 1) in reach_out)),
                         n0=caps.get((w["i"], 0)) if run.start == 0 else None, n1=caps.get((w["i"], 1)) if run.stop == len(p) else None,
                         half=half[run])
@@ -628,18 +659,19 @@ class Roads:
                 q, _ = K.resample(w["p"], 3.0)
                 samples.append(np.c_[q, np.full(len(q), width / 2), np.full(len(q), w["i"])])
                 tangent.append(K.normals(q)[1])
-                if d < 1200.0 and lift is None and w["c"] in ("primary", "secondary", "tertiary", "unclassified", "residential"):
+                if d < 1200.0 and lift is None and w["i"] not in pads and w["c"] in ("primary", "secondary", "tertiary", "unclassified", "residential"):
                     near.append((w, spec))
         self.samples, self.tangent = np.vstack(samples), np.vstack(tangent)
         self.tree = cKDTree(self.samples[:, :2])
         self.walks = []
+        self.grade = {w["i"]: (s, z) for w, spec, d, p, s, z, lift in drawn}     # 길을 따라간 노면 높이. 보도가 이것을 따른다
         for w, spec in near:
             self._sidewalk(w, spec)
         top.emit(buf)
         for st in top.strips:                                       # 다리의 옆면과 밑면. 노면의 높이를 다 맞춘 뒤에 단다
             if st["info"].get("lift"):
-                K.ribbon(buf, st["p"], st["z"], st["s"], st["width"], st["mat"], skirt=1.2, top=False)
-                self._piers(buf, st["p"], st["z"], st["z"] - self.G.z(*st["p"].T), st["s"] - st["s"][0], st["width"], st["info"]["d"])
+                self._deck(buf, st)
+                self._piers(buf, st["p"], np.minimum(st["zl"], st["zr"]), st["z"] - self.G.z(*st["p"].T), st["s"] - st["s"][0], st["width"], st["info"]["d"])
         top.save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Intermediate", "modeling", "roads.pkl"),
                  dict(touch=touch, drawn=sorted(w["i"] for w, *_ in drawn)))
         for w in self.ways:
@@ -785,7 +817,7 @@ class Roads:
         width = spec[1]
         p, s = K.resample(w["p"], 4.0)
         nl, _ = K.normals(p)
-        z0 = self.profile(w, p, s, width, road_lift(*p.T))[0] + 0.13
+        z0 = np.interp(s, *self.grade[w["i"]]) + 0.13               # 찻길보다 0.13 m 높다. 찻길이 꺼진 땅을 메우며 올라간 곳에서도 같다
         for side in ((-1,) if w.get("o") else (1, -1)):             # 일방통행은 진행 방향 오른쪽에만
             c = p + nl * side * (width / 2 + 0.05 + roadkit.WALK_WIDTH / 2)
             out = c + nl * side * roadkit.WALK_WIDTH / 2              # 비탈에서는 바깥쪽 땅이 더 높을 수 있다
@@ -798,6 +830,7 @@ class Roads:
                 up[1:] = np.maximum(up[1:], np.maximum(m, 0))
                 z = z + up
             land = ~in_halls(c[:, 0], c[:, 1], 1.5) & (self.L.shore(c[:, 0], c[:, 1]) > 3.0)
+            land &= z - z0 < 0.5                                    # 비탈을 깎고 지나는 자리: 옆의 땅이 찻길보다 높아 보도가 턱 위로 올라간다. 두지 않는다
             for run in runs(land):
                 run = np.arange(len(c))[run]
                 run = run[unfold(c[run], p[run], roadkit.WALK_WIDTH)]
@@ -807,6 +840,15 @@ class Roads:
                              way=w["i"], kind="walk", skirt=0.35)
             for run in runs(land & ~self.on_road(c[:, 0], c[:, 1], 1.4, skip=w["i"])):      # 가로수와 가로등을 둘 자리
                 self.walks.append((c[run], nl[run] * side, w["c"]))
+
+    @staticmethod
+    def _deck(buf, st, depth=1.2):
+        """다리 상판의 옆면과 밑면. 띠의 실제 가장자리(끝을 비스듬히 자르거나 폭을 나눈 곳 포함)와 맞춘 높이에서 내린다."""
+        l, r = np.c_[st["left"], st["zl"]], np.c_[st["right"], st["zr"]]
+        lo, ro = l - (0.0, 0.0, depth), r - (0.0, 0.0, depth)
+        buf.quads(np.stack([lo[1:], lo[:-1], l[:-1], l[1:]], axis=1), "g_hard", col=(0.35, 0.35, 0.34))
+        buf.quads(np.stack([ro[:-1], ro[1:], r[1:], r[:-1]], axis=1), "g_hard", col=(0.35, 0.35, 0.34))
+        buf.quads(np.stack([lo[:-1], lo[1:], ro[1:], ro[:-1]], axis=1), "g_hard", col=(0.28, 0.28, 0.27))
 
     def _piers(self, buf, p, z, lift, s, width, d):
         """교각과 상판 충돌체."""

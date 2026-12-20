@@ -36,6 +36,7 @@ Z_NEAR = 1.0                                              # 다리와 다른 길
 Z_SAME = 0.3                                              # 다리와 다른 길의 높이 차가 이보다 작으면 같은 높이로 본다
 Z_CLEAR = 3.0                                             # 다리 밑의 길이 이보다 가까우면 그리지 않는다
 TIE = 0.6                                                 # 이음매를 맞추다 남은 턱에서 한 뭉치로 묶는 거리
+SLOPE = 0.5                                               # 이음매 둘레의 노면이 이보다 가파르면 낮은 쪽을 돋운다
 
 
 def _inverse(q, pts):
@@ -157,7 +158,12 @@ class Surface:
                     mine = np.where(ts[i] - ts[0] < 30.0, 0, 1)         # 어느 끝인가
                     through = np.array([f and nodes[e] not in self.strips[o]["info"].get("nodes", ()) for f, e, o in zip(fork, mine, own[q])], bool)
                     climb = lifted[q] & (not own_lift) & tip[i] & np.isin(ways[q], joins)   # 땅의 길 끝이 다리에 붙는다: 그 끝만 다리로 올라간다
-                    ok = ((ranks[q] > rank[k]) | through | climb) & (~lifted[q] | fork | climb)     # 땅의 길은 다리에 맞추지 않는다. 다리끼리는 갈라지는 끝에서만 맞춘다 (지나가는 다리의 중간에 붙는 끝은 순서와 상관없이)
+                    # 땅의 길 끝이 가파른 길의 중간에 붙으면 (a_site 의 tee) 순서와 상관없이 붙는 길이 지나가는 길을 따른다. 거꾸로면 지나가는 길이 붙는 길에 맞춰 비틀린다
+                    onto = np.isin(ways[q], list(st["info"].get("tee", ())))
+                    theirs = np.array([st["way"] in self.strips[o]["info"].get("tee", ()) for o in own[q]], bool)
+                    plain = ~lifted[q] & (not own_lift)
+                    tee, back = plain & tip[i] & onto & ~theirs, plain & theirs & ~onto
+                    ok = (((ranks[q] > rank[k]) & ~back) | through | climb | tee) & (~lifted[q] | fork | climb)     # 땅의 길은 다리에 맞추지 않는다. 다리끼리는 갈라지는 끝에서만 맞춘다 (지나가는 다리의 중간에 붙는 끝은 순서와 상관없이)
                     joined = tip[i] & ~lifted[q] & (not own_lift) & np.isin(ways[q], joins)      # 지도에서 이어진 땅의 길
                     ok &= np.abs(d) < np.where(fork, 20.0, np.where(climb, 4.0, np.where(lifted[q] | own_lift, Z_NEAR, np.where(joined, 8.0, 4.0))))
                     for e in (0, 1):                                    # 다리에 붙어 올라가는 끝은 그 둘레에서 땅의 길에 맞추지 않는다. 한 점은 올라가고 옆 점은 내려가 벼랑이 진다
@@ -167,6 +173,8 @@ class Surface:
                         c = np.flatnonzero((i == a) & ok)
                         if (fork | climb)[c].any():                     # 다리에 붙는 끝은 그 다리를 따른다. 밑을 지나는 땅의 길에 끌려 내려가지 않는다
                             c = c[(fork | climb)[c]]
+                        elif tee[c].any():
+                            c = c[tee[c]]
                         want[float(ts[a])] = d[c[np.argmax(ranks[q[c]])]]
                 for e in (0, -1):                                       # 끝이 맞닿은 길
                     other = [m for m in mates.get((k, e), ()) if rank[m[0]] > rank[k]]
@@ -226,6 +234,11 @@ class Surface:
         for c in range(oa.shape[1]):
             higher |= tie & (ob[:, c] > oa[:, c])
             tie &= ob[:, c] == oa[:, c]
+        tee = np.array([w * 100000 + j for st in self.strips for w in [st["way"]] if st["kind"] == "road" for j in st["info"].get("tee", ())], np.int64)
+        if len(tee):                                                # 가파른 길의 중간에 끝이 붙는 길은 순서와 상관없이 그 길에 잘린다 (a_site 의 tee)
+            way = np.array([st["way"] for st in self.strips], np.int64)[own]
+            under, over = np.isin(way[a] * 100000 + way[b], tee), np.isin(way[b] * 100000 + way[a], tee)
+            higher = np.where(under & ~over, True, np.where(over & ~under, False, higher))
         lifted = np.array([bool(st["info"].get("lift")) for st in self.strips])[own]
         mixed = lifted[a] | lifted[b]
         keep &= higher | mixed
@@ -378,6 +391,8 @@ class Surface:
             rec["cuv"] = np.array(rec["cuv"]).reshape(-1, 3, 2)
         self._seal(recs)
         self._clear(recs)
+        for st, rec in zip(self.strips, recs):                      # 높이를 다 맞춘 뒤의 양 가장자리 높이. 다리의 옆면과 밑면을 여기서 내린다
+            st["zl"], st["zr"] = rec["v"][0::2, 2].copy(), rec["v"][1::2, 2].copy()
         tris, uvs, tri_strip = [], [], []
         for k, (st, rec) in enumerate(zip(self.strips, recs)):
             v, uv, tri = rec["v"], rec["uv"], rec["tri"]
@@ -476,8 +491,8 @@ class Surface:
             return np.where(ok[comp], z[top[comp]], z)
 
         z = settle(pts[:, 2], np.argsort(rank[sid], kind="stable"))
+        fixed = lift[sid] | np.array([st["info"].get("c") == "transfer" for st in self.strips])[sid]     # 다리와 완성차 도로는 제 높이를 지킨다
         if self.ground is not None:                                 # 점 사이에서 솟은 땅이 노면을 뚫지 않게 (뭉치째 올려 이음매는 그대로)
-            fixed = lift[sid] | np.array([st["info"].get("c") == "transfer" for st in self.strips])[sid]
             z = self._raise(pts[:, :2], z, comp, np.concatenate(self._faces(recs, road, used)), fixed)
         T = np.concatenate(self._faces(recs, road, used))           # 꼭짓점이 다른 길의 면 가운데나 모서리에 닿는 자리
         ts = np.concatenate([np.full(len(recs[k]["tri"]) + len(recs[k]["cv"]), k) for k in road])
@@ -496,6 +511,8 @@ class Surface:
         par = ((pc - pa) * e).sum(axis=1) / np.maximum((e * e).sum(axis=1), 1e-18)
         off = np.abs(e[:, 0] * (pc - pa)[:, 1] - e[:, 1] * (pc - pa)[:, 0]) / np.maximum(ln[row, k], 1e-9)
         thin = (off < 0.035) & (ln[row, k] > 0.3) & (par > 0.0) & (par < 1.0)
+        slim = (off < 0.5) & (ln[row, k] > 0.3) & (par > 0.0) & (par < 1.0)     # 납작한 삼각형: 긴 변과 맞은편 꼭짓점 사이가 0.5 m 안 (soften 이 본다)
+        gi, ga, gb, gpar, galt = T[row, k][slim], T[row, (k + 1) % 3][slim], T[row, (k + 2) % 3][slim], par[slim], off[slim]
         si, sa, sb, par = T[row, k][thin], T[row, (k + 1) % 3][thin], T[row, (k + 2) % 3][thin], par[thin]
 
         def relax(z, turns=28):
@@ -534,6 +551,49 @@ class Surface:
             _, grp = connected_components(coo_matrix((np.ones(len(o)), (comp[i[o]], comp[near])), shape=(m_, m_)), directed=False)
             comp = grp[comp]
             z = relax(settle(z, np.argsort(rank[sid], kind="stable")))
+
+        def soften(z, steep=SLOPE, most=1.5, turns=200):
+            """이음매 둘레에 남은 벼랑을 눕힌다. 길마다 따로 정한 높이가 교차로의 몇 십 cm 사이에서 달라 조각 면이 벽처럼 선 자리다.
+            맞닿은 꼭짓점 사이의 기울기가 steep 을 넘지 않게 낮은 쪽을 돋운다 (most 까지).
+            그래도 0.5 m 안의 두 점이 선 자리는 높은 쪽을 땅이 허락하는 데까지 내린다."""
+            o = np.lexsort((z, comp))                               # 한 자리(뭉치)에서 높이가 같은 점들이 한 묶음. 다리와 그 밑의 길은 다른 묶음이다
+            grp = np.zeros(len(z), int)
+            grp[o] = np.cumsum(np.r_[True, (np.diff(comp[o]) != 0) | (np.diff(z[o]) > 0.02)]) - 1
+            near = np.abs(_lean(pts[T[t]], pts[i, :2]) - z[i]) < 0.05                   # 면에 실제로 얹힌 꼭짓점
+            e = np.r_[T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]], np.c_[np.repeat(i[near], 3), T[t[near]].ravel()]]
+            a, b = grp[e[:, 0]], grp[e[:, 1]]
+            ln = np.linalg.norm(pts[e[:, 0], :2] - pts[e[:, 1], :2], axis=1)
+            a, b, ln = np.r_[a, b][np.r_[a != b, a != b]], np.r_[b, a][np.r_[a != b, a != b]], np.r_[ln, ln][np.r_[a != b, a != b]]
+            hold = np.zeros(grp.max() + 1, bool)
+            np.logical_or.at(hold, grp, fixed)
+            zg = np.zeros(grp.max() + 1)
+            zg[grp] = z
+            np.maximum.at(zg, grp, z)
+            top = zg + most
+            gi_, ga_, gb_ = grp[gi], grp[ga], grp[gb]
+            for _ in range(turns):
+                up = np.zeros(len(zg))
+                np.maximum.at(up, a, zg[b] - steep * ln - zg[a])
+                up = np.where(hold, 0.0, np.minimum(up, top - zg))
+                if up.max() < 1e-3:
+                    break
+                zg = zg + up
+            low = np.full(len(zg), -np.inf)                         # 내릴 수 있는 바닥: 그 자리의 땅
+            if self.ground is not None:
+                np.maximum.at(low, grp, self.ground(pts[:, 0], pts[:, 1]) + 0.03)
+            m = ln < 0.5
+            a, b, ln = a[m], b[m], ln[m]
+            for _ in range(8):
+                down = np.zeros(len(zg))
+                np.maximum.at(down, a, zg[a] - zg[b] - steep * ln)
+                np.maximum.at(down, gi_, zg[gi_] - zg[ga_] - (zg[gb_] - zg[ga_]) * gpar - steep * galt)     # 납작한 삼각형의 꼭짓점이 맞은편 변 위로 솟지 않게
+                down = np.where(hold, 0.0, np.clip(np.minimum(down, zg - low), 0.0, None))
+                if down.max() < 1e-3:
+                    break
+                zg = zg - down
+            return np.where(np.abs(zg[grp] - z) > 0.02, zg[grp], z)
+
+        z = relax(soften(z), turns=8)
         moved = np.abs(z - z0) > 1e-6
         fix = {(int(k), round(float(x), 3), round(float(y), 3)): float(q) for k, x, y, q in zip(sid[moved], pts[moved, 0], pts[moved, 1], z[moved])}
         at = 0
@@ -579,18 +639,34 @@ class Surface:
         return z
 
     def _clear(self, recs):
-        """보도도 솟은 땅 위로 올린다."""
-        if self.ground is None:
-            return
+        """보도를 마저 올린다. 이음매를 맞추며 찻길이 올라간 만큼 그 길의 보도도 올리고, 솟은 땅 위로 올린다."""
         walk = [k for k, st in enumerate(self.strips) if st["kind"] != "road" and len(recs[k]["tri"]) + len(recs[k]["cv"])]
         if not walk:
             return
+        rose = {}                                                   # (길, 보도 재질) → (길이, 그 보도 쪽 찻길 가장자리가 올라간 높이)
+        for st, rec in zip(self.strips, recs):
+            if st["kind"] == "road":
+                cu, cs = rec["cuv"].reshape(-1, 2).T                # 잘라 만든 조각이 자른 길의 높이로 올라간 것도 같다
+                cz = np.maximum(rec["cv"].reshape(-1, 3)[:, 2] - np.interp(cs, st["s"], st["z"]), 0.0)
+                for mat, col, m in (("walk_r", 0, cu < 0.25), ("walk_l", 1, cu > 0.75)):     # walk_r 은 길의 왼쪽(u = 0), walk_l 은 오른쪽에 놓인다
+                    a, b = rose.get((st["way"], mat), (np.zeros(0), np.zeros(0)))
+                    rose[st["way"], mat] = (np.r_[a, st["s"], cs[m]], np.r_[b, np.maximum(rec["v"][col::2, 2] - st["z"], 0.0), cz[m]])
         used = {k: np.unique(recs[k]["tri"]) for k in walk}
         pts = np.concatenate([np.r_[recs[k]["v"][used[k]], recs[k]["cv"].reshape(-1, 3)] for k in walk])
-        pair = cKDTree(pts[:, :2]).query_pairs(0.03, output_type="ndarray")
-        n = len(pts)
-        _, comp = connected_components(coo_matrix((np.ones(len(pair)), (pair[:, 0], pair[:, 1])), shape=(n, n)), directed=False)
-        z = self._raise(pts[:, :2], pts[:, 2], comp, np.concatenate(self._faces(recs, walk, used)), np.zeros(n, bool))
+        z = pts[:, 2].copy()
+        at = 0
+        for k in walk:
+            n = len(used[k]) + len(recs[k]["cv"]) * 3
+            if (self.strips[k]["way"], self.strips[k]["mat"]) in rose:
+                s, up = rose[self.strips[k]["way"], self.strips[k]["mat"]]
+                o = np.argsort(s)
+                z[at:at + n] += np.interp(np.r_[recs[k]["uv"][used[k], 1], recs[k]["cuv"].reshape(-1, 2)[:, 1]], s[o], up[o])
+            at += n
+        if self.ground is not None:
+            pair = cKDTree(pts[:, :2]).query_pairs(0.03, output_type="ndarray")
+            n = len(pts)
+            _, comp = connected_components(coo_matrix((np.ones(len(pair)), (pair[:, 0], pair[:, 1])), shape=(n, n)), directed=False)
+            z = self._raise(pts[:, :2], z, comp, np.concatenate(self._faces(recs, walk, used)), np.zeros(n, bool))
         at = 0
         for k in walk:
             a, b = len(used[k]), len(recs[k]["cv"]) * 3

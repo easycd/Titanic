@@ -193,9 +193,8 @@ def normals(p):
     return np.c_[-t[:, 1], t[:, 0]], t
 
 
-def ribbon(buf, p, z, s, width, mat, col=None, offset=0.0, skirt=0.0, top=True):
-    """중심선 p (n, 2), 높이 z (n), 누적 길이 s (n) 를 따라 폭 width 의 띠. UV 는 (폭 0~1, 길이 m).
-    top 이 거짓이면 윗면 없이 옆면과 밑면만 만든다 (윗면을 roadkit 이 따로 만들 때)."""
+def ribbon(buf, p, z, s, width, mat, col=None, offset=0.0, skirt=0.0):
+    """중심선 p (n, 2), 높이 z (n), 누적 길이 s (n) 를 따라 폭 width 의 띠. UV 는 (폭 0~1, 길이 m)."""
     n = len(p)
     if n < 2:
         return
@@ -210,8 +209,7 @@ def ribbon(buf, p, z, s, width, mat, col=None, offset=0.0, skirt=0.0, top=True):
     uv[0::2, 1] = uv[1::2, 1] = s
     i = np.arange(n - 1) * 2
     tri = np.concatenate([np.c_[i, i + 1, i + 3], np.c_[i, i + 3, i + 2]])
-    if top:
-        buf.add(v, (0, 0, 1), uv, tri, mat, col)
+    buf.add(v, (0, 0, 1), uv, tri, mat, col)
     if skirt > 0:                                         # 옆면과 밑면 (다리 상판)
         for a, b in ((left, 1), (right, -1)):
             q = np.zeros((n - 1, 4, 3))

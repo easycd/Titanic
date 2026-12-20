@@ -15,6 +15,8 @@ build.py 가 남긴 Intermediate/modeling/roads.pkl (도로 띠와 노면 삼각
   뜸     다리가 아닌데 노면이 땅에서 8 m 넘게 떠 있다 (2.5 m 부터는 참고로 적는다)
   건물   길이 건물 윤곽 안을 지난다
   깎임   길이 60 m 넘는 구간에 걸쳐 폭의 90% 미만만 남았다
+  벼랑   찻길 면이 벽처럼 서 있다 (면 안에서 100% 넘는 기울기로 0.3 m 넘게 떨어진다. 다리는 빼고, 부지에서 1.5 km 밖은 참고)
+  보도   보도가 제 찻길보다 낮거나 0.8 m 넘게 높다
 
 문제로 세지 않는 것은 '참고'로 따로 적는다 (docs/road-model.md).
 """
@@ -222,6 +224,11 @@ class Check:
                 node = st["info"]["nodes"][e] if st["info"]["nodes"] else None
                 others = [(j, c) for j, c in self.extra["touch"].get(node, []) if j != st["way"]] if node else []
                 if any(j in drawn for j, _ in others):
+                    cut = any(o["kind"] == "road" and o["way"] in {j for j, _ in others} and not on2 and np.hypot(*(o["p"][0 if e2 == 0 else -1] - at)) < 60.0
+                              for o in self.strips for e2, on2 in enumerate(o["info"].get("ends", ())))
+                    if cut:                                         # 이어진 길이 이 앞에서 끊겨 있다 (굴 어귀의 벼랑, 건물, 자료의 가장자리)
+                        self.notes["이어진 길을 벼랑이나 건물 앞에서 끊음"].append((*at, self.name(k)))
+                        continue
                     self.found["끊김"].append((*at, f"{self.name(k)} 끝이 이어진 길에 닿지 않음 ({len(np.unique(hit))}/3)"))
                 elif any(c.replace("_link", "") in ROAD_CLASS for _, c in others):
                     self.notes["먼 곳이라 이어진 길을 그리지 않음" if st["info"]["d"] > NEAR else "이어진 길을 그리지 않음"].append((*at, self.name(k)))
@@ -344,6 +351,63 @@ class Check:
                     self.found["깎임"].append((*st["p"][j], f"{self.name(k)} {length:.0f} m 에 걸쳐 남은 폭 {ratio[i - run:i].mean() * 100:.0f}%"))
                 run = 0
 
+    # ------------------------------------------------------------ 벼랑
+    def cliffs(self):
+        """찻길 면이 벽처럼 선 자리. 맞닿은 면끼리는 이어져 있어 단차로는 잡히지 않는다."""
+        road = np.flatnonzero((self.kind[self.tri_strip] == "road") & ~np.array([bool(st["info"].get("lift")) for st in self.strips])[self.tri_strip])
+        T = self.tris[road]
+        drop = np.zeros(len(T))                                     # 꼭짓점에서 맞은편 변으로 내린 수선을 따라 0.3 m 넘게, 100% 넘는 기울기로 떨어지는가
+        for k in range(3):                                          # (가는 조각이 가파른 길의 가장자리를 따라 누운 것은 벼랑이 아니다. 면의 기울기만 보면 그것도 걸린다)
+            c, a, b = T[:, k], T[:, (k + 1) % 3], T[:, (k + 2) % 3]
+            e = b[:, :2] - a[:, :2]
+            t = np.clip(((c[:, :2] - a[:, :2]) * e).sum(axis=1) / np.maximum((e * e).sum(axis=1), 1e-18), 0.0, 1.0)
+            run = np.linalg.norm(a[:, :2] + e * t[:, None] - c[:, :2], axis=1)
+            dz = np.abs(c[:, 2] - a[:, 2] - (b[:, 2] - a[:, 2]) * t)
+            drop = np.maximum(drop, np.where((dz > 0.3) & (dz > run) & (run > 0.02), dz, 0.0))
+        n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+        worst = {}
+        for q in np.flatnonzero((drop > 0) & (np.abs(n[:, 2]) > 0.1)):
+            at = T[q].mean(axis=0)
+            key = (int(self.tri_strip[road[q]]), int(at[0] // 20), int(at[1] // 20))
+            if drop[q] > worst.get(key, (0.0,))[0]:
+                worst[key] = (drop[q], at)
+        for (k, _, _), (dz, at) in worst.items():
+            near = float(site_dist(at[0], at[1])) < NEAR
+            (self.found["벼랑"] if near else self.notes["먼 곳의 가파른 노면"]).append((at[0], at[1], f"{self.name(k)} {dz:.2f} m"))
+
+    # ------------------------------------------------------------ 보도
+    def walks(self):
+        """보도의 찻길 쪽 가장자리와 그 옆 찻길(같은 길)의 높이 차."""
+        pts, zs, own = [], [], []
+        for k, st in enumerate(self.strips):
+            if st["kind"] != "walk":
+                continue
+            a, b = (st["right"], st["left"]) if st["mat"] == "walk_r" else (st["left"], st["right"])    # a 가 찻길 쪽
+            u = (a - b) / np.maximum(np.linalg.norm(a - b, axis=1), 1e-9)[:, None]
+            pts += [a - u * 0.1, a + u * 0.35]                      # 보도 안쪽 0.1 m, 찻길 안쪽 0.35 m
+            own += [np.full(len(a), k)] * 2
+            zs += [np.zeros(len(a)), np.ones(len(a))]
+        if not pts:
+            return
+        pts, own, side = np.vstack(pts), np.concatenate(own), np.concatenate(zs).astype(bool)
+        i, t = self.tree.query(shapely.points(pts), predicate="intersects")
+        ok = np.where(side[i], (self.kind[self.tri_strip[t]] == "road") & (self.way[self.tri_strip[t]] == self.way[own[i]]), self.tri_strip[t] == own[i])
+        i, t = i[ok], t[ok]
+        inside, h = bary(self.tris[t], pts[i])
+        z = np.full(len(pts), np.nan)
+        z[i[inside]] = h[inside]
+        worst = {}
+        for k in np.unique(own):
+            m = np.flatnonzero(own == k)
+            w, r = m[:len(m) // 2], m[len(m) // 2:]
+            d = z[w] - z[r]
+            for j in np.flatnonzero((d < -0.02) | (d > 0.8)):
+                key = (int(k), int(pts[w[j], 0] // 20), int(pts[w[j], 1] // 20))
+                if abs(d[j]) > abs(worst.get(key, (0.0,))[0]):
+                    worst[key] = (d[j], pts[w[j]])
+        for (k, _, _), (d, at) in worst.items():
+            self.found["보도"].append((at[0], at[1], f"{self.name(k)} 찻길보다 {d:+.2f} m"))
+
     def walled(self, st, quads):
         """띠의 네모들에서 가장자리 쪽이 건물 안에 들어가 있는가 (벽에서 끊은 자리)."""
         l, r = st["left"], st["right"]
@@ -368,10 +432,10 @@ class Check:
 
     def run(self):
         self.cov = {}
-        for f in (self.overlap, self.coverage, self.seams, self.slivers, self.ends, self.cover, self.buildings, self.shaved):
+        for f in (self.overlap, self.coverage, self.seams, self.slivers, self.ends, self.cover, self.buildings, self.shaved, self.cliffs, self.walks):
             f()
         total = 0
-        for kind in ("겹침", "빈틈", "틈", "끊김", "단차", "덮임", "뜸", "건물", "깎임"):
+        for kind in ("겹침", "빈틈", "틈", "끊김", "단차", "덮임", "뜸", "건물", "깎임", "벼랑", "보도"):
             rows = self.found[kind]
             total += len(rows)
             print(f"{kind}: {len(rows)}건")
