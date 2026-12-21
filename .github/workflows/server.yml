@@ -36,7 +36,64 @@ jobs:
         working-directory: backend/server
         run: ./gradlew test
 
+      - name: 이미지 저장소 로그인
+        uses: docker/login-action@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: 이미지 빌드
         working-directory: backend/server
-        run: docker build -t titanic-server .
+        run: |
+          docker build \
+            -t ghcr.io/hyundai-autoeversw/titanic-server:${{ github.sha }} \
+            -t ghcr.io/hyundai-autoeversw/titanic-server:develop \
+            .
+
+      - name: 이미지 올리기
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        run: |
+          docker push ghcr.io/hyundai-autoeversw/titanic-server:${{ github.sha }}
+          docker push ghcr.io/hyundai-autoeversw/titanic-server:develop
+
+      - name: 계산 서버 이미지 빌드
+        run: |
+          docker build \
+            -t ghcr.io/hyundai-autoeversw/titanic-scorer:${{ github.sha }} \
+            -t ghcr.io/hyundai-autoeversw/titanic-scorer:develop \
+            -f backend/fake-scorer/Dockerfile \
+            .
+
+      - name: 계산 서버 이미지 올리기
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        run: |
+          docker push ghcr.io/hyundai-autoeversw/titanic-scorer:${{ github.sha }}
+          docker push ghcr.io/hyundai-autoeversw/titanic-scorer:develop
+
+  deploy:
+    needs: test-and-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: 코드 받기
+        uses: actions/checkout@v7
+
+      - name: SSH 키 준비
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          echo "${{ secrets.EC2_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: compose 파일 올리기
+        run: |
+          scp -r -i ~/.ssh/deploy_key infra/compose.prod.yaml infra/prometheus ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:~/titanic/
+
+      - name: 새 이미지로 다시 띄우기
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }} "cd ~/titanic && export SERVER_TAG=${{ github.sha }} SCORER_TAG=${{ github.sha }} && docker compose -f compose.prod.yaml pull && docker compose -f compose.prod.yaml up -d --wait"
 
