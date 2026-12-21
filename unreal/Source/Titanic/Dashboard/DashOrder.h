@@ -49,6 +49,14 @@ struct FDashMove
 	FString Vin, From, To;
 };
 
+// 로봇 배분 (api.md 의 jobs[].robots). 인계 구역 하나의 조를 주차, 재배치 전용, 나머지 선적으로 나눈다
+struct FDashRobots
+{
+	FString Hub;                                           // B, C
+	int32 Park = -1;                                       // 선적하는 동안 주차를 맡는 조 수. 음수면 Unreal 기본 규칙
+	int32 Relocate = 0;                                    // 재배치 목록만 맡는 조 수
+};
+
 struct FDashAssign
 {
 	FString Vin;
@@ -81,6 +89,7 @@ struct FDashJob
 	FDashSummary Summary;
 	TArray<FDashMove> Moves;
 	TArray<FDashAssign> Assignments;
+	TArray<FDashRobots> Robots;                            // 비어 있으면 기본 규칙
 };
 
 enum class EDashOrder : uint8 { Idle, Sending, Running, Done, Failed };

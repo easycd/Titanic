@@ -193,6 +193,11 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 	if (Level >= 0 && Level < DashLevels)
 	{
 		const FDashJob& Job = Order.Jobs[Level];
+		if (Level > 0 && E.Kind == EDashEvent::ZoneClosed && Begins > Run.T0)
+		{
+			// 대응안을 적용하면 곧 사용 불가가 될 칸에는 새 차를 세우지 않는다. 무대응은 사용 불가가 시작될 때까지 세운다
+			Factory.HoldSlots(FDashClient::ClosedSlots(Factory, E));
+		}
 		std::vector<Twin::FYardRelocation> List;
 		for (const FDashMove& M : Job.Moves)
 		{
@@ -222,6 +227,14 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 			Slots.Add(A.Vin, Slot);
 		}
 		Run.Assigned = Factory.AddSlotOverrides(Slots);
+		// 로봇 배분. 측정이 끝날 때까지 쓴다 (STwinDashboard::FinishRun 이 기본 규칙으로 돌린다)
+		for (const FDashRobots& R : Job.Robots)
+		{
+			if (!Factory.SetRobotSplit(R.Hub, R.Park, R.Relocate))
+			{
+				++Run.Rejected;                                 // 모르는 인계 구역
+			}
+		}
 		Run.Rejected += Slots.Num() - Run.Assigned;          // 이미 공장을 나와 칸이 정해진 차
 	}
 

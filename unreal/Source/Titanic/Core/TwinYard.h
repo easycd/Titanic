@@ -265,6 +265,8 @@ public:
 	void PairSpans(int Pair, double T, std::vector<std::pair<double, double>>& Out) const;
 	// 그 칸의 차를 꺼낼 때 통로 쪽에서 앞을 막는 차의 수. 로봇이 닿지 않는 칸이면 -1
 	int Blockers(int Slot) const;
+	// 그 칸의 차를 북쪽(남쪽) 통로로 꺼낼 때 지나는 칸을 통로 쪽부터 적는다. 그쪽에 통로가 없거나 로봇이 닿지 않는 칸이면 false
+	bool FrontSlots(int Slot, bool bFromNorth, std::vector<int>& Out) const;
 	// 운반선의 가로 통로 기준점과 그 배에 T 에 서 있는 대수
 	void ShipSpot(int Ship, double& X, double& Y, double& Z) const;
 	int NumAboardShip(int Ship, double T) const;
@@ -291,6 +293,9 @@ public:
 	void SetClosed(const std::vector<int>& SlotIds, bool bClosed);
 	bool IsClosed(int Slot) const { return Slot >= 0 && Slot < static_cast<int>(Closed.size()) && Closed[static_cast<size_t>(Slot)] != 0; }
 	int NumClosed() const;
+	// 곧 사용 불가가 될 칸. 꺼내 옮길 수는 있지만 새로 세우지 않는다. 사용 불가가 시작되면(SetClosed) 풀린다
+	void SetNoPark(const std::vector<int>& SlotIds, bool bOn);
+	void ClearNoPark() { NoPark.clear(); }
 	// 고장: 그 조는 맡은 일을 마친 뒤 TUntil 까지 새 일을 받지 않는다
 	void SetPairDown(int Pair, double TFrom, double TUntil);
 	bool IsPairDown(int Pair, double T) const;
@@ -305,6 +310,17 @@ public:
 	int RelocSkipWhy(int Why) const { return Why >= 0 && Why < 5 ? RelocWhy[Why] : 0; }   // 0 떠남, 1 칸 참, 2 다른 주차장, 3 오래 막힘, 4 사용 불가
 	double LastRelocDrop() const { return RelocLastDrop; } // 재배치로 마지막 차를 내려놓는 시각
 	void Totals(double T0, double T1, FYardTotals& Out) const;
+	// 로봇 배분 (대응안이 정한다). 그 인계 구역에서 선적하는 동안 주차를 맡는 조 수 Park 와 재배치 전용 조 수 Reloc.
+	// Park 가 음수면 기본 규칙(들어오는 간격으로 어림)이다. 전용 조는 그 구역의 끝 번호부터이고, 그 구역의 재배치 목록이 남아 있는 동안
+	// 재배치만 한다(주차·선적 일을 받지 않는다). 목록이 끝나면 선적 조로 돌아간다. 주차와 선적에 한 조씩은 남도록 줄여서 받는다
+	void SetPairSplit(int Hub, int Park, int Reloc);
+	void ClearPairSplit();                                 // 모든 구역을 기본 규칙으로
+	int NumHubs() const { return static_cast<int>(Hubs.size()); }
+	const std::string& HubId(int Hub) const { return Hubs[static_cast<size_t>(Hub)].Id; }
+	int HubIndex(const std::string& Id) const;             // 없으면 -1
+	int HubPairs(int Hub) const { return Hubs[static_cast<size_t>(Hub)].NumPairs; }
+	int HubParkPairs(int Hub) const { return ParkingPairs(Hub); }           // 선적하는 동안 주차를 맡는 조 수
+	int HubRelocPairs(int Hub) const { return SplitReloc.empty() ? 0 : SplitReloc[static_cast<size_t>(Hub)]; }   // 재배치 전용 조 수
 	static const long long Free = -(1LL << 62);
 
 private:
@@ -514,6 +530,8 @@ private:
 	bool PlanRobot(FJob& Job);
 	bool Settle(FJob& Job, const double Cut[2], const double MinShift[3], double TLift, double TDrop, double Duration);
 	int ParkingPairs(int Hub) const;
+	int RelocHold(int Hub) const;                          // 지금 재배치만 맡고 있는 조 수 (전용 조가 있고 그 구역의 목록이 남았을 때)
+	int RelocHub(const FYardRelocation& R) const;          // 그 줄을 맡는 인계 구역
 	// Mine(이 일의 시각에 Shift 를 더함)이 Theirs 와 같은 때 같은 자리에 있으면, 비키려면 Shift 를 얼마로 늦춰야 하는지. 겹치지 않으면 -Never
 	static double RouteClear(const std::vector<FShip::FRouteSeg>& Mine, const std::vector<FShip::FRouteSeg>& Theirs, double Shift);
 	bool PlanNext(int Hub, double P, std::vector<FYardEvent>& Events);
@@ -613,11 +631,13 @@ private:
 	int Loads = 0, Rehandles = 0, OutOfOrder = 0;
 
 	// 운영 이벤트
+	std::vector<char> NoPark;                              // 칸마다 곧 사용 불가 (새로 세우지 않음)
 	std::vector<char> Closed, Reserved;                    // 칸마다 사용 불가, 재배치로 잡아 둔 칸
 	std::vector<std::pair<double, double>> PairDown;       // 조마다 고장 난 시간대
 	std::vector<FYardRelocation> RelocQueue;
 	double RelocNow = 0.0, RelocProgress = 0.0, RelocLastDrop = 0.0;
 	int Relocated = 0, RelocSkipped = 0;
 	int RelocWhy[5] = {0, 0, 0, 0, 0};
+	std::vector<int> SplitPark, SplitReloc;                // 구역마다 대응안이 정한 주차 조 수(음수면 기본 규칙)와 재배치 전용 조 수
 };
 }

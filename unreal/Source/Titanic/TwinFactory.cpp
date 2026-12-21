@@ -1223,6 +1223,8 @@ bool ATwinFactory::RunOps(double T)
 	}
 	const FOps Op = Ops[0];
 	Ops.RemoveAt(0);
+	// 예약한 일은 그 일의 시각에 적용한다. 시각을 건너뛰는 중이면 SimTime 은 이미 건너뛴 끝이다
+	TGuardValue<double> Guard(OpsNow, Op.T);
 	if (Op.Kind == 0)
 	{
 		Flow.SetClosed(std::vector<int>(Op.Slots.GetData(), Op.Slots.GetData() + Op.Slots.Num()), false);
@@ -1670,7 +1672,8 @@ void ATwinFactory::CloseSlots(const TArray<int32>& Slots, double From, double Un
 	{
 		return;
 	}
-	if (From > SimTime)
+	const double Now = OpsTime();
+	if (From > Now)
 	{
 		FOps Op;                                            // 시작 시각에 막는다. 그 전에는 꺼내 옮길 수 있다
 		Op.Kind = 2;
@@ -1681,7 +1684,7 @@ void ATwinFactory::CloseSlots(const TArray<int32>& Slots, double From, double Un
 		UE_LOG(LogTitanic, Display, TEXT("사용 불가 예정: %d칸 (시각 %.0f s 부터)"), Slots.Num(), From);
 		return;
 	}
-	UpdateVehicleLog();
+	SyncForOps();
 	Flow.SetClosed(std::vector<int>(Slots.GetData(), Slots.GetData() + Slots.Num()), true);
 	if (Until >= 0.0)
 	{
@@ -1691,7 +1694,7 @@ void ATwinFactory::CloseSlots(const TArray<int32>& Slots, double From, double Un
 		Op.Slots = Slots;
 		AddOps(Op);
 	}
-	UE_LOG(LogTitanic, Display, TEXT("사용 불가: %d칸 (시각 %.0f s 부터 %s)"), Slots.Num(), SimTime, Until >= 0.0 ? *FString::Printf(TEXT("%.0f s 까지"), Until) : TEXT("끝까지"));
+	UE_LOG(LogTitanic, Display, TEXT("사용 불가: %d칸 (시각 %.0f s 부터 %s)"), Slots.Num(), Now, Until >= 0.0 ? *FString::Printf(TEXT("%.0f s 까지"), Until) : TEXT("끝까지"));
 }
 
 void ATwinFactory::SetAmrDown(const TArray<int32>& Pairs, double From, double Until)
@@ -1700,7 +1703,8 @@ void ATwinFactory::SetAmrDown(const TArray<int32>& Pairs, double From, double Un
 	{
 		return;
 	}
-	if (From > SimTime)
+	const double Now = OpsTime();
+	if (From > Now)
 	{
 		FOps Op;
 		Op.Kind = 3;
@@ -1711,12 +1715,12 @@ void ATwinFactory::SetAmrDown(const TArray<int32>& Pairs, double From, double Un
 		UE_LOG(LogTitanic, Display, TEXT("AMR 고장 예정: %d조 (시각 %.0f s 부터)"), Pairs.Num(), From);
 		return;
 	}
-	UpdateVehicleLog();
-	const double End = Until >= 0.0 ? Until : SimTime + 30.0 * 86400.0;
+	SyncForOps();
+	const double End = Until >= 0.0 ? Until : Now + 30.0 * 86400.0;
 	int32 Done = 0;
 	for (const int32 Pair : Pairs)
 	{
-		if (Pair < 0 || Pair >= Flow.NumPairs() || Flow.IsPairDown(Pair, SimTime))
+		if (Pair < 0 || Pair >= Flow.NumPairs() || Flow.IsPairDown(Pair, Now))
 		{
 			continue;
 		}
@@ -1724,16 +1728,16 @@ void ATwinFactory::SetAmrDown(const TArray<int32>& Pairs, double From, double Un
 		int32 Up = 0;
 		for (int32 P = 0; P < Flow.NumPairs(); ++P)
 		{
-			Up += P != Pair && Flow.PairHubId(P) == Flow.PairHubId(Pair) && !Flow.IsPairDown(P, SimTime) ? 1 : 0;
+			Up += P != Pair && Flow.PairHubId(P) == Flow.PairHubId(Pair) && !Flow.IsPairDown(P, Now) ? 1 : 0;
 		}
 		if (Up == 0)
 		{
 			continue;
 		}
-		Flow.SetPairDown(Pair, SimTime, End);
+		Flow.SetPairDown(Pair, Now, End);
 		++Done;
 	}
-	UE_LOG(LogTitanic, Display, TEXT("AMR 고장: %d조 (시각 %.0f s 부터 %.0f s 까지)"), Done, SimTime, End);
+	UE_LOG(LogTitanic, Display, TEXT("AMR 고장: %d조 (시각 %.0f s 부터 %.0f s 까지)"), Done, Now, End);
 }
 
 bool ATwinFactory::DelaySource(int32 Source, int32 Count, double DelayS, double From)
@@ -1742,7 +1746,7 @@ bool ATwinFactory::DelaySource(int32 Source, int32 Count, double DelayS, double 
 	{
 		return false;                                       // EV 공장은 라인 모습과 묶여 있어 늦출 수 없다
 	}
-	if (From > SimTime)
+	if (From > OpsTime())
 	{
 		FOps Op;                                            // 시작 시각 뒤에 나오는 첫 Count 대
 		Op.Kind = 4;
@@ -1754,7 +1758,7 @@ bool ATwinFactory::DelaySource(int32 Source, int32 Count, double DelayS, double 
 		UE_LOG(LogTitanic, Display, TEXT("출고 지연 예정: %s 의 %d대 (시각 %.0f s 부터)"), UTF8_TO_TCHAR(Flow.Source(Source).Id.c_str()), Count, From);
 		return true;
 	}
-	UpdateVehicleLog();
+	SyncForOps();
 	FSourceDelay& Delay = SourceDelays[Source];
 	if (Delay.Next < Delay.To)
 	{
@@ -1777,6 +1781,40 @@ int32 ATwinFactory::QueueRelocations(const std::vector<Twin::FYardRelocation>& L
 	const int32 Added = Flow.QueueRelocations(List, SimTime);
 	UE_LOG(LogTitanic, Display, TEXT("재배치 목록: %d줄 가운데 %d줄을 받았습니다."), static_cast<int32>(List.size()), Added);
 	return Added;
+}
+
+bool ATwinFactory::SetRobotSplit(const FString& Hub, int32 Park, int32 Reloc)
+{
+	const int H = bReady && Flow.IsReady() ? Flow.HubIndex(TCHAR_TO_UTF8(*Hub)) : -1;
+	if (H < 0)
+	{
+		return false;
+	}
+	SyncForOps();
+	Flow.SetPairSplit(H, Park, Reloc);
+	UE_LOG(LogTitanic, Display, TEXT("로봇 배분 %s: %d조 가운데 주차 %d조%s, 재배치 전용 %d조, 나머지 선적 (시각 %.0f s)"), *Hub, Flow.HubPairs(H), Flow.HubParkPairs(H),
+		Park < 0 ? TEXT("(기본 규칙)") : TEXT(""), Flow.HubRelocPairs(H), OpsTime());
+	return true;
+}
+
+void ATwinFactory::HoldSlots(const TArray<int32>& Slots)
+{
+	if (bReady && Flow.IsReady() && !Slots.IsEmpty())
+	{
+		SyncForOps();
+		Flow.SetNoPark(std::vector<int>(Slots.GetData(), Slots.GetData() + Slots.Num()), true);
+		UE_LOG(LogTitanic, Display, TEXT("사용 불가 예정 %d칸에는 지금부터 새 차를 세우지 않습니다 (시각 %.0f s)"), Slots.Num(), OpsTime());
+	}
+}
+
+void ATwinFactory::ClearRobotSplit()
+{
+	if (bReady && Flow.IsReady())
+	{
+		SyncForOps();
+		Flow.ClearPairSplit();
+		Flow.ClearNoPark();
+	}
 }
 
 int32 ATwinFactory::AddSlotOverrides(const TMap<FString, int32>& ByVin)
