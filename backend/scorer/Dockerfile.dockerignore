@@ -1,0 +1,10 @@
+# 빌드 기준 폴더가 저장소 맨 위라서, 쓰는 파일만 보낸다. 측정 값(data/measure), 실험, 도구, 테스트는 넣지 않는다
+*
+!backend/scorer/requirements.txt
+!backend/scorer/app/
+!backend/scorer/model/simple_model.py
+!backend/scorer/data/yard_slots.csv
+!backend/scorer/data/yard_access.csv
+!backend/scorer/data/demo/production_plan.csv
+!unreal/Content/Data/sim/sailing_plan.csv
+**/__pycache__

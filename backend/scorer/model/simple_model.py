@@ -12,11 +12,13 @@ import csv
 import heapq
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parents[1] / "data"
-SAILING = Path(__file__).resolve().parents[3] / "unreal" / "Content" / "Data" / "sim" / "sailing_plan.csv"   # 읽기만 한다
+# 운항 계획. 읽기만 한다. 이미지 안에서는 저장소 모양이 아니라서 SAILING_PLAN 으로 준다(Dockerfile)
+SAILING = Path(os.environ.get("SAILING_PLAN") or Path(__file__).resolve().parents[3] / "unreal" / "Content" / "Data" / "sim" / "sailing_plan.csv")
 RANK = {"미국": 0, "유럽": 1, "중동": 2}          # 선적 지역 순서 (yard.py 의 LOAD["order"])
 NOT_TARGET = 99                                     # 이번에 싣지 않는 차. 앞을 막으면 옮겨야 한다
 FOREVER = 10 ** 12
