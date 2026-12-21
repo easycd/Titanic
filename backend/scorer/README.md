@@ -1,0 +1,83 @@
+# backend/scorer
+
+계산 서버 자리다. 이벤트가 났을 때 무대응과 대응안 세 단계의 예상치를 간이 모형으로 계산하고 하나를 추천한다. 담당은 우린, 연창이다. 서버와 주고받는 형식은 `docs/specs/02-interface.md`(PR #4, 아직 develop 에 없음)와 `docs/dashboard/api.md`를 따른다.
+
+지금 있는 것은 시연용 데이터(Jira TTN-20, C-06)를 만드는 도구와 간이 모형(TTN-16, C-02)의 설계와 시제품이다. 계산 서버의 언어는 파이썬으로 정했다(2026-12-18 연창과). 도구는 파이썬 표준 라이브러리와, 계산 코어를 돌릴 때만 MSVC 를 쓴다.
+
+## 폴더
+
+| 자리 | 내용 |
+| --- | --- |
+| `tools/export_yard.bat` | 칸 목록(`data/yard_slots.csv`)과 칸마다 들어가는 쪽(`data/yard_access.csv`)을 Unreal 계산 코어로 뽑는다. `layout.json`이 바뀔 때만 다시 돌린다 |
+| `tools/check_plan.bat` | 생산계획서를 Unreal 과 같은 파서(`FProductionPlan`)로 읽어 본다 |
+| `tools/measure_core.bat` | 간이 모형의 매개변수(공장에서 칸까지 시간, 배 안 층마다 싣는 시간과 간격)를 계산 코어로 잰다. 결과는 `data/measure/`, 읽은 값은 `MODEL.md` |
+| `MODEL.md` | 간이 모형(C-02) 설계 초안과 코어와 견준 결과 |
+| `model/simple_model.py` | 간이 모형 시제품. M3 요청과 대응안을 받아 summary 를 낸다 |
+| `model/calibrate.py` | 시제품을 코어로 잰 값(`data/measure/`)과 견준다 |
+| `demo/make_demo.py` | 시연용 생산계획서, 시작할 때의 야적장 상태, 이벤트 본보기를 `data/demo/`에 만든다 |
+| `demo/check_demo.py` | 위 결과를 검사한다. 어긋나면 1 로 끝난다 |
+| `data/` | 만든 결과. 다른 사람이 도구를 돌리지 않고 쓸 수 있게 올려 둔다 |
+
+`unreal/` 아래 파일(계산 코어, `layout.json`, `sailing_plan.csv`, `car_models.json`, `yard.py`)은 읽기만 하고 고치지 않는다.
+
+## 돌리는 법
+
+```
+backend\scorer\tools\export_yard.bat                 :: layout.json 이 바뀌었을 때만
+python backend/scorer/demo/make_demo.py
+python backend/scorer/demo/check_demo.py
+backend\scorer\tools\check_plan.bat                  :: Unreal 이 계획서를 읽는지
+```
+
+`.bat` 을 돌리면 `'vswhere.exe' is not recognized` 가 한 줄 나오는데 vcvars 가 내는 것이고 빌드에는 영향이 없다.
+
+`make_demo.py` 인자: `--initial`(t=0 에 서 있는 차, 기본 2000), `--hours`(계획서에 넣을 시간, 기본 16), `--seed`(기본 90), `--base-s`(이벤트 본보기의 시각, 기본 36000). 같은 인자면 같은 결과가 나온다.
+
+## 만드는 것
+
+### `data/demo/production_plan.csv` 생산계획서
+
+`docs/simulation.md`의 양식(`seq, factory, vin, model, color, region, ship`)에 **`plan_off_s` 열을 더했다**(2026-12-18 재원과 정함). 공장을 나오기로 한 시각(초)이고 t=0 부터 센다. Unreal 은 열을 이름으로 찾기 때문에 더한 열은 무시한다(`check_plan.bat`으로 확인함). 닫힌 PR #3 과 같은 방식이다.
+
+- t=0 뒤 16시간 동안 나올 차만 넣는다(2026-12-18 재원과 정함). 기본값으로 2,667대 (EV 960, F1 384, F2 339, F3 304, F4 360, F5 320)
+- `seq`는 `plan_off_s` 순서이고, 시작 상태의 차 뒤에 이어진다(기본 2001 부터)
+- `vin`은 Unreal 의 `MakeVin`과 같은 규칙(검증 숫자 포함). 일련번호는 공장마다 1000 부터, 시작 상태의 차부터 센다
+
+### `data/demo/initial_yard.json` 시작할 때의 야적장 상태
+
+`docs/dashboard/api.md` M1 의 `yard` 모양이다(`plan_ref, next_seq, slots, vehicles, robots`, 제안 칸인 `closed_slots, ships` 포함). `base_s`는 0 이다. 기본값으로 2,000대가 서 있다.
+
+지금 Unreal 시뮬레이션 모드는 켤 때 야적장을 비운다. 이 파일을 그대로 읽어 2,000대가 선 채로 시작하는 기능은 재원이 넣기로 했다(2026-12-18). 계산 서버를 시험할 때도 입력으로 쓴다.
+
+### `data/demo/events.json` 이벤트 본보기
+
+`ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY` 하나씩. 값은 `docs/dashboard/backend.md`의 입력 범위 안이고 api.md 의 예를 따랐다. AMR 고장 기간은 3시간이다(2026-12-18 재원과 정함). 시각은 기본 36000(첫날 10:00)인데 **임시 값이다.** 재원이 시연 시각을 첫날 안으로 정하면 바꾼다. 이 시각의 야적장 상태는 Unreal 이 보내는 것이라 여기서는 만들지 않는다.
+
+출고 지연 "F2 38대"는 이벤트가 51,170초(첫날 14:13) 전이어야 한다. 그 뒤로는 계획서에 F2 에서 나올 차가 38대보다 적다. `check_demo.py`가 이 조건을 본다.
+
+## 값의 근거
+
+| 값 | 근거 |
+| --- | --- |
+| 공장 여섯 곳의 차종, 간격, VIN 앞 여덟 자리 | `unreal/Tools/layout/yard.py`의 `FACTORIES`, `plant.py`의 `TAKT / RATE`(EV 60초). `check_demo.py`가 같은지 본다 |
+| 칸 12,150개와 들어가는 쪽, 기본 채움 차례 | Unreal 계산 코어(`FYardFlow::AccessCsv`)로 뽑음 |
+| 로봇 B 28조, C 16조, AMR 이름 `AMR-B01`~ | `docs/simulation.md`, `FYardFlow::PairName` |
+| 배 두 척, 선적·출항 시각, 한 척 1,452대 | `unreal/Content/Data/sim/sailing_plan.csv` |
+| 시작 상태 2,000대 | 5차 회의(2026-12-17) "야드에 하루치 차량이 쌓여 있음 (2,000대)" |
+| 지역 비중 미국 0.5, 유럽 0.3, 중동 0.2, 같은 지역이 2~9대씩 이어 나옴, 미국은 `S1` 나머지는 `S2` | **가정.** `unreal/Tools/sim/make_plan.py`와 같은 값 |
+| `plan_off_s`가 공장마다 정확히 간격대로 | **가정.** 실제로는 택트를 바꾸거나 출구에서 기다리면 달라진다 |
+| 시작 상태의 차를 기본 채움 차례대로 세움 | **가정.** 가까운 열부터, 한 열은 안쪽부터. Unreal 의 기본 규칙은 인계 구역과 로봇이 먼저 비는 쪽을 고르므로 실제로 돌린 배치와는 다르다 |
+
+## 2026-12-18 재원과 정한 것
+
+- 생산계획서에 `plan_off_s` 열을 넣는다. api.md 의 차량 정보에도 재원이 넣는다
+- 계획서는 16시간 분량. 시연 이벤트 시각은 첫날 안으로 당긴다
+- 시작할 때의 야적장 상태(`initial_yard.json`)를 Unreal 이 읽는다
+- AMR 고장 기간 예시는 3시간
+
+## 정해지지 않은 것
+
+- 배 용량. 시작 상태 2,000대와 계획서 2,667대를 합치면 `S1`로 잡힌 차가 2,289대, `S2`가 2,378대로 한 척(1,452대)의 1.6배다. 시작 상태 대수를 줄일지, 넘치는 차는 다음 항차로 보고 "선적 대상"을 배마다 용량까지로 정할지(PR #4 6.4 검토에 제안함) 재원과 정한다
+- 시연 이벤트 시각 (재원)
+- Unreal 이 읽는 생산계획서(`unreal/Content/Data/sim/production_plan.csv`)를 이 계획서로 바꿀지. 요청의 `yard.plan_ref`가 파일 이름으로 계획서를 가리키므로 Unreal 과 계산 서버가 같은 파일을 가져야 한다 (재원)
+- "생산계획서 6장"(5차, 6차 회의)을 공장 여섯 곳으로 읽었다. Unreal 은 여섯 곳을 한 파일로 읽는다

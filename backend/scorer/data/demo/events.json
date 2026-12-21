@@ -1,0 +1,8 @@
+{
+ "base_s": 36000,
+ "events": [
+  {"type": "ZONE_CLOSED", "target": "A4", "amount": 1, "start_s": 36000, "duration_s": 21600},
+  {"type": "AMR_FAULT", "targets": ["AMR-B17", "AMR-B18", "AMR-B19"], "start_s": 36000, "duration_s": 10800},
+  {"type": "DELIVERY_DELAY", "target": "F2", "count": 38, "delay_s": 7200, "start_s": 36000}
+ ]
+}
