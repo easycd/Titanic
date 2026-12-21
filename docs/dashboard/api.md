@@ -86,6 +86,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `jobs[].summary` | 카드의 숫자 (아래 요약 숫자) |
 | `jobs[].moves` | 재배치 미리 보기의 실선(서 있는 차)과 재배치 차량 목록 |
 | `jobs[].assignments` | 재배치 미리 보기의 점선(아직 주차하지 않은 차가 갈 칸) |
+| `jobs[].robots` | **선택.** 카드의 `로봇 배분`. 그 단계에서 로봇 조를 주차, 재배치 전용, 선적으로 나누는 수 (아래 로봇 배분) |
 | `jobs[].failure_reason` | 실패한 카드의 이유 (`TIMEOUT`, `SCORER_UNREACHABLE`, `SCORER_ERROR`, `INTERRUPTED`) |
 | `recommendation.level`, `reason` | `추천` 표시와 이유 한 줄 |
 
@@ -97,7 +98,30 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `moves[].vin`, `from_slot`, `to_slot` | 서 있는 차와 지금 칸, 옮길 칸 |
 | `assignments[].vin` 또는 `seq`, `slot` | 아직 주차하지 않은 차가 설 칸 |
 
-어느 로봇 조가 옮길지, 어느 길로 갈지는 Unreal 이 정한다. 지켜야 할 조건은 아래에 있다.
+어느 로봇 조가 어느 차를 옮길지, 어느 길로 갈지는 Unreal 이 정한다. 조를 일마다 몇 조씩 둘지는 아래 `robots` 로 정할 수 있다. 지켜야 할 조건은 아래에 있다.
+
+### 로봇 배분 `jobs[].robots` (선택)
+
+대응안이 그 단계에서 로봇 조를 어떻게 나눌지 정한다. 계산 서버 응답(M4)의 단계 결과에 `summary`, `moves`, `assignments` 와 나란히 넣으면 서버는 그대로 M5 의 `jobs[]` 에 넘긴다. 인계 구역마다 하나씩이고 구역 이름은 요청의 `yard.robots` 와 같다(`B`, `C`).
+
+```json
+"robots": {"B": {"park": 8, "relocate": 6}, "C": {"park": 8}}
+```
+
+| 칸 | 필수 | 뜻 |
+| --- | --- | --- |
+| `robots` | 선택 | 없거나 `null` 이면 모든 구역이 Unreal 기본 규칙이다. 구역 하나를 빼면 그 구역만 기본 규칙이다 |
+| `robots.<구역>.park` | 선택 | 선적하는 동안 공장에서 온 차를 칸에 세우는 조 수. 없거나 `null` 이면 기본 규칙 |
+| `robots.<구역>.relocate` | 선택 | 재배치 전용 조 수. 없으면 0 |
+
+- 그 구역의 나머지 조(`yard.robots.<구역>` − `park` − `relocate`)가 선적과 옮겨 세움을 맡는다.
+- 재배치 전용 조는 `moves` 만 옮기고 주차와 선적 일을 받지 않는다. 그 구역의 `moves` 가 다 끝나면(옮겼거나 건너뛰었으면) 선적 조로 돌아간다. `relocate` 가 0 이면 지금까지처럼 선적 조가 선적 사이에 `moves` 를 옮긴다(재배치가 선적 시간을 먹는다).
+- A 주차장의 `moves` 는 B 구역의 조가 맡는다.
+- 기본 규칙의 주차 조 수는 `max(min(8, 조 수 ÷ 2), 올림(주차 한 대 평균 시간 ÷ 차가 들어오는 간격 × 1.5))` 이다. 시연 데이터에서는 B 8조, C 8조다.
+- 받는 범위: `park` 1 이상, `relocate` 0 이상, `park` + `relocate` 는 그 구역 조 수 − 1 이하(선적에 한 조는 남긴다). 넘으면 Unreal 이 `relocate` 를 조 수 − 2 까지, 이어서 `park` 를 줄여 받고 `blocked` 에는 더하지 않는다. 모르는 구역 이름은 건너뛰고 `blocked` 에 1 을 더한다.
+- 주차 조는 그 구역의 앞 번호부터(`AMR-B01`~), 전용 조는 끝 번호부터(`relocate` 6 이면 `AMR-B35`~`AMR-B40`)다. 그 안에 고장 난 AMR 이 있으면 고장이 끝날 때까지 그만큼 적게 일한다.
+- 적용한 때부터 잰 배(다음에 출항하는 배)의 측정이 끝날 때까지 쓴다. 그 뒤에는 기본 규칙으로 돌아간다.
+- 무대응(`NONE`)은 `robots` 를 주지 않는다. 준다 해도 Unreal 은 받은 대로 적용하므로 무대응과 견줄 수 없게 된다.
 
 ### 요약 숫자 `summary`
 
@@ -122,7 +146,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 
 ## M6 실제값 `POST /api/orders/{order_id}/actual`
 
-고른 단계를 끝까지 돌린 뒤 `level` 과 `summary` 를 보낸다. [예시](examples/actual.json). 결과 요약 화면의 `실제값 CSV 내보내기` 는 표(`result_<order>.csv`)와 함께 적용한 단계의 재배치 목록을 `moves` 모양(`order, vin, from_slot, to_slot`)으로 `moves_<order>.csv` 에 남긴다. 200 이 오면 결과 요약에 `서버 저장 완료` 를 보인다. 409(이미 기록됨)도 저장된 것으로 본다.
+고른 단계를 끝까지 돌린 뒤 `level` 과 `summary` 를 보낸다. [예시](examples/actual.json). 로봇 배분이 생겨도 M6 의 칸은 그대로다(`summary` 에 새 칸 없음, 필수 칸도 그대로). 전용 조가 옮긴 시간은 지금의 `amr_work_s`, 옮긴 대수는 `moved` 에 들어간다. 결과 요약 화면의 `실제값 CSV 내보내기` 는 표(`result_<order>.csv`)와 함께 적용한 단계의 재배치 목록을 `moves` 모양(`order, vin, from_slot, to_slot`)으로 `moves_<order>.csv` 에 남긴다. 200 이 오면 결과 요약에 `서버 저장 완료` 를 보인다. 409(이미 기록됨)도 저장된 것으로 본다.
 
 ## 화면 항목과 칸
 
@@ -131,6 +155,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | 대응안 비교 | 카드 제목 | `jobs[].level` (무대응, 덜 바꿈, 중간, 많이 바꿈) |
 | 대응안 비교 | 단축 시간, 재배치 차량, AMR 작업 시간 | `summary` 의 `load_time_s`(차이), `moved`, `amr_work_s` |
 | 대응안 비교 | 선박별 정시, 지연 | `summary.ships[]` |
+| 대응안 비교 | 로봇 배분 | `jobs[].robots` (`B 주차 8 전용 6`, 없으면 `기본`) |
 | 대응안 비교 | 추천 표시와 이유 | `recommendation` |
 | 재배치 미리 보기 | 3D 이동 경로, 차량 목록 | `moves`, `assignments` |
 | 결과 요약 | 무대응 열 | `NONE` 의 `summary` |
@@ -149,6 +174,7 @@ Unreal 시뮬레이션의 주차 규칙이다. 지키지 않은 항목은 Unreal
 - 사용 불가인 칸, 이미 차가 있거나 배정된 칸은 `to_slot` 이나 `assignments[].slot` 이 될 수 없다.
 - C 주차장은 로봇이 16조뿐이고, A 주차장은 B 쪽 로봇이 도로를 건너가므로 왕복 6~8분이 걸린다.
 - 고장 난 AMR 은 새 일을 받지 않는다. `yard.robots` 가 그만큼 줄어든다.
+- 사용 불가가 시작되기(`start_s`) 전에 막힐 칸의 차를 다 빼려면 `relocate` 조 수 × (`start_s` − `base_s`) ÷ 재배치 한 대 약 6분이 `moves` 대수보다 커야 한다. 그때까지 옮기지 못한 줄은 `blocked` 가 된다.
 
 열의 진입 방향과 칸별 기본 채움 순서는 Unreal 이 내보내는 `yard_access.csv`(`slot, aisle_side, aisle_y_m, rows_to_pass, default_order`)에 있다. 저장소 `docs/simulation.md`, `docs/yard.md` 에 자세한 규칙이 있다.
 
@@ -160,3 +186,4 @@ Unreal 시뮬레이션의 주차 규칙이다. 지키지 않은 항목은 Unreal
 | 이벤트 대상 | `target` 글자 하나와 `amount` 수 하나 | AMR 고장은 `targets` 목록, 출고 지연은 `count` 와 `delay_s` 를 더 쓴다 | 명세에 제안 |
 | 운항 계획, 사용 불가 칸, 칸 구조 판 | 없음 | `yard.ships`, `yard.closed_slots`, `yard.layout` | 명세에 넣을 것 (확정) |
 | 요약 숫자 | 6.4 의 여덟 가지 | `ships`, `amr_work_s`, `amr_distance_m` 을 더 쓴다 | 명세에 제안 |
+| 로봇 배분 | 없음 | 단계 결과의 `robots` (선택). M4 와 M5 의 `jobs[]` 에만 있고 M6 에는 없다 | 명세에 제안 |
