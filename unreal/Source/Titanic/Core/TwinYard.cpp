@@ -4007,6 +4007,47 @@ void FYardFlow::Totals(double T0, double T1, FYardTotals& Out) const
 	Out.ExitWaitAvgS = Out.Exits > 0 ? WaitSum / Out.Exits : 0.0;
 }
 
+void FYardFlow::PairUse(int Pair, double T0, double T1, FPairUse& Out) const
+{
+	Out = FPairUse();
+	if (!bReady || Pair < 0 || Pair >= NumPairs())
+	{
+		return;
+	}
+	for (const int Ref : PairJobs[static_cast<size_t>(Pair)])
+	{
+		const FJob& Job = Work(Ref);
+		const int Kind = Ref >= 0 ? 0 : std::min(3, std::max(1, Job.Kind));
+		Out.WorkS[Kind] += std::max(0.0, std::min(Job.TFree, T1) - std::max(Job.TStart, T0));
+		Out.Jobs[Kind] += Job.TStart >= T0 && Job.TStart <= T1 ? 1 : 0;
+	}
+	if (static_cast<size_t>(Pair) < PairDown.size())
+	{
+		const std::pair<double, double>& Down = PairDown[static_cast<size_t>(Pair)];
+		Out.DownS = std::max(0.0, std::min(Down.second, T1) - std::max(Down.first, T0));
+	}
+}
+
+void FYardFlow::ExitWaits(double T0, double T1, std::vector<FExitWait>& Out) const
+{
+	Out.clear();
+	for (const FJob& Job : Jobs)
+	{
+		if (Job.TOff >= T0 && Job.TOff <= T1)
+		{
+			FExitWait W;
+			W.Sequence = Job.Sequence;
+			W.Source = Job.Source;
+			W.Pair = Job.Slot >= 0 ? Job.Pair : -1;
+			W.Slot = Job.Slot;
+			W.TOff = Job.TOff;
+			W.TDepart = Job.TDepart;
+			W.WaitS = std::max(0.0, Job.TDepart - (Job.TOff + Sources[static_cast<size_t>(Job.Source)].Board));
+			Out.push_back(W);
+		}
+	}
+}
+
 bool FYardFlow::Preload(long long Sequence, int Slot, double T)
 {
 	if (!bReady || Slot < 0 || Slot >= static_cast<int>(Held.size()) || Held[static_cast<size_t>(Slot)] != Free || StayIndex.count(Sequence))

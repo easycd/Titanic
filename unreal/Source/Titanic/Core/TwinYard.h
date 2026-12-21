@@ -189,6 +189,22 @@ struct FYardTotals
 	int Exits = 0;                                         // 그 시간대에 출구에 나온 차
 };
 
+// 한 시간대에 로봇 조 하나가 일 종류마다 쓴 시간과 건수. 0 주차, 1 선적, 2 옮겨 세움, 3 재배치 목록
+struct FPairUse
+{
+	double WorkS[4] = {0.0, 0.0, 0.0, 0.0};                // 그 시간대와 겹친 만큼 (대기 자리를 나서서 돌아올 때까지)
+	int Jobs[4] = {0, 0, 0, 0};                            // 그 시간대에 시작한 일
+	double DownS = 0.0;                                    // 그 시간대에 고장으로 선 시간
+};
+
+// 공장 출구에 나온 차 한 대가 출발하기까지 기다린 시간
+struct FExitWait
+{
+	long long Sequence = 0;
+	int Source = 0, Pair = -1, Slot = -1;                  // 공장, 그 차를 세운 조와 칸
+	double TOff = 0.0, TDepart = 0.0, WaitS = 0.0;         // 출구에 나온 때, 출발한 때, 기다린 시간 (타는 시간을 뺀 값)
+};
+
 class FYardFlow;
 
 // 세울 칸을 정하는 쪽. 주차 최적화 로직은 이 인터페이스로 끼운다.
@@ -310,6 +326,8 @@ public:
 	int RelocSkipWhy(int Why) const { return Why >= 0 && Why < 5 ? RelocWhy[Why] : 0; }   // 0 떠남, 1 칸 참, 2 다른 주차장, 3 오래 막힘, 4 사용 불가
 	double LastRelocDrop() const { return RelocLastDrop; } // 재배치로 마지막 차를 내려놓는 시각
 	void Totals(double T0, double T1, FYardTotals& Out) const;
+	void PairUse(int Pair, double T0, double T1, FPairUse& Out) const;
+	void ExitWaits(double T0, double T1, std::vector<FExitWait>& Out) const;      // 그 시간대에 출구에 나온 차 (Totals 의 출구 대기와 같은 차)
 	// 로봇 배분 (대응안이 정한다). 그 인계 구역에서 선적하는 동안 주차를 맡는 조 수 Park 와 재배치 전용 조 수 Reloc.
 	// Park 가 음수면 기본 규칙(들어오는 간격으로 어림)이다. 전용 조는 그 구역의 끝 번호부터이고, 그 구역의 재배치 목록이 남아 있는 동안
 	// 재배치만 한다(주차·선적 일을 받지 않는다). 목록이 끝나면 선적 조로 돌아간다. 주차와 선적에 한 조씩은 남도록 줄여서 받는다
