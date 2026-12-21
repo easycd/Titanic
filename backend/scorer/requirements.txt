@@ -1,0 +1,4 @@
+# 실행에 필요한 것. 도현의 가짜 계산 서버(backend/fake-scorer)와 같은 판. 테스트용은 requirements-dev.txt
+fastapi==0.162.5
+pydantic==2.14.4
+uvicorn[standard]==0.54.0

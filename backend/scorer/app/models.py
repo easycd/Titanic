@@ -1,0 +1,165 @@
+"""명세 docs/specs/02-interface.md 의 M3, M4, M7, M8.
+
+도현의 가짜 계산 서버(backend/fake-scorer/app/models.py, 커밋 2d47304, PR #8)를 가져와 api.md 확정(2026-12-18)에 맞춰 고쳤다
+(closed_slots 범위 모양, layout, ships[].load_start_s, vehicles[].plan_off_s, exit_wait null).
+두 서버가 같은 양식으로 답해야 서버가 주소만 바꿔 끼울 수 있으므로, 고칠 때는 양쪽을 함께 고친다.
+받는 쪽은 너그럽게(명세에 없는 칸도 받는다), 보내는 쪽은 명세의 칸 이름 그대로.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Optional, Union
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Level(str, Enum):
+    NONE = "NONE"
+    SMALL = "SMALL"
+    MEDIUM = "MEDIUM"
+    LARGE = "LARGE"
+
+
+LEVEL_ORDER = [Level.NONE, Level.SMALL, Level.MEDIUM, Level.LARGE]
+
+
+class Loose(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+# ---------------------------------------------------------------- 6.1 이벤트
+
+class Event(Loose):
+    type: str
+    target: Optional[str] = None
+    targets: Optional[list[str]] = None
+    amount: Optional[float] = None
+    count: Optional[int] = None
+    delay_s: Optional[float] = None
+    start_s: float
+    duration_s: Optional[float] = None
+    known_s: Optional[float] = None
+
+
+# ---------------------------------------------------------------- 6.2 대기장 상태
+
+class SlotState(Loose):
+    slot: str
+    state: str                                  # empty, reserved, occupied
+    vin: Optional[str] = None
+
+
+class Vehicle(Loose):
+    vin: str
+    seq: Optional[int] = None
+    region: Optional[str] = None
+    ship: Optional[str] = None
+    plan_off_s: Optional[float] = None                          # api.md 확정 (2026-12-18)
+    state: str
+
+
+class Ship(Loose):
+    ship: str
+    departure_s: float
+    load_start_s: Optional[float] = None                        # api.md 확정 (2026-12-18)
+    capacity: Optional[int] = None
+    loaded: Optional[int] = None
+
+
+class ClosedRange(Loose):
+    """base_s 에 이미 막힌 칸. 구역과 이어진 열 범위(양 끝 포함), 풀리는 시각(끝까지면 null). api.md 확정 (2026-12-18)"""
+    zone: str
+    columns: list[int] = Field(min_length=2, max_length=2)
+    until_s: Optional[float] = None
+
+
+class Layout(Loose):
+    """칸 구조 판. hash 는 yard_slots.csv 의 줄마다 slot,x_m,y_m 과 줄바꿈을 이은 바이트의 FNV-1a 64 (backend.md)"""
+    slots: int
+    hash: str
+
+
+class YardState(Loose):
+    plan_ref: Optional[str] = None
+    next_seq: Optional[int] = None
+    slots: list[SlotState] = Field(default_factory=list)
+    vehicles: list[Vehicle] = Field(default_factory=list)
+    robots: dict[str, int] = Field(default_factory=lambda: {"B": 28, "C": 16})
+    layout: Optional[Layout] = None                             # api.md 확정 (2026-12-18)
+    closed_slots: list[Union[ClosedRange, str]] = Field(default_factory=list)   # 범위 모양(확정). 예전 칸 이름 글자도 받는다
+    ships: Optional[list[Ship]] = None                          # api.md 확정 (2026-12-18)
+
+
+# ---------------------------------------------------------------- M3 계산 요청
+
+class EvaluateRequest(Loose):
+    level: Level
+    base_s: float = Field(ge=0)
+    yard: YardState
+    events: list[Event] = Field(min_length=1)
+
+
+# ---------------------------------------------------------------- 6.3, 6.4
+
+class ShipResult(BaseModel):
+    ship: str
+    planned_s: int
+    expected_s: int
+    on_time: bool
+
+
+class Summary(Loose):
+    relocations: int
+    out_of_order: int
+    blocked: int
+    load_time_s: int
+    exit_wait_avg_s: Optional[int] = None                       # 계산 서버가 셈하지 못하면 null (api.md, 9efae03)
+    exit_wait_max_s: Optional[int] = None
+    departures: int
+    moved: int
+    # 아래는 명세 6.4 에서 "제안" 인 칸. 대시보드가 쓴다
+    ships: Optional[list[ShipResult]] = None
+    amr_work_s: Optional[int] = None
+    amr_distance_m: Optional[int] = None
+
+
+class Assignment(BaseModel):
+    vin: Optional[str] = None
+    seq: Optional[int] = None
+    slot: str
+
+
+class Move(BaseModel):
+    vin: str
+    from_slot: str
+    to_slot: str
+    order: int
+
+
+# ---------------------------------------------------------------- M4 계산 결과
+
+class EvaluateResponse(BaseModel):
+    level: Level
+    summary: Summary
+    assignments: list[Assignment]
+    moves: list[Move]
+    scorer_version: str
+    elapsed_ms: int
+
+
+# ---------------------------------------------------------------- M7, M8 추천
+
+class LevelResult(Loose):
+    level: Level
+    summary: Summary
+
+
+class RecommendRequest(Loose):
+    events: list[Event] = Field(default_factory=list)
+    results: list[LevelResult] = Field(min_length=1)
+
+
+class RecommendResponse(BaseModel):
+    level: Level
+    reason: str

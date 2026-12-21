@@ -14,6 +14,8 @@
 | `MODEL.md` | 간이 모형(C-02) 설계 초안과 코어와 견준 결과 |
 | `model/simple_model.py` | 간이 모형 시제품. M3 요청과 대응안을 받아 summary 를 낸다 |
 | `model/calibrate.py` | 시제품을 코어로 잰 값(`data/measure/`)과 견준다 |
+| `app/` | 계산 서버(C-05, FastAPI). `main.py` 주소, `planner.py` 대응안 생성(C-01, 연창)이 들어갈 자리, `recommend.py` 추천(C-09, 임시 규칙), `models.py` M3·M4·M7·M8 (도현의 가짜 계산 서버에서 가져옴) |
+| `tests/` | 계산 서버 API 테스트 (`pytest`) |
 | `demo/make_demo.py` | 시연용 생산계획서, 시작할 때의 야적장 상태, 이벤트 본보기를 `data/demo/`에 만든다 |
 | `demo/check_demo.py` | 위 결과를 검사한다. 어긋나면 1 로 끝난다 |
 | `data/` | 만든 결과. 다른 사람이 도구를 돌리지 않고 쓸 수 있게 올려 둔다 |
@@ -32,6 +34,27 @@ backend\scorer\tools\check_plan.bat                  :: Unreal 이 계획서를 
 `.bat` 을 돌리면 `'vswhere.exe' is not recognized` 가 한 줄 나오는데 vcvars 가 내는 것이고 빌드에는 영향이 없다.
 
 `make_demo.py` 인자: `--initial`(t=0 에 서 있는 차, 기본 2000), `--hours`(계획서에 넣을 시간, 기본 16), `--seed`(기본 90), `--base-s`(이벤트 본보기의 시각, 기본 36000). 같은 인자면 같은 결과가 나온다.
+
+## 계산 서버 띄우기 (C-05)
+
+명세 `docs/specs/02-interface.md` 4절의 계산 서버 API(`POST /evaluate` M3 → M4, `POST /recommend` M7 → M8, `GET /health`)다. 주소, 메시지, 토큰(`SCORER_TOKEN`, `X-Scorer-Token`), 오류 모양은 도현의 가짜 계산 서버(`backend/fake-scorer`, PR #8)와 같아서 서버는 주소만 바꿔 끼우면 된다.
+
+```
+cd backend/scorer
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements-dev.txt
+pytest                                   :: 테스트 23개 (API 16, 간이 모형 7)
+uvicorn app.main:app --port 8001
+```
+
+- `/evaluate`는 `app/planner.py`의 `propose()`로 단계의 재배치 목록을 받아 간이 모형으로 요약 숫자를 낸다. `propose()`는 연창의 대응안 생성(C-01)이 들어갈 자리이고, 지금은 모든 단계가 빈 목록이라 네 단계의 숫자가 같다
+- 앞으로 나올 차는 `yard.plan_ref`의 파일 이름으로 `PLAN_DIR`(없으면 `data/demo/`)에서 찾는다
+- `exit_wait_avg_s`, `exit_wait_max_s`, `amr_distance_m`은 간이 모형이 셈하지 않아 `null`로 준다(api.md 9efae03). 응답에서 빠지지 않는다
+- 요청의 `yard.layout`(칸 수와 `yard_slots.csv`의 FNV-1a 64 hash)이 `data/yard_slots.csv`와 다르면 400 `LAYOUT_MISMATCH`로 거절한다(backend.md). 지금 값 `54e623adc5deb644`
+- `yard.closed_slots`는 `{zone, columns: [처음, 끝], until_s}` 모양을 받는다(api.md 확정). 예전 칸 이름 글자도 받는다
+- 추천은 기준이 정해지기 전까지 도현의 가짜 계산 서버와 같은 차례로 고른다: 배가 모두 정시인 단계 가운데 `moved`가 가장 적은 것, 없으면 늦는 배가 가장 적은 것, 같으면 선적이 빨리 끝나는 것
+- 칸 목록에 없는 칸이 오면 빼고 계산한다
 
 ## 만드는 것
 
