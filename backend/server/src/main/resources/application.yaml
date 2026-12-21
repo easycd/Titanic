@@ -5,7 +5,17 @@ spring:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${POSTGRES_DB:titanic}
     username: ${POSTGRES_USER:titanic}
     password: ${POSTGRES_PASSWORD:}
+    hikari:
+      # 커넥션을 이만큼(ms) 기다려도 못 받으면 예외. 기본 30초는 길다
+      connection-timeout: 5000
+      # PostgreSQL 드라이버의 값, 초. DB 가 응답 없이 멈추면 socketTimeout 뒤에 끊는다.
+      # 가장 오래 걸리는 정상 질의보다 길어야 한다 (10초는 가정한 값)
+      data-source-properties:
+        connectTimeout: 5
+        socketTimeout: 10
   jpa:
+    # 끄지 않으면 응답을 다 보낼 때까지 DB 연결을 쥐고 있다
+    open-in-view: false
     hibernate:
       ddl-auto: validate
 
@@ -16,3 +26,12 @@ management:
     web:
       exposure:
         include: health, prometheus
+
+preview:
+  job:
+    max-concurrency: ${JOB_MAX_CONCURRENCY:2}
+    queue-max: ${JOB_QUEUE_MAX:100}
+  scorer:
+    url: ${SCORER_URL:http://localhost:8000}
+    timeout-seconds: ${SCORER_TIMEOUT_S:300}
+    token: ${SCORER_TOKEN:}

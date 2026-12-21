@@ -67,7 +67,16 @@ backend/server/
 | `GET /api/orders/{orderId}/jobs`                   | 작업 목록(시도 번호, 상태, 실패 사유, 걸린 시간)         | 200                                                                   |
 | `POST /api/orders/{orderId}/jobs/{jobId}/attempts` | 끝난 작업을 다시 돌린다. 기존 행은 두고 새 시도를 만든다 | 202. 아직 돌고 있으면 409                                             |
 
-`POST /api/orders` 는 `Idempotency-Key` 헤더를 받는다. 같은 키의 주문이 이미 있으면 새로 만들지 않고 그 주문을 돌려준다.
+`POST /api/orders` 에는 `Idempotency-Key` 헤더가 꼭 있어야 한다. 없으면 400 이다. 같은 키가 이미 있으면 본문이 같을 때는 처음의 202 와 같은 답을 주고, 다를 때는 409 다.
+
+## 만들면서 정한 것 (TTN-26)
+
+- **요청의 상태:** 저장하지 않고 작업들에서 계산한다. 하나라도 안 끝났으면 `RUNNING`, 모두 끝났으면 실패가 섞여도 `DONE`.
+- **추천:** 넷이 모두 성공했을 때만 부른다. 마지막 작업은 추천까지 받은 뒤 `DONE` 과 추천을 한 트랜잭션으로 저장한다. Unreal 이 `DONE` 을 보면 조회를 멈추기 때문이다.
+- **"내가 마지막인가":** 작업을 끝내는 트랜잭션은 먼저 `orders` 행을 `FOR UPDATE` 로 잠그고, 그다음 문장으로 나머지 작업의 상태를 읽는다.
+- **서버는 한 대다.** 켜질 때 `RUNNING` 인 시도를 모두 `INTERRUPTED` 로 바꾸므로, 여러 대로 늘리려면 누가 가져간 시도인지 적는 칸이 먼저 필요하다.
+- **429** 에는 `Retry-After: 5` 를 붙인다.
+- **계산 서버의 오류 본문에 있는 `code`** 는 표에 저장하지 않고 로그에만 남긴다.
 
 ## 표 (생각할 것)
 
@@ -116,7 +125,6 @@ preview:
     url: ${SCORER_URL:http://localhost:8000}
     timeout-seconds: ${SCORER_TIMEOUT_S:300}
     token: ${SCORER_TOKEN:}
-    revision: ${TITANIC_REVISION:unknown}
 ```
 
 환경 변수 이름은 `infra/.env.example` 과 맞춘 것이다. 세 가지를 구분한다.
