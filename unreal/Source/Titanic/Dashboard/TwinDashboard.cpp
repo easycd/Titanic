@@ -41,11 +41,11 @@ enum class EIcon : uint8 { Restart, Play, Pause, End };
 TSharedRef<SWidget> Icon(EIcon Kind)
 {
 	return SNew(SDashCanvas)
-		.Size(FVector2D(30.0, 28.0))
+		.Size(FVector2D(30.0, 26.0))
 		.OnPaint([Kind](const FDashPainter& P)
 		{
 			const FLinearColor C = Ink();
-			const FVector2f M(15.0f, 14.0f);
+			const FVector2f M(15.0f, 13.0f);
 			switch (Kind)
 			{
 			case EIcon::Pause:
@@ -121,7 +121,7 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 			// 입력 창과 결과 요약이 떠 있는 동안 3D 를 어둡게
 			SNew(SBorder)
 			.BorderImage(WhiteBrush())
-			.BorderBackgroundColor(Black(0.45f))
+			.BorderBackgroundColor(Black(0.5f))
 			.Visibility_Lambda([Weak]()
 			{
 				const TSharedPtr<STwinDashboard> Self = Weak.Pin();
@@ -143,15 +143,6 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 			+ SConstraintCanvas::Slot().Alignment(FVector2D::ZeroVector).Anchors(FAnchors(0.0f, 0.0f, 1.0f, 0.0f)).Offset(FMargin(0.0f, 0.0f, 0.0f, 52.0f))
 			[
 				BuildTopBar()
-			]
-			// 상태 막대: 기본 화면에서는 가운데, 다른 화면에서는 가로 전체
-			+ SConstraintCanvas::Slot().Alignment(FVector2D::ZeroVector).Anchors(FAnchors(0.0f, 0.0f)).Offset(FMargin(602.0f, 60.0f, 902.0f, 36.0f))
-			[
-				SNew(SBox).Visibility(ModeIs({EDashMode::Play}))[BuildStatusBar()]
-			]
-			+ SConstraintCanvas::Slot().Alignment(FVector2D::ZeroVector).Anchors(FAnchors(0.0f, 0.0f, 1.0f, 0.0f)).Offset(FMargin(14.0f, 60.0f, 14.0f, 36.0f))
-			[
-				SNew(SBox).Visibility(ModeIs({EDashMode::EventInput, EDashMode::Compare, EDashMode::Summary}))[BuildStatusBar()]
 			]
 		]
 	];
@@ -528,8 +519,8 @@ TSharedRef<SWidget> STwinDashboard::BuildEdges()
 		{
 			const FVector2f Size = P.Size();
 			using FStop = TPair<float, FLinearColor>;
-			P.Gradient(FVector2f::ZeroVector, Size, {FStop(0.0f, Black(0.72f)), FStop(0.32f, Black(0.0f)), FStop(0.72f, Black(0.0f)), FStop(1.0f, Black(0.72f))}, true);
-			P.Gradient(FVector2f::ZeroVector, Size, {FStop(0.0f, Black(0.6f)), FStop(0.14f, Black(0.0f)), FStop(0.74f, Black(0.0f)), FStop(1.0f, Black(0.78f))}, false, 1);
+			P.Gradient(FVector2f::ZeroVector, Size, {FStop(0.0f, Black(0.84f)), FStop(0.36f, Black(0.0f)), FStop(0.74f, Black(0.0f)), FStop(1.0f, Black(0.72f))}, true);
+			P.Gradient(FVector2f::ZeroVector, Size, {FStop(0.0f, Black(0.62f)), FStop(0.13f, Black(0.0f)), FStop(0.66f, Black(0.0f)), FStop(1.0f, Black(0.86f))}, false, 1);
 		});
 }
 
@@ -556,7 +547,7 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 			{
 				const TSharedPtr<STwinDashboard> D = Self();
 				return D.IsValid() && D->Snap().bReady && FMath::IsNearlyEqual(D->Snap().TimeScale, Value, 0.01f);
-			}), EButton::Normal, 12.0f, FMargin(9.0f, 6.0f));
+			}), EButton::Normal, 12.5f, FMargin(11.0f, 0.0f));
 	};
 	const auto Place = [Self](ETwinPlace Where, const FText& Label)
 	{
@@ -572,9 +563,9 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 		{
 			const TSharedPtr<STwinDashboard> D = Self();
 			return D.IsValid() && D->Snap().Place == static_cast<int32>(Where);
-		}), EButton::Normal, 12.0f, FMargin(9.0f, 4.0f));
+		}), EButton::Normal, 12.5f, FMargin(11.0f, 0.0f));
 	};
-	const FMargin Gap(0.0f, 0.0f, 16.0f, 0.0f);
+	const FMargin Gap(0.0f, 0.0f, 18.0f, 0.0f);
 
 	return SNew(SBorder)
 		.BorderImage(WhiteBrush())
@@ -588,23 +579,11 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
-					SNew(STextBlock)
-					.Text(LOCTEXT("Title", "야적장 주차 최적화 시뮬레이션"))
-					.Font([]() { FSlateFontInfo F = Font(15.5f, true); F.LetterSpacing = 100; return F; }())
-					.ColorAndOpacity(Accent())
-					.ShadowOffset(FVector2D(0.0, 1.0))
-					.ShadowColorAndOpacity(Black(0.9f))
+					Text(LOCTEXT("Title", "야적장 주차 최적화 시뮬레이션"), 15.5f, FSlateColor(FLinearColor::White), true)
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
-					Button(
-						TSharedRef<SWidget>(SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().AutoWidth()[Text(LOCTEXT("Scenario", "시나리오 "), 12.5f, FSlateColor(Hex(0xCBD3DF)))]
-						+ SHorizontalBox::Slot().AutoWidth()
-						[
-							Text(GetDefault<UTwinDashboardSettings>()->ScenarioId + TEXT(" ") + GetDefault<UTwinDashboardSettings>()->ScenarioName, 12.5f, FLinearColor::White, true)
-						]),
-						nullptr, false, EButton::Normal, FMargin(12.0f, 6.0f))
+					Text(GetDefault<UTwinDashboardSettings>()->ScenarioId + TEXT(" ") + GetDefault<UTwinDashboardSettings>()->ScenarioName, 12.5f, Sub())
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
@@ -615,23 +594,6 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 							const TSharedPtr<STwinDashboard> D = Self();
 							return FText::FromString(D.IsValid() && D->Snap().bReady ? Clock(D->Snap().T) : FString());
 						}), 19.0f, FSlateColor(Ink()), true)
-					]
-				]
-				// 입력 창이 떠 있으면 일시정지, 결과 요약이면 종료
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
-				[
-					SNew(SBox)
-					.Visibility_Lambda([Self]()
-					{
-						const TSharedPtr<STwinDashboard> D = Self();
-						return D.IsValid() && D->GetMode() != EDashMode::Play && D->GetMode() != EDashMode::Map ? EVisibility::Visible : EVisibility::Collapsed;
-					})
-					[
-						Button(TAttribute<FText>::CreateLambda([Self]()
-						{
-							const TSharedPtr<STwinDashboard> D = Self();
-							return D.IsValid() && D->GetMode() == EDashMode::Summary ? LOCTEXT("Finished", "종료") : LOCTEXT("Paused", "일시정지");
-						}), nullptr, true, EButton::Normal, 12.5f, FMargin(10.0f, 4.0f))
 					]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
@@ -655,7 +617,7 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 						[
 							SNew(SBox).Visibility_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && !D->Snap().bPaused ? EVisibility::Visible : EVisibility::Collapsed; })
 							[
-								Button(Icon(EIcon::Pause), WithFactory([](ATwinFactory& F) { F.bPaused = true; }), true, EButton::Normal, FMargin(1.0f))
+								Button(Icon(EIcon::Pause), WithFactory([](ATwinFactory& F) { F.bPaused = true; }), false, EButton::Normal, FMargin(1.0f))
 							]
 						]
 					]
@@ -667,12 +629,12 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)[Speed(1.0f)]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)[Speed(4.0f)]
-					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)[Speed(16.0f)]
-					+ SHorizontalBox::Slot().AutoWidth()[Speed(60.0f)]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)[SNew(SBox).HeightOverride(28.0f)[Speed(1.0f)]]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)[SNew(SBox).HeightOverride(28.0f)[Speed(4.0f)]]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)[SNew(SBox).HeightOverride(28.0f)[Speed(16.0f)]]
+					+ SHorizontalBox::Slot().AutoWidth()[SNew(SBox).HeightOverride(28.0f)[Speed(60.0f)]]
 				]
-				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Top).Padding(FMargin(0.0f, 11.0f, 16.0f, 0.0f))
+				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Top).Padding(FMargin(0.0f, 12.0f, 18.0f, 0.0f))
 				[
 					BuildTimeline()
 				]
@@ -680,19 +642,19 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 				[
 					Text(LOCTEXT("Camera", "카메라"), 12.0f, FSlateColor(Sub()))
 				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[Place(ETwinPlace::Factory, LOCTEXT("GoFactory", "공장 내부"))]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[Place(ETwinPlace::LineOff, LOCTEXT("GoDoor", "완성차 출구"))]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[Place(ETwinPlace::Yard, LOCTEXT("GoYard", "야적장"))]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)[Place(ETwinPlace::Pier, LOCTEXT("GoPier", "선적부두"))]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[SNew(SBox).HeightOverride(28.0f)[Place(ETwinPlace::Factory, LOCTEXT("GoFactory", "공장 내부"))]]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[SNew(SBox).HeightOverride(28.0f)[Place(ETwinPlace::LineOff, LOCTEXT("GoDoor", "완성차 출구"))]]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[SNew(SBox).HeightOverride(28.0f)[Place(ETwinPlace::Yard, LOCTEXT("GoYard", "야적장"))]]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)[SNew(SBox).HeightOverride(28.0f)[Place(ETwinPlace::Pier, LOCTEXT("GoPier", "선적부두"))]]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
-					Button(LOCTEXT("Digital", "디지털 보기"), WithFactory([](ATwinFactory& F) { F.SetDigitalView(!F.IsDigitalView()); }),
+					SNew(SBox).HeightOverride(28.0f)[Button(LOCTEXT("Digital", "디지털 전환"), WithFactory([](ATwinFactory& F) { F.SetDigitalView(!F.IsDigitalView()); }),
 						TAttribute<bool>::CreateLambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->Snap().bDigital; }),
-						EButton::Normal, 12.0f, FMargin(9.0f, 4.0f))
+						EButton::Normal, 12.5f, FMargin(11.0f, 0.0f))]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
-					Button(
+					SNew(SBox).HeightOverride(28.0f)[Button(
 						TSharedRef<SWidget>(SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
 						[
@@ -700,7 +662,7 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 							{
 								const TSharedPtr<STwinDashboard> D = Self();
 								return D.IsValid() && D->GetMode() == EDashMode::Map ? LOCTEXT("CloseMap", "지도 닫기") : LOCTEXT("HidePanels", "패널 숨기기");
-							}), 12.0f)
+							}), 12.5f)
 						]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 						[
@@ -723,10 +685,10 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 							}
 						},
 						TAttribute<bool>::CreateLambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->ArePanelsHidden(); }),
-						EButton::Normal, FMargin(9.0f, 4.0f))
+						EButton::Normal, FMargin(11.0f, 0.0f))]
 				]
 			]
-			+ SVerticalBox::Slot().AutoHeight()[HRule(White(0.25f))]
+			+ SVerticalBox::Slot().AutoHeight()[HRule(White(0.22f))]
 		];
 }
 
@@ -748,27 +710,25 @@ TSharedRef<SWidget> STwinDashboard::BuildTimeline()
 			*Width = FMath::Max(W, 1.0f);
 			const double Span = FMath::Max(S.TimelineEnd - S.TimelineStart, 1.0);
 			const auto X = [&](double T) { return static_cast<float>(FMath::Clamp((T - S.TimelineStart) / Span, 0.0, 1.0)) * W; };
-			P.Box(FVector2f(0.0f, 13.0f), FVector2f(W, 4.0f), White(0.22f));
-			P.Box(FVector2f(0.0f, 13.0f), FVector2f(X(S.T), 4.0f), Accent());
+			P.Box(FVector2f(0.0f, 10.0f), FVector2f(W, 3.0f), White(0.28f));
+			P.Box(FVector2f(0.0f, 10.0f), FVector2f(X(S.T), 3.0f), Accent());
 			for (const FDashMarker& M : S.Markers)
 			{
-				P.Box(FVector2f(X(M.T) - 1.5f, 6.0f), FVector2f(3.0f, 18.0f), M.Color, 1);
+				P.Box(FVector2f(X(M.T) - 1.0f, 3.0f), FVector2f(2.0f, 16.0f), M.Color, 1);
 			}
 			const double Step = TickHours(Span) * 3600.0;
 			const FSlateFontInfo Small = Font(10.0f);
 			for (double T = FMath::CeilToDouble(S.TimelineStart / Step) * Step; T <= S.TimelineEnd + 1.0; T += Step)
 			{
-				P.Text(FVector2f(X(T), 24.0f), TimeOfDay(T), Small, Hex(0x8F9AAB), 0.5f);
+				P.Text(FVector2f(X(T), 20.0f), TimeOfDay(T), Small, Hex(0x9AA3AF), 0.5f);
 			}
-			const FVector2f Knob(X(S.T), 14.0f);
-			P.Circle(Knob, 7.0f, RegionUS(), 2);
-			P.Circle(Knob, 4.0f, FLinearColor::White, 3);
+			P.Circle(FVector2f(X(S.T), 11.5f), 6.5f, FLinearColor::White, 2);
 		})
 		.OnClick([Weak, Width](const FVector2f& At)
 		{
 			const TSharedPtr<STwinDashboard> D = Weak.Pin();
 			ATwinFactory* F = D.IsValid() ? D->Factory() : nullptr;
-			if (!F || !D->Snap().bReady || At.Y > 24.0f)
+			if (!F || !D->Snap().bReady || At.Y > 22.0f)
 			{
 				return false;
 			}
@@ -777,73 +737,6 @@ TSharedRef<SWidget> STwinDashboard::BuildTimeline()
 			D->Refresh();
 			return true;
 		});
-}
-
-TSharedRef<SWidget> STwinDashboard::BuildStatusBar()
-{
-	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
-	const auto Snapshot = [Weak]() -> const FDashSnapshot*
-	{
-		const TSharedPtr<STwinDashboard> D = Weak.Pin();
-		return D.IsValid() && D->Snap().bReady ? &D->Snap() : nullptr;
-	};
-	return SNew(SVerticalBox)
-		.Visibility(EVisibility::SelfHitTestInvisible)
-		+ SVerticalBox::Slot().FillHeight(1.0f).Padding(FMargin(4.0f, 0.0f))
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)[Text(LOCTEXT("Now", "현재 시각"), 13.0f, FSlateColor(Sub()))]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 26.0f, 0.0f)
-			[
-				Text(TAttribute<FText>::CreateLambda([Snapshot]() { const FDashSnapshot* S = Snapshot(); return FText::FromString(S ? Clock(S->T, false) : FString()); }), 16.0f, FSlateColor(Ink()), true)
-			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)[Text(LOCTEXT("Occupancy", "야적장 점유율"), 13.0f, FSlateColor(Sub()))]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
-			[
-				SNew(SDashCanvas)
-				.Size(FVector2D(170.0, 8.0))
-				.OnPaint([Snapshot](const FDashPainter& P)
-				{
-					const FDashSnapshot* S = Snapshot();
-					P.Box(FVector2f::ZeroVector, P.Size(), White(0.22f));
-					if (S && S->Slots > 0)
-					{
-						P.Box(FVector2f::ZeroVector, FVector2f(P.Size().X * S->Parked / S->Slots, P.Size().Y), Accent(), 1);
-					}
-				})
-			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
-			[
-				Text(TAttribute<FText>::CreateLambda([Snapshot]()
-				{
-					const FDashSnapshot* S = Snapshot();
-					return FText::FromString(S && S->Slots > 0 ? FString::Printf(TEXT("%d%%"), FMath::RoundToInt32(100.0 * S->Parked / S->Slots)) : FString());
-				}), 16.0f, FSlateColor(Ink()), true)
-			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-			[
-				Text(TAttribute<FText>::CreateLambda([Snapshot]()
-				{
-					const FDashSnapshot* S = Snapshot();
-					return FText::FromString(S ? Num(S->Parked) + TEXT(" / ") + Num(S->Slots) : FString());
-				}), 13.0f, FSlateColor(Sub()))
-			]
-			+ SHorizontalBox::Slot().FillWidth(1.0f)
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)[Text(LOCTEXT("NextSail", "다음 출항"), 13.0f, FSlateColor(Sub()))]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-			[
-				Text(TAttribute<FText>::CreateLambda([Snapshot]()
-				{
-					const FDashSnapshot* S = Snapshot();
-					if (!S || S->NextDeparture < 0.0)
-					{
-						return FText::FromString(TEXT("-"));
-					}
-					return FText::FromString(FString::Printf(TEXT("%s 출항 %s 전"), *S->NextShip, *Duration(S->NextDeparture - S->T)));
-				}), 16.0f, FSlateColor(Ink()), true)
-			]
-		]
-		+ SVerticalBox::Slot().AutoHeight()[HRule(White(0.25f))];
 }
 
 namespace

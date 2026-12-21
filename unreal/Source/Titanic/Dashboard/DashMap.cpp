@@ -179,7 +179,7 @@ TSharedRef<SWidget> LeftColumn(const FOwner& Owner)
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 10.0f)
 		[
-			Header(FString(), LOCTEXT("PickZone", "구역 선택"), true, Live(Owner, [](const FDashSnapshot& S) { return FString::Printf(TEXT("%d구역"), S.Zones.Num()); }))
+			Header(LOCTEXT("PickZone", "구역 선택"), Live(Owner, [](const FDashSnapshot& S) { return FString::Printf(TEXT("%d구역"), S.Zones.Num()); }))
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 12.0f)
 		[
@@ -260,7 +260,7 @@ TSharedRef<SWidget> LeftColumn(const FOwner& Owner)
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 10.0f)[HRule()]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
 		[
-			Header(FString(), FText::GetEmpty(), true, Live(Owner, [](const FDashSnapshot& S)
+			Header(FText::GetEmpty(), Live(Owner, [](const FDashSnapshot& S)
 			{
 				return S.View.Zone != INDEX_NONE ? FString::Printf(TEXT("열 %d~%d"), S.View.FirstColumn, S.View.LastColumn) : FString();
 			}),
@@ -268,8 +268,7 @@ TSharedRef<SWidget> LeftColumn(const FOwner& Owner)
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, -30.0f, 0.0f, 8.0f)
 		[
-			SNew(STextBlock).Text(Live(Owner, [](const FDashSnapshot& S) { return ZoneName(S) + TEXT(" 요약"); }))
-			.Font(TitleFont(15.0f)).ColorAndOpacity(Accent()).ShadowOffset(FVector2D(0.0, 1.0)).ShadowColorAndOpacity(Black(0.9f))
+			Title(Live(Owner, [](const FDashSnapshot& S) { return ZoneName(S) + TEXT(" 요약"); }))
 		]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumSlots", "칸"), [](const FDashSnapshot& S) { return S.View.Slots; })]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumParked", "주차 차량"), [](const FDashSnapshot& S) { return S.View.Parked; })]
@@ -529,11 +528,9 @@ TSharedRef<SWidget> CenterColumn(const FOwner& Owner)
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 12.0f)
 		[
 			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)[Text(FString(TEXT("1")), 11.0f, Sub(), true)]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
-				SNew(STextBlock).Text(Live(Owner, [](const FDashSnapshot& S) { return ZoneName(S) + TEXT(" 구역 칸"); }))
-				.Font(TitleFont(15.0f)).ColorAndOpacity(Accent()).ShadowOffset(FVector2D(0.0, 1.0)).ShadowColorAndOpacity(Black(0.9f))
+				Title(Live(Owner, [](const FDashSnapshot& S) { return ZoneName(S) + TEXT(" 구역 칸"); }))
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.0f)
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
@@ -556,13 +553,9 @@ TSharedRef<SWidget> CenterColumn(const FOwner& Owner)
 					],
 					White(0.06f), White(0.4f), FMargin(10.0f, 6.0f))
 			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
-			[
-				Toggle(Text(LOCTEXT("Tail4", "뒤 4자리"), 12.5f), WithDash([](STwinDashboard& D) { D.bTail6 = false; }), Is([](const STwinDashboard& D) { return !D.bTail6; }))
-			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
-				Toggle(Text(LOCTEXT("Tail6", "뒤 6자리"), 12.5f), WithDash([](STwinDashboard& D) { D.bTail6 = true; }), Is([](const STwinDashboard& D) { return D.bTail6; }))
+				Toggle(Text(LOCTEXT("Tail6", "뒷 6자리"), 12.5f), WithDash([](STwinDashboard& D) { D.bTail6 = !D.bTail6; }), Is([](const STwinDashboard& D) { return D.bTail6; }))
 			]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 12.0f)
@@ -596,15 +589,6 @@ TSharedRef<SWidget> CenterColumn(const FOwner& Owner)
 			+ SHorizontalBox::Slot().AutoWidth()[Legend(Outline(RegionME(), true), LOCTEXT("LDelayed", "지연 차량 배정"))]
 			+ SHorizontalBox::Slot().AutoWidth()[Legend(Outline(White(0.3f), false), LOCTEXT("LEmpty", "빈칸"))]
 			+ SHorizontalBox::Slot().AutoWidth()[Legend(Swatch(FSlateColor(Mark()), 10.0f, true), LOCTEXT("LReloc", "R 재배치 차량"))]
-			+ SHorizontalBox::Slot().FillWidth(1.0f)
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-			[
-				Text(TAttribute<FText>::CreateLambda([Owner]()
-				{
-					const TSharedPtr<STwinDashboard> D = Owner.Pin();
-					return D.IsValid() && D->bTail6 ? LOCTEXT("Tail6Note", "VIN 뒤 6자리") : LOCTEXT("Tail4Note", "VIN 뒤 4자리");
-				}), 12.0f, FSlateColor(Sub()))
-			]
 		],
 		FMargin(16.0f, 12.0f));
 }
@@ -685,8 +669,8 @@ TSharedRef<SWidget> RightColumn(const FOwner& Owner)
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
 				[
-					Header(FString(), LOCTEXT("Picked", "선택한 차량"), true, FText::GetEmpty(),
-						Button(LOCTEXT("Show3D", "3D에서 보기"), [Owner]()
+					Header(LOCTEXT("Picked", "선택한 차량"), FText::GetEmpty(),
+						Button(LOCTEXT("Show3D", "이동"), [Owner]()
 						{
 							const TSharedPtr<STwinDashboard> D = Owner.Pin();
 							if (!D.IsValid())
@@ -745,8 +729,7 @@ TSharedRef<SWidget> RightColumn(const FOwner& Owner)
 				+ SVerticalBox::Slot().AutoHeight()[Field(LOCTEXT("Blockers", "출차 시 앞 차량"), [](const FDashVehicle& V) { return V.Blockers >= 0 ? FString::Printf(TEXT("%d대"), V.Blockers) : FString(TEXT("-")); })]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 10.0f, 0.0f, 8.0f)
 				[
-					SNew(STextBlock).Text(LOCTEXT("History", "이력")).Font(TitleFont(14.0f)).ColorAndOpacity(Accent())
-					.ShadowOffset(FVector2D(0.0, 1.0)).ShadowColorAndOpacity(Black(0.9f))
+					Title(LOCTEXT("History", "이력"))
 				]
 				+ SVerticalBox::Slot().AutoHeight()[History],
 				FMargin(16.0f, 12.0f))
@@ -758,11 +741,9 @@ TSharedRef<SWidget> RightColumn(const FOwner& Owner)
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)[Text(FString(TEXT("2")), 11.0f, Sub(), true)]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 					[
-						SNew(STextBlock).Text(Live(Owner, [](const FDashSnapshot& S) { return ZoneName(S) + TEXT(" 구역 AMR"); }))
-						.Font(TitleFont(15.0f)).ColorAndOpacity(Accent()).ShadowOffset(FVector2D(0.0, 1.0)).ShadowColorAndOpacity(Black(0.9f))
+						Title(Live(Owner, [](const FDashSnapshot& S) { return ZoneName(S) + TEXT(" 구역 AMR"); }))
 					]
 					+ SHorizontalBox::Slot().FillWidth(1.0f)
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -783,8 +764,7 @@ TSharedRef<SWidget> RightColumn(const FOwner& Owner)
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 					[
-						SNew(STextBlock).Text(LOCTEXT("RelocList", "재배치 목록")).Font(TitleFont(14.0f)).ColorAndOpacity(Accent())
-						.ShadowOffset(FVector2D(0.0, 1.0)).ShadowColorAndOpacity(Black(0.9f))
+						Title(LOCTEXT("RelocList", "재배치 목록"))
 					]
 					+ SHorizontalBox::Slot().FillWidth(1.0f)
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)

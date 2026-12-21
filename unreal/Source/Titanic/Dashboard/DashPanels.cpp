@@ -96,7 +96,7 @@ TSharedRef<SWidget> Events(const FOwner& Owner)
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 8.0f)
 				[
-					Header(FString(), LOCTEXT("Events", "이벤트"), true, Live(Owner, [](const FDashSnapshot& S) { return FString::Printf(TEXT("발생 %d건"), S.Events.Num()); }))
+					Header(LOCTEXT("Events", "이벤트"), Live(Owner, [](const FDashSnapshot& S) { return FString::Printf(TEXT("발생 %d건"), S.Events.Num()); }))
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
 				[
@@ -175,9 +175,9 @@ TSharedRef<SWidget> Events(const FOwner& Owner)
 						+ SVerticalBox::Slot().AutoHeight()
 						[
 							SNew(SHorizontalBox)
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(Gap)[Add(LOCTEXT("AddZone", "＋ 구역 폐쇄"), static_cast<int32>(EDashEvent::ZoneClosed))]
-							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(Gap)[Add(LOCTEXT("AddAmr", "＋ AMR 고장"), static_cast<int32>(EDashEvent::AmrFault))]
-							+ SHorizontalBox::Slot().FillWidth(1.0f)[Add(LOCTEXT("AddDelay", "＋ 출고 지연"), static_cast<int32>(EDashEvent::DeliveryDelay))]
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(Gap)[Add(LOCTEXT("AddZone", "구역 폐쇄"), static_cast<int32>(EDashEvent::ZoneClosed))]
+							+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(Gap)[Add(LOCTEXT("AddAmr", "AMR 고장"), static_cast<int32>(EDashEvent::AmrFault))]
+							+ SHorizontalBox::Slot().FillWidth(1.0f)[Add(LOCTEXT("AddDelay", "출고 지연"), static_cast<int32>(EDashEvent::DeliveryDelay))]
 						],
 						FMargin(0.0f, 10.0f, 0.0f, 0.0f))
 				])
@@ -295,7 +295,7 @@ TSharedRef<SWidget> Amr(const FOwner& Owner)
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 8.0f)
 				[
-					Header(TEXT("2"), LOCTEXT("Amr", "AMR 상태"), true, Live(Owner, [](const FDashSnapshot& S)
+					Header(LOCTEXT("Amr", "AMR 상태"), Live(Owner, [](const FDashSnapshot& S)
 					{
 						return FString::Printf(TEXT("총 %d대 · %s"), S.Robots.Num(), *FString::Join(S.HubCounts, TEXT(" · ")));
 					}))
@@ -356,7 +356,7 @@ TSharedRef<SWidget> Minimap(const FOwner& Owner)
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f, 0.0f, 2.0f)
 				[
-					Header(TEXT("1"), LOCTEXT("Map", "야적장 2D 지도"), false, LOCTEXT("Zoom", "확대"),
+					Header(LOCTEXT("Map", "야적장 지도"), LOCTEXT("Zoom", "확대"),
 						SNew(SBox).Padding(FMargin(6.0f, 0.0f, 0.0f, 0.0f))[KeyCap(TEXT("M"))])
 				]
 				+ SVerticalBox::Slot().FillHeight(1.0f)
@@ -626,7 +626,7 @@ TSharedRef<SWidget> Vehicle(const FOwner& Owner)
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 6.0f)
 				[
-					Header(FString(), LOCTEXT("Vehicle", "선택한 차량"), true, FText::GetEmpty())
+					Header(LOCTEXT("Vehicle", "선택한 차량"), FText::GetEmpty())
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[

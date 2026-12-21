@@ -564,7 +564,7 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 14.0f)
 					[
 						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(LOCTEXT("Title", "결과 요약")).Font(TitleFont(20.0f)).ColorAndOpacity(Accent())]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Title(LOCTEXT("Title", "결과 요약"), 20.0f)]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(14.0f, 0.0f, 0.0f, 0.0f)
 						[
 							Text(RunText(Owner, [](const FDashRun& Run)
@@ -632,7 +632,7 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
 						[
-							Text(RunText(Owner, [](const FDashRun& Run) { return (Run.Save == EDashSave::Saved ? TEXT("✓ ") : TEXT("")) + Run.SaveText; }), 13.0f,
+							Text(RunText(Owner, [](const FDashRun& Run) { return Run.SaveText; }), 13.0f,
 								TAttribute<FSlateColor>::CreateLambda([Owner]()
 								{
 									const FDash D = Owner.Pin();
@@ -642,11 +642,11 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)
 						[
-							Button(LOCTEXT("Csv", "실제값 CSV 내보내기"), RunDo(Owner, [](STwinDashboard& D) { D.ExportResult(); }), false, EButton::Normal, 14.0f, FMargin(16.0f, 9.0f))
+							Button(LOCTEXT("Csv", "CSV 내보내기"), RunDo(Owner, [](STwinDashboard& D) { D.ExportResult(); }), false, EButton::Normal, 14.0f, FMargin(16.0f, 9.0f))
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)
 						[
-							Button(LOCTEXT("Rerun", "다른 대응안으로 다시 실행"), RunDo(Owner, [](STwinDashboard& D) { D.Rerun(); }), false, EButton::Normal, 14.0f, FMargin(16.0f, 9.0f))
+							Button(LOCTEXT("Rerun", "다시 실행"), RunDo(Owner, [](STwinDashboard& D) { D.Rerun(); }), false, EButton::Normal, 14.0f, FMargin(16.0f, 9.0f))
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[

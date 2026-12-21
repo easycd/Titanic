@@ -179,18 +179,7 @@ TSharedRef<SWidget> Button(const TAttribute<FText>& Label, TFunction<void()> OnC
 
 TSharedRef<SWidget> Panel(const TSharedRef<SWidget>& Content, FMargin Pad)
 {
-	return SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth()
-		[
-			SNew(SBox).WidthOverride(3.0f)
-			[
-				SNew(SImage).Image(WhiteBrush()).ColorAndOpacity(Accent())
-			]
-		]
-		+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(Pad)
-		[
-			Content
-		];
+	return SNew(SBox).Padding(Pad)[Content];
 }
 
 TSharedRef<SWidget> Sheet(const TSharedRef<SWidget>& Content, FMargin Pad)
@@ -198,11 +187,9 @@ TSharedRef<SWidget> Sheet(const TSharedRef<SWidget>& Content, FMargin Pad)
 	return SNew(SBorder)
 		.BorderImage(WhiteBrush())
 		.BorderBackgroundColor(SheetFill())
-		.Padding(0.0f)
+		.Padding(Pad)
 		[
-			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()[HRule(Accent(), 3.0f)]
-			+ SVerticalBox::Slot().FillHeight(1.0f).Padding(Pad)[Content]
+			Content
 		];
 }
 

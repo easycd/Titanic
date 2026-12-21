@@ -695,7 +695,7 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.2f)
 			[
-				Button(LOCTEXT("Apply", "이 대응안 적용"), Do(Owner, [Level](STwinDashboard& D) { D.Apply(Level); }), false, EButton::Primary, 13.0f, FMargin(6.0f, 7.0f))
+				Button(LOCTEXT("Apply", "적용"), Do(Owner, [Level](STwinDashboard& D) { D.Apply(Level); }), false, EButton::Primary, 13.0f, FMargin(6.0f, 7.0f))
 			]
 		];
 	// 고른 카드는 강조색 테두리
@@ -724,7 +724,7 @@ TSharedRef<SWidget> Cards(const FOwner& Owner)
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 10.0f)
 		[
 			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(LOCTEXT("CompareTitle", "대응안 비교")).Font(TitleFont(16.0f)).ColorAndOpacity(Accent())]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Title(LOCTEXT("CompareTitle", "대응안 비교"), 16.0f)]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10.0f, 0.0f, 0.0f, 0.0f)[Text(LOCTEXT("Predicted", "예측값"), 12.5f, FSlateColor(Sub()))]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10.0f, 0.0f, 0.0f, 0.0f)
 			[
@@ -769,7 +769,7 @@ TSharedRef<SWidget> EventSummary(const FOwner& Owner)
 			SNew(SVerticalBox)
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
 			[
-				Header(FString(), LOCTEXT("InputEvent", "입력 이벤트"), true, Of(Owner, [](STwinDashboard& D)
+				Header(LOCTEXT("InputEvent", "입력 이벤트"), Of(Owner, [](STwinDashboard& D)
 				{
 					const FDashOrder& O = D.GetOrder();
 					return FString::Printf(TEXT("%s 접수 · #%s"), *TimeOfDay(O.BaseS), *O.OrderId.Left(8).ToUpper());
@@ -796,7 +796,7 @@ TSharedRef<SWidget> EventSummary(const FOwner& Owner)
 			[
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 6.0f, 0.0f)[Button(LOCTEXT("EditEvent", "이벤트 수정"), Do(Owner, [](STwinDashboard& D) { D.EditEvent(); }))]
-				+ SHorizontalBox::Slot().AutoWidth()[Button(LOCTEXT("CancelCompare", "취소 후 계속 재생"), Do(Owner, [](STwinDashboard& D) { D.CancelEvent(); }), false, EButton::Ghost)]
+				+ SHorizontalBox::Slot().AutoWidth()[Button(LOCTEXT("CancelCompare", "취소"), Do(Owner, [](STwinDashboard& D) { D.CancelEvent(); }), false, EButton::Ghost)]
 			]
 		]);
 }
@@ -863,7 +863,7 @@ TSharedRef<SWidget> MoveList(const FOwner& Owner)
 			SNew(SVerticalBox)
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
 			[
-				Header(FString(), LOCTEXT("PreviewTitle", "재배치 미리 보기"), true, Of(Owner, [](STwinDashboard& D)
+				Header(LOCTEXT("PreviewTitle", "재배치 미리 보기"), Of(Owner, [](STwinDashboard& D)
 				{
 					const FDashJob* Job = PreviewJob(D);
 					return Job ? FString::Printf(TEXT("%s · %s대"), LevelName(Job->Level), *Num(Job->Moves.Num() + Job->Assignments.Num())) : FString(TEXT("결과 기다리는 중"));
@@ -1053,7 +1053,7 @@ TSharedRef<SWidget> BuildEventInput(const FOwner& Owner)
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
 					[
 						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(LOCTEXT("EventTitle", "이벤트 입력")).Font(TitleFont(20.0f)).ColorAndOpacity(Accent())]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Title(LOCTEXT("EventTitle", "이벤트 입력"), 20.0f)]
 						+ SHorizontalBox::Slot().FillWidth(1.0f)
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 						[
@@ -1090,17 +1090,14 @@ TSharedRef<SWidget> BuildEventInput(const FOwner& Owner)
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 12.0f, 0.0f, 0.0f)
 					[
 						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-						[
-							Text(LOCTEXT("EventHint", "요청하면 무대응·덜 바꿈·중간·많이 바꿈 네 대응안을 서버가 계산합니다. 서버에 연결되지 않으면 가짜 응답으로 채우고, 서버 오류는 그대로 보입니다."), 12.5f, FSlateColor(Sub()))
-						]
+						+ SHorizontalBox::Slot().FillWidth(1.0f)
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 8.0f, 0.0f)
 						[
-							Button(LOCTEXT("Cancel", "취소 후 계속 재생"), Do(Owner, [](STwinDashboard& D) { D.CancelEvent(); }), false, EButton::Normal, 14.0f, FMargin(16.0f, 9.0f))
+							Button(LOCTEXT("Cancel", "취소"), Do(Owner, [](STwinDashboard& D) { D.CancelEvent(); }), false, EButton::Normal, 14.0f, FMargin(16.0f, 9.0f))
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
-							Button(LOCTEXT("Request", "대응안 계산 요청"), Do(Owner, [](STwinDashboard& D) { D.RequestOrder(); }),
+							Button(LOCTEXT("Request", "계산 요청"), Do(Owner, [](STwinDashboard& D) { D.RequestOrder(); }),
 								false, EButton::Primary, 14.0f, FMargin(18.0f, 9.0f))
 						]
 					],

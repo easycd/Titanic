@@ -39,28 +39,19 @@ inline TAttribute<EVisibility> ShowIf(const FOwner& Owner, TFunction<bool(const 
 	});
 }
 
-inline FSlateFontInfo TitleFont(float Px)
+// 패널 제목
+inline TSharedRef<SWidget> Title(const TAttribute<FText>& Value, float Px = 14.0f)
 {
-	FSlateFontInfo F = Font(Px, true);
-	F.LetterSpacing = 100;
-	return F;
+	return Text(Value, Px, FSlateColor(FLinearColor::White), true);
 }
 
-// 패널 제목 줄. Number 는 지도·AMR·야적 현황 앞의 작은 번호, bAccent 면 강조색 제목
-inline TSharedRef<SWidget> Header(const FString& Number, const FText& Title, bool bAccent, const TAttribute<FText>& Meta, const TSharedPtr<SWidget>& Right = nullptr)
+// 패널 제목 줄. 왼쪽 제목, 오른쪽 덧붙임 글과 위젯
+inline TSharedRef<SWidget> Header(const TAttribute<FText>& Name, const TAttribute<FText>& Meta, const TSharedPtr<SWidget>& Right = nullptr)
 {
-	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
-	if (!Number.IsEmpty())
-	{
-		Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)[Text(Number, 11.0f, Sub(), true)];
-	}
-	Row->AddSlot().AutoWidth().VAlign(VAlign_Center)
-		[
-			SNew(STextBlock).Text(Title).Font(bAccent ? TitleFont(15.0f) : Font(14.5f, true)).ColorAndOpacity(bAccent ? Accent() : Ink())
-			.ShadowOffset(FVector2D(0.0, 1.0)).ShadowColorAndOpacity(Black(0.9f))
-		];
-	Row->AddSlot().FillWidth(1.0f);
-	Row->AddSlot().AutoWidth().VAlign(VAlign_Center)[Text(Meta, 12.0f, FSlateColor(Sub()))];
+	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Title(Name)]
+		+ SHorizontalBox::Slot().FillWidth(1.0f)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Text(Meta, 12.0f, FSlateColor(Sub()))];
 	if (Right.IsValid())
 	{
 		Row->AddSlot().AutoWidth().VAlign(VAlign_Center)[Right.ToSharedRef()];
@@ -84,7 +75,7 @@ inline const TCHAR* EventName(EDashEvent Kind)
 	switch (Kind)
 	{
 	case EDashEvent::ZoneClosed: return TEXT("야적장 사용 불가");
-	case EDashEvent::AmrFault: return TEXT("AMR 이상");
+	case EDashEvent::AmrFault: return TEXT("AMR 고장");
 	default: return TEXT("출고 지연");
 	}
 }

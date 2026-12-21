@@ -1,4 +1,4 @@
-// 대시보드 화면 전체. 위쪽 줄과 상태 막대는 늘 있고, 패널과 입력 창은 화면 상태에 따라 바뀐다.
+// 대시보드 화면 전체. 위쪽 줄은 늘 있고, 패널과 입력 창은 화면 상태에 따라 바뀐다.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -89,7 +89,6 @@ public:
 
 private:
 	TSharedRef<SWidget> BuildTopBar();
-	TSharedRef<SWidget> BuildStatusBar();
 	TSharedRef<SWidget> BuildTimeline();
 	TSharedRef<SWidget> BuildEdges();
 	TSharedRef<SWidget> BuildPlayPanels();
