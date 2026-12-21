@@ -35,7 +35,8 @@ FString OrderUtf8(const std::string& Text)
 }
 
 // 가짜 응답의 어림값에 쓰는 평균 (가정)
-constexpr double OrderMoveS = 360.0;                            // 재배치 한 대에 로봇이 쓰는 시간 (출발부터 대기 자리까지)
+constexpr double OrderMoveS = 480.0;                            // 재배치 한 대에 로봇이 쓰는 시간 (출발부터 대기 자리까지, 열을 기다린 시간 포함. 전용 10조가 6시간에 460대를 옮겼다)
+constexpr double OrderMoveSpare = 1.15;                         // 전용 조를 정할 때 두는 여유
 constexpr double OrderLoadS = 420.0;                            // 선적 한 대에 로봇이 쓰는 시간
 constexpr double OrderMoveM = 180.0;                            // 재배치 한 대의 이동 거리
 
@@ -460,37 +461,133 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 		{
 			return To;
 		}
+		// 열마다 기본 채움 차례(안쪽부터)로 모은 뒤 열을 돌아가며 한 칸씩 준다. 잇따른 재배치가 같은 열에 몰리면 앞 로봇이 나올 때까지 기다린다
+		TArray<TArray<int32>> ByColumn;
+		TMap<FString, int32> ColumnOf;
+		int32 Found = 0;
 		for (const int Slot : Flow.FillOrder())
 		{
-			if (To.Num() >= Need)
+			if (Found >= Need * 4)
 			{
 				break;
 			}
 			const Twin::FYardSlot& S = Slots[static_cast<size_t>(Slot)];
 			if (S.Lot == Lot && !ClosedSet.Contains(Slot) && !Used.Contains(Slot) && S.Vehicle < 0 && Flow.CanPark(Slot))
 			{
-				Used.Add(Slot);
-				To.Add(Slot);
+				const FString Key = FString::Printf(TEXT("%s-%d"), *OrderUtf8(S.Zone), S.Column);
+				int32* Index = ColumnOf.Find(Key);
+				if (!Index)
+				{
+					Index = &ColumnOf.Add(Key, ByColumn.AddDefaulted());
+				}
+				ByColumn[*Index].Add(Slot);
+				++Found;
+			}
+		}
+		for (int32 Round = 0; To.Num() < Need; ++Round)
+		{
+			bool bAny = false;
+			for (int32 C = 0; C < ByColumn.Num() && To.Num() < Need; ++C)
+			{
+				if (ByColumn[C].IsValidIndex(Round))
+				{
+					Used.Add(ByColumn[C][Round]);
+					To.Add(ByColumn[C][Round]);
+					bAny = true;
+				}
+			}
+			if (!bAny)
+			{
+				break;
 			}
 		}
 		return To;
+	};
+	// 옮길 칸을 옮길 차례로 늘어놓는다. 앞을 막은 차를 덜 막힌 쪽 통로부터 먼저 넣고, Budget 대를 넘는 차는 뺀다 (앞이 막힌 차는 꺼낼 수 없다)
+	const auto Ordered = [&](const TArray<int32>& Targets, int32 Budget, TSet<int32>& In)
+	{
+		TArray<int32> List;
+		for (const int32 Slot : Targets)
+		{
+			if (In.Contains(Slot) || !Flow.IsReady())
+			{
+				continue;
+			}
+			TArray<int32> Best;
+			bool bFound = false;
+			for (int32 Side = 0; Side < 2; ++Side)
+			{
+				std::vector<int> Front;
+				if (!Flow.FrontSlots(Slot, Side == 0, Front))
+				{
+					continue;
+				}
+				TArray<int32> Need;
+				for (const int F : Front)
+				{
+					if (Slots[static_cast<size_t>(F)].Vehicle >= 0 && !In.Contains(F))
+					{
+						Need.Add(F);
+					}
+				}
+				if (!bFound || Need.Num() < Best.Num())
+				{
+					Best = MoveTemp(Need);
+					bFound = true;
+				}
+			}
+			if (!bFound || List.Num() + Best.Num() + 1 > Budget)
+			{
+				continue;
+			}
+			for (const int32 F : Best)
+			{
+				In.Add(F);
+				List.Add(F);
+			}
+			In.Add(Slot);
+			List.Add(Slot);
+		}
+		return List;
 	};
 
 	// 어림값
 	const FString Hub = Closed.IsEmpty() ? TEXT("B") : (Slots[static_cast<size_t>(Closed[0])].Lot == "C" ? TEXT("C") : TEXT("B"));
 	int32 Pairs = FMath::Max(1, Flow.IsReady() ? OrderHubPairs(Flow, Hub) : 1);
 	// 막힌 칸의 차는 사용 불가가 시작되면(start_s) 꺼내지 못한다. 그 전에 옮길 수 있는 만큼만 넣는다 (먼저 실을 차부터)
+	// 재배치 전용 조: 사용 불가가 시작되기 전에 다 옮길 만큼(여유 15%), 선적 조(주차 조를 뺀 조)의 3분의 2까지
+	int32 Dedicated[DashLevels] = {};
+	int32 Stuck[DashLevels] = {};                          // 막힌 칸에 남는 다음 배의 차
 	if (Event.Kind == EDashEvent::ZoneClosed)
 	{
 		const double Lead = FMath::Max(0.0, Event.StartS - T);
-		const int32 Budget = FMath::FloorToInt32(Lead * FMath::Max(1, Pairs / 2) / OrderMoveS);   // 선적·재배치를 맡는 조는 그 구역 조의 절반쯤
+		const int32 HubIndex = Flow.IsReady() ? Flow.HubIndex(TCHAR_TO_UTF8(*Hub)) : -1;
+		const int32 MostDedicated = HubIndex >= 0 ? FMath::Max(2, (Flow.HubPairs(HubIndex) - Flow.HubParkPairs(HubIndex)) * 2 / 3) : 2;
+		const TArray<int32> NextShip = Pick[1];
+		const TArray<int32> Others = Pick[3].Num() > Parked.Num() ? TArray<int32>(Pick[3].GetData() + Parked.Num(), Pick[3].Num() - Parked.Num()) : TArray<int32>();
 		for (int32 L = 1; L < DashLevels; ++L)
 		{
-			const int32 InClosed = L == 3 ? Parked.Num() : Pick[L].Num();       // 3단계는 앞쪽이 막힌 칸의 차, 뒤쪽이 다른 구역의 차
-			const int32 Keep = FMath::Min(InClosed, Budget);
-			Pick[L].RemoveAt(Keep, InClosed - Keep);
+			const TArray<int32>& Targets = L == 1 ? NextShip : Parked;
+			TSet<int32> All;
+			const int32 Want = Ordered(Targets, MAX_int32, All).Num();          // 막은 차까지 넣은 대수
+			Dedicated[L] = Lead > 0.0 && Want > 0 ? FMath::Clamp(FMath::CeilToInt32(Want * OrderMoveS * OrderMoveSpare / Lead), 2, MostDedicated) : 0;
+			const int32 Budget = FMath::FloorToInt32(Lead * Dedicated[L] / OrderMoveS);
+			TSet<int32> In;
+			Pick[L] = Ordered(Targets, Budget, In);
+			for (const int32 Slot : NextShip)
+			{
+				Stuck[L] += In.Contains(Slot) ? 0 : 1;
+			}
+			if (L == 3 && !Others.IsEmpty())
+			{
+				// 다른 구역의 차는 시간 제한이 없다. 전용 조가 없으면 두 조를 둔다
+				Pick[L].Append(Ordered(Others, MAX_int32, In));
+				Dedicated[L] = FMath::Max(Dedicated[L], 2);
+			}
+			UE_LOG(LogTitanic, Display, TEXT("가짜 응답 %s: 사용 불가 %.0f분 전, 옮길 차 %d대(앞을 막은 차 포함) 가운데 전용 %d조로 그 전에 옮길 수 있는 %d대까지, 막힌 칸에 남는 다음 배의 차 %d대"),
+				LevelCode(L), Lead / 60.0, Want, Dedicated[L], FMath::Min(Want, Budget), Stuck[L]);
 		}
-		UE_LOG(LogTitanic, Display, TEXT("가짜 응답: 사용 불가 %.0f분 전, 막힌 칸의 차 %d대 가운데 그 전에 옮길 수 있는 %d대까지 넣습니다."), Lead / 60.0, Parked.Num(), FMath::Min(Parked.Num(), Budget));
+		Stuck[0] = NextShip.Num();
 	}
 	const int32 FirstIndex = Flow.IsReady() && !FirstShip.IsEmpty() ? Flow.LoadShipIndex(TCHAR_TO_UTF8(*FirstShip)) : -1;
 	const int32 Capacity = First >= 0 ? Sailing.Ships()[static_cast<size_t>(First)].Capacity : 0;
@@ -559,11 +656,52 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 				Assign.Slot = OrderUtf8(Slots[static_cast<size_t>(To[Next++])].Id);
 			}
 		}
+		if (L > 0 && Dedicated[L] > 0 && !Job.Moves.IsEmpty())
+		{
+			FDashRobots& R = Job.Robots.AddDefaulted_GetRef();
+			R.Hub = Hub;
+			R.Relocate = Dedicated[L];
+			// 전용 조만큼 선적 조가 줄므로 주차 조를 두 조 줄여 메운다 (전용 15조만 두면 S1 이 47분 늦고, 주차를 15조에서 13조로 줄이면 정시였다)
+			const int32 HubIndex = Flow.HubIndex(TCHAR_TO_UTF8(*Hub));
+			if (HubIndex >= 0 && Flow.HubParkPairs(HubIndex) > 4)
+			{
+				R.Park = Flow.HubParkPairs(HubIndex) - 2;
+			}
+		}
+		if (L > 0 && Event.Kind != EDashEvent::ZoneClosed && Flow.IsReady())
+		{
+			// AMR 고장과 출고 지연은 차를 옮기지 않고 주차 조를 줄여 선적 조를 늘린다.
+			// 고장: 그 인계 구역에서 고장 난 조 수 × 단계만큼, 지연: 단계 + 1 조만큼. 기본 주차 조의 절반 아래로는 줄이지 않는다
+			for (int32 H = 0; H < Flow.NumHubs(); ++H)
+			{
+				const FString Id = OrderUtf8(Flow.HubId(H));
+				int32 Cut = L + 1;
+				if (Event.Kind == EDashEvent::AmrFault)
+				{
+					Cut = 0;
+					for (const FString& Amr : Event.Amrs)
+					{
+						Cut += Amr.StartsWith(TEXT("AMR-") + Id) ? L : 0;
+					}
+				}
+				const int32 Default = Flow.HubParkPairs(H);
+				const int32 Park = FMath::Max(FMath::Max(1, Default / 2), Default - Cut);
+				if (Park < Default)
+				{
+					FDashRobots& R = Job.Robots.AddDefaulted_GetRef();
+					R.Hub = Id;
+					R.Park = Park;
+				}
+			}
+		}
 		FDashSummary& S = Job.Summary;
 		S.Moved = Job.Moves.Num() + Job.Assignments.Num();
 		const double Cover = Affected > 0 ? FMath::Min(1.0, static_cast<double>(S.Moved) / Affected) : 0.0;
 		const double Bonus = L == 3 ? (Pick[3].Num() - Pick[2].Num()) * 0.4 * OrderMoveS / Pairs : 0.0;     // 앞이 막힌 차를 미리 옮겨 줄어드는 시간
-		S.LoadTimeS = FMath::RoundToDouble(BaseLoad + Extra * (1.0 - Cover) - Bonus + S.Moved * OrderMoveS / Pairs * 0.15);
+		// 전용 조가 옮기면 선적 조의 시간을 쓰지 않는다
+		// 주차 조를 줄여 선적 조를 늘리면 늘어난 시간의 대부분을 되찾는다 (고장 58분 지연이 정시로, 지연 31분 지연이 정시로 줄었다)
+		const double Relief = Event.Kind != EDashEvent::ZoneClosed && !Job.Robots.IsEmpty() ? 0.2 : 1.0;
+		S.LoadTimeS = FMath::RoundToDouble(BaseLoad + Extra * Relief * (1.0 - Cover) - Bonus + (Job.Robots.IsEmpty() ? S.Moved * OrderMoveS / Pairs * 0.15 : 0.0));
 		// 옮겨 세움과 순서 위반은 지금부터 늘어날 수 (실제값도 적용한 때부터 잰다)
 		S.Relocations = FMath::Max(0, FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.8) - (L == 3 ? (Pick[3].Num() - Pick[2].Num()) / 2 : 0));
 		S.OutOfOrder = FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.02);
@@ -582,7 +720,9 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 			FDashShipEta& Eta = S.Ships.AddDefaulted_GetRef();
 			Eta.Ship = OrderUtf8(Plan.Ship);
 			Eta.PlannedS = Plan.Departure;
-			const double Late = I == First ? FMath::Max(0.0, T + S.LoadTimeS - Plan.Departure) : 0.0;
+			// 끝까지(또는 출항 뒤까지) 막힌 칸에 그 배의 차가 남으면 다 싣지 못한다. Unreal 은 출항 6시간 뒤까지 기다렸다가 잰다
+			const bool bStuck = I == First && Event.Kind == EDashEvent::ZoneClosed && Stuck[L] > 0 && (Event.DurationS < 0.0 || Event.StartS + Event.DurationS > Plan.Departure);
+			const double Late = I != First ? 0.0 : bStuck ? 6.0 * 3600.0 : FMath::Max(0.0, T + S.LoadTimeS - Plan.Departure);
 			Eta.ExpectedS = Plan.Departure + FMath::RoundToDouble(Late);
 			Eta.bOnTime = Late <= 0.0;
 		}
@@ -876,6 +1016,23 @@ void FDashClient::Parse(const FString& Body)
 					A->TryGetNumberField(TEXT("seq"), Seq);
 					Assign.Seq = static_cast<int64>(Seq);
 					A->TryGetStringField(TEXT("slot"), Assign.Slot);
+				}
+			}
+			// 로봇 배분 (선택): {"B": {"park": 8, "relocate": 4}, ...}
+			const TSharedPtr<FJsonObject>* Robots = nullptr;
+			if (J->TryGetObjectField(TEXT("robots"), Robots) && Robots->IsValid())
+			{
+				Job.Robots.Reset();
+				for (const TPair<FString, TSharedPtr<FJsonValue>>& It : (*Robots)->Values)
+				{
+					const TSharedPtr<FJsonObject>* Hub = nullptr;
+					if (It.Value.IsValid() && It.Value->TryGetObject(Hub) && Hub->IsValid())
+					{
+						FDashRobots& R = Job.Robots.AddDefaulted_GetRef();
+						R.Hub = It.Key;
+						R.Park = FMath::RoundToInt32(Maybe(*Hub, TEXT("park")));
+						R.Relocate = FMath::Max(0, static_cast<int32>(Number(*Hub, TEXT("relocate"))));
+					}
 				}
 			}
 		}

@@ -243,6 +243,24 @@ FAutoConsoleCommandWithWorldAndArgs GCmdYard(
 		WithFactory(World, [Seconds, Back](ATwinFactory& F) { F.CheckYard(Seconds, Back); });
 	}));
 
+FAutoConsoleCommandWithWorldAndArgs GCmdRobots(
+	TEXT("Titanic.Robots"), TEXT("로봇 배분. <인계 구역 B|C> <주차 조 수, 음수면 기본 규칙> [재배치 전용 조 수=0] | off"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		WithFactory(World, [&Args](ATwinFactory& F)
+		{
+			if (Args.Num() >= 2)
+			{
+				F.SetRobotSplit(Args[0].ToUpper(), FCString::Atoi(*Args[1]), Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 0);
+			}
+			else
+			{
+				F.ClearRobotSplit();
+				UE_LOG(LogTitanic, Display, TEXT("로봇 배분을 기본 규칙으로 돌렸습니다."));
+			}
+		});
+	}));
+
 FAutoConsoleCommandWithWorldAndArgs GCmdShips(
 	TEXT("Titanic.Ships"), TEXT("운항 계획의 배마다 선적 시작·출항 시각과 선적 줄에 넣은 대수, 실린 대수, 마지막으로 실린 시각을 알린다"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)

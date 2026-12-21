@@ -40,7 +40,8 @@
       "assignments": [],
       "moves": [
         {"order": 1, "vin": "KMHKM81A2TU001520", "from_slot": "A4-012-3", "to_slot": "A5-031-1"}
-      ]
+      ],
+      "robots": {"B": {"relocate": 4}}
     },
     {
       "job_id": "6f1c2a9e-0000-4000-8000-000000000004",
@@ -61,7 +62,8 @@
       "moves": [
         {"order": 1, "vin": "KMHKM81A2TU001520", "from_slot": "A4-012-3", "to_slot": "A5-031-1"},
         {"order": 2, "vin": "KMTGV9EA0TU002304", "from_slot": "A4-012-4", "to_slot": "A5-031-2"}
-      ]
+      ],
+      "robots": {"B": {"park": 8, "relocate": 6}, "C": {"park": 8}}
     },
     {
       "job_id": "6f1c2a9e-0000-4000-8000-000000000005",

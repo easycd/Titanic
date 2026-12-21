@@ -220,6 +220,7 @@ void STwinDashboard::FinishRun(bool bPartial)
 		Run->bDone = true;
 		Run->bPartial = bPartial;
 	}
+	F->ClearRobotSplit();                                   // 대응안의 로봇 배분은 측정이 끝날 때까지다
 	if (Run->Save == EDashSave::None)
 	{
 		DashResult::Send(Run.ToSharedRef());

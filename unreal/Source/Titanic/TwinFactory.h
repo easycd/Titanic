@@ -169,6 +169,10 @@ public:
 	void SetAmrDown(const TArray<int32>& Pairs, double From, double Until); // 고장 난 로봇 조. 인계 구역마다 한 조는 남긴다
 	bool DelaySource(int32 Source, int32 Count, double DelayS, double From); // From 뒤 그 공장에서 나오는 첫 Count 대가 DelayS 초 늦게 나온다. EV 공장(0)은 안 된다
 	int32 QueueRelocations(const std::vector<Twin::FYardRelocation>& List);
+	// 로봇 배분 (대응안). 그 인계 구역(B, C)에서 선적하는 동안 주차를 맡는 조 수(음수면 기본 규칙)와 재배치 전용 조 수. 모르는 구역이면 false
+	bool SetRobotSplit(const FString& Hub, int32 Park, int32 Reloc);
+	void HoldSlots(const TArray<int32>& Slots);            // 곧 사용 불가가 될 칸에 새 차를 세우지 않는다 (대응안을 적용했을 때)
+	void ClearRobotSplit();                                // 기본 규칙으로 (측정이 끝났을 때)
 	// 아직 공장을 나오지 않은 차가 설 칸 (VIN → 칸 번호). 받아들인 수를 돌려준다
 	int32 AddSlotOverrides(const TMap<FString, int32>& ByVin);
 	int32 GetOverrideMisses() const { return OverrideMisses; }      // 정해 준 칸에 세울 수 없어 기본 규칙으로 넘긴 차
@@ -341,6 +345,10 @@ private:
 		virtual int ChooseSlot(const Twin::FParkingRequest& Request, const Twin::FYardFlow& Yard) override;
 	};
 	void AddOps(const FOps& Op);
+	// 운영 일을 적용하는 시각. 예약한 일을 돌리는 중(RunOps)이면 그 일의 시각, 아니면 지금
+	double OpsTime() const { return OpsNow >= 0.0 ? OpsNow : SimTime; }
+	void SyncForOps() { if (OpsNow < 0.0) { UpdateVehicleLog(); } }   // 바로 적용할 때만 기록을 지금까지 맞춘다. 예약한 일은 기록을 쌓는 중에 돈다
+	double OpsNow = -1.0;
 	bool RunOps(double T);                                 // T 까지 할 운영 일. 한 일이 있으면 true
 	bool PumpRelocations(double T);
 	void ScheduleShips();

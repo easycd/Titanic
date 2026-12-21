@@ -657,6 +657,22 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 			]
 			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("Moved", "재배치 차량"), [Level](STwinDashboard& D) { return Num(D.GetOrder().Jobs[Level].Summary.Moved) + TEXT("대"); })]
 			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("AmrWork", "AMR 작업 시간"), [Level](STwinDashboard& D) { return Dur(D.GetOrder().Jobs[Level].Summary.AmrWorkS); })]
+			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("Robots", "로봇 배분"), [Level](STwinDashboard& D)
+			{
+				// 인계 구역마다 주차 조와 재배치 전용 조. 나머지는 선적. 대응안이 정하지 않았으면 기본
+				FString Out;
+				for (const FDashRobots& R : D.GetOrder().Jobs[Level].Robots)
+				{
+					if (R.Park < 0 && R.Relocate <= 0)
+					{
+						continue;
+					}
+					Out += (Out.IsEmpty() ? TEXT("") : TEXT(", ")) + R.Hub;
+					Out += R.Park >= 0 ? FString::Printf(TEXT(" 주차 %d"), R.Park) : FString();
+					Out += R.Relocate > 0 ? FString::Printf(TEXT(" 전용 %d"), R.Relocate) : FString();
+				}
+				return Out.IsEmpty() ? FString(TEXT("기본")) : Out;
+			})]
 			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("LoadTime", "선적 소요"), [Level](STwinDashboard& D) { return Dur(D.GetOrder().Jobs[Level].Summary.LoadTimeS); })]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 0.0f)[ShipRow(Owner, Level, 0)]
 			+ SVerticalBox::Slot().AutoHeight()[ShipRow(Owner, Level, 1)]
