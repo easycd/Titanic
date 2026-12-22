@@ -145,7 +145,7 @@ B1-073-4,S,-132.00,3,1
 ## 생산계획서와 시작 상태
 
 - 생산계획서 `unreal/Content/Data/sim/production_plan.csv` 의 제목은 `seq, factory, vin, model, color, region, ship, plan_off_s` 다. `plan_off_s` 는 그 차가 공장을 나올 계획 시각(초, t=0 부터)이고, 시뮬레이션 모드에서 EV 를 뺀 공장(F1~F5)의 차는 이 시각에 출구에 나온다. EV 공장은 조립 라인의 택트가 나오는 시각을 정하므로 `plan_off_s` 를 따르지 않는다. 같은 공장 안에서 앞 줄보다 이른 값은 앞 줄 시각으로 맞춘다. 열이 없으면 지금처럼 공장마다 택트 간격으로 나온다.
-- 요청 본문의 `seq` 는 생산계획서의 `seq` 이고 `next_seq` 는 공장마다 다음에 나올 줄 가운데 가장 작은 `seq` 다 (시뮬레이션 모드). 실시간 모드에는 계획서가 없어서 차의 일련번호를 대신 쓴다.
+- 요청 본문의 `seq` 는 생산계획서의 `seq` 이고 `next_seq` 는 공장마다 다음에 나올 줄 가운데 가장 작은 `seq` 다 (시뮬레이션 모드). 실시간 모드에는 계획서가 없어서 `seq`와 `ship`을 채울 수 없으므로 계산 요청을 보내지 않는다.
 - 시작 상태: `unreal/Config/DefaultGame.ini` 의 `[/Script/Titanic.TwinDashboardSettings] StartState` 에 파일을 주면, 기록을 새로 시작할 때마다(처음 실행, 처음으로, 다시 실행) 그 파일의 차를 칸에 세워 둔 채 시작한다. 상대 경로는 `unreal/Content/Data` 기준이다. 콘솔에서는 `Titanic.StartState <경로>`(경로가 `Saved/` 로 시작하면 `unreal/Saved` 기준) 로 바꾸고 바로 처음부터 다시 시작한다. `Titanic.StartState off` 면 빈 야적장으로 시작한다. 파일이 없거나 읽지 못하면 빈 야적장으로 시작하고 로그에 남긴다.
 - 시작 상태 파일의 모양은 `POST /api/orders` 요청 본문의 `yard` 와 같다. 요청 본문 전체를 줘도 되고 `yard` 안의 내용만 줘도 된다. 읽는 칸:
 

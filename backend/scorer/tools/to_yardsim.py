@@ -94,6 +94,13 @@ def check(rows: list[dict], key: str, yard: M.Yard, where: str) -> None:
         seen.add(slot)
 
 
+def check_seq(rows: list[dict], where: str) -> None:
+    """Core 는 seq 로 차를 찾는다. vin 으로 seq 를 못 찾은 줄은 빈칸으로 쓰지 않고 막는다"""
+    for i, r in enumerate(rows):
+        if r.get("seq") is None:
+            raise ValueError(f"{where} {i + 2}번째 줄: vin {r.get('vin')!r} 의 seq 를 찾지 못함 (yard.vehicles 와 생산계획서에서)")
+
+
 def write_csv(path: Path, header: list[str], rows: list[dict]) -> None:
     with open(path, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=header, lineterminator="\n")
@@ -112,10 +119,12 @@ def export_level(req: dict, result: dict, out: Path, yard: M.Yard, plan) -> dict
     assign = [dict(vin=a.get("vin") or "", seq=a.get("seq") if a.get("seq") is not None else seqs.get(a.get("vin")), slot=a["slot"])
               for a in result.get("assignments", [])]
     check(assign, "slot", yard, "assignment.csv")
+    check_seq(assign, "assignment.csv")
     write_csv(out / "assignment.csv", ["vin", "seq", "slot"], assign)
     moves = [dict(order=m.get("order", i + 1), vin=m["vin"], seq=seqs.get(m["vin"]), from_slot=m["from_slot"], to_slot=m["to_slot"])
              for i, m in enumerate(sorted(result.get("moves", []), key=lambda m: m.get("order", 0)))]
     check(moves, "to_slot", yard, "moves.csv")
+    check_seq(moves, "moves.csv")
     for i, m in enumerate(moves):
         if m["from_slot"] not in yard.slot:
             raise ValueError(f"moves.csv {i + 2}번째 줄: 없는 칸 {m['from_slot']!r}")

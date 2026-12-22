@@ -550,8 +550,17 @@ void STwinDashboard::CancelEvent()
 	SetMode(EDashMode::Play);
 }
 
+bool STwinDashboard::CanSend() const
+{
+	return FDashClient::CanSend(Factory());
+}
+
 bool STwinDashboard::CanRequest() const
 {
+	if (!CanSend())
+	{
+		return false;
+	}
 	switch (Draft.Kind)
 	{
 	case EDashEvent::ZoneClosed: return Impact.Slots > 0;
@@ -570,7 +579,7 @@ void STwinDashboard::RequestOrder()
 	Impact = FDashClient::Impact(*F, Draft);
 	if (!CanRequest())
 	{
-		UE_LOG(LogTitanic, Warning, TEXT("보낼 수 없는 이벤트입니다. 대상을 확인하세요."));
+		UE_LOG(LogTitanic, Warning, TEXT("계산 요청을 보내지 않았습니다: %s"), CanSend() ? TEXT("대상을 확인하세요") : FDashClient::NoSend());
 		return;
 	}
 	bAllMoves = false;

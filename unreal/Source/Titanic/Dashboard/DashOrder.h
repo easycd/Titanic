@@ -123,6 +123,10 @@ public:
 	static TArray<int32> ClosedSlots(const ATwinFactory& Factory, const FDashEventInput& Event);
 	static FDashImpact Impact(const ATwinFactory& Factory, const FDashEventInput& Event);
 
+	// 실시간 모드의 차에는 생산계획서의 seq 와 배가 없어 계산할 수 없다
+	static bool CanSend(const ATwinFactory* Factory);
+	static const TCHAR* NoSend() { return TEXT("시뮬레이션 모드에서만 계산 가능"); }
+
 	// 요청을 보낸다. 서버 주소는 UTwinDashboardSettings::ServerUrl
 	void Submit(const ATwinFactory& Factory, const FDashEventInput& Event);
 	void Tick(double RealTime);                            // 결과 조회와 제한 시간
