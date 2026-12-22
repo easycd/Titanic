@@ -510,7 +510,7 @@ TSharedRef<SWidget> ShipRow(const FOwner& Owner, int32 Level, int32 Index)
 				Text(Of(Owner, [Eta](STwinDashboard& D)
 				{
 					const FDashShipEta* E = Eta(D);
-					return !E ? FString() : E->bOnTime ? FString(TEXT("정시")) : FString::Printf(TEXT("%s 지연"), *Dur(E->ExpectedS - E->PlannedS));
+					return !E ? FString() : E->bOnTime ? FString(TEXT("정시")) : FString::Printf(TEXT("%s 지연"), *Dur(FMath::Max(60.0, E->ExpectedS - E->PlannedS)));
 				}), 13.0f, TAttribute<FSlateColor>::CreateLambda([Owner, Eta]()
 				{
 					const FDash D = Owner.Pin();

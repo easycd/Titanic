@@ -230,7 +230,7 @@ TSharedRef<SWidget> LeftColumn(const FOwner& Owner)
 		]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumSlots", "주차면"), [](const FDashSnapshot& S) { return S.View.Slots; })]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumParked", "주차 차량"), [](const FDashSnapshot& S) { return S.View.Parked; })]
-		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumIncoming", "입고 예정"), [](const FDashSnapshot& S) { return S.View.Incoming; })]
+		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumIncoming", "입고 예정"), [](const FDashSnapshot& S) { return S.View.Incoming - S.View.Delayed; })]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumDelayed", "지연 차량 배정"), [](const FDashSnapshot& S) { return S.View.Delayed; })]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumEmpty", "빈칸"), [](const FDashSnapshot& S) { return S.View.Empty; })]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumReloc", "재배치 입고"), [](const FDashSnapshot& S)

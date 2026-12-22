@@ -257,7 +257,10 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 		// 로봇 배분. 측정이 끝날 때까지 쓴다 (STwinDashboard::FinishRun 이 기본 규칙으로 돌린다)
 		for (const FDashRobots& R : Job.Robots)
 		{
-			if (!Factory.SetRobotSplit(R.Hub, R.Park, R.Relocate))
+			// 앞 이벤트의 재배치가 남아 있으면 그 일을 하던 전용 조를 거두지 않는다
+			const int32 HubIndex = Flow.HubIndex(TCHAR_TO_UTF8(*R.Hub));
+			const int32 Relocate = Run.Carried > 0 && HubIndex >= 0 ? FMath::Max(R.Relocate, static_cast<int32>(Flow.HubRelocPairs(HubIndex))) : R.Relocate;
+			if (!Factory.SetRobotSplit(R.Hub, R.Park, Relocate))
 			{
 				++Run.Rejected;                                 // 모르는 인계 구역
 			}
@@ -342,7 +345,9 @@ void DashResult::Measure(const ATwinFactory& Factory, FDashRun& Run)
 	Run.ClosedSkipped = Flow.RelocSkipWhy(4) - Run.ClosedSkipped0;   // 막히기 전에 옮기지 못해 건너뛴 재배치 (blocked 에 들어 있다)
 	if (Run.ClosedSkipped > 0)
 	{
-		const FString Line = FString::Printf(TEXT("사용 불가가 시작된 %s 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (막힘에 넣음)."), *TimeOfDay(Run.EventStart), Run.ClosedSkipped);
+		const FString Line = Run.Order.Event.Kind == EDashEvent::ZoneClosed
+			? FString::Printf(TEXT("사용 불가가 시작된 %s 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (막힘에 넣음)."), *TimeOfDay(Run.EventStart), Run.ClosedSkipped)
+			: FString::Printf(TEXT("앞선 사용 불가 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (막힘에 넣음)."), Run.ClosedSkipped);
 		Run.Note = Run.Note.IsEmpty() ? Line : Run.Note + TEXT("\n") + Line;
 		UE_LOG(LogTitanic, Display, TEXT("%s"), *Line);
 	}
@@ -526,7 +531,7 @@ const FDashShipEta* FirstShip(const FDashRun& Run)
 
 FString OnTimeText(const FDashShipEta* E)
 {
-	return !E ? FString(TEXT("-")) : E->bOnTime ? FString(TEXT("정시")) : Span(E->ExpectedS - E->PlannedS) + TEXT(" 지연");
+	return !E ? FString(TEXT("-")) : E->bOnTime ? FString(TEXT("정시")) : Span(FMath::Max(60.0, E->ExpectedS - E->PlannedS)) + TEXT(" 지연");
 }
 
 // 단축 시간 옆의 값 하나: 이름, 34px 값, 미대응이나 전체와 견준 글

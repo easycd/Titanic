@@ -485,7 +485,7 @@ TSharedRef<SWidget> YardStatus(const FOwner& Owner)
 							}
 							if (X->Departure <= S.T)
 							{
-								return X->Left > 0 ? FString::Printf(TEXT("%s 지연 · %s대 남음"), *Duration(S.T - X->Departure), *Num(X->Left)) : FString(TEXT("출항 완료"));
+								return X->Left > 0 ? FString::Printf(TEXT("%s 지연 · %s대 남음"), *Duration(FMath::Max(60.0, S.T - X->Departure)), *Num(X->Left)) : FString(TEXT("출항 완료"));
 							}
 							// 가장 먼저 떠날 배는 남은 시간, 나머지는 출항 시각
 							const bool bNext = !S.Ships.ContainsByPredicate([&S, X](const FDashShip& O) { return O.Departure > S.T && O.Departure < X->Departure; });
@@ -637,7 +637,7 @@ TSharedRef<SWidget> EffectShip(const FOwner& Owner, int32 Index)
 		const FDashSummary* N = Predicted(Owner, true);
 		return N ? N->Ships.FindByPredicate([E](const FDashShipEta& O) { return O.Ship == E->Ship; }) : nullptr;
 	};
-	const auto State = [](const FDashShipEta* E) { return !E ? FString() : E->bOnTime ? FString(TEXT("정시")) : Duration(E->ExpectedS - E->PlannedS) + TEXT(" 지연"); };
+	const auto State = [](const FDashShipEta* E) { return !E ? FString() : E->bOnTime ? FString(TEXT("정시")) : Duration(FMath::Max(60.0, E->ExpectedS - E->PlannedS)) + TEXT(" 지연"); };
 	return SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 5.0f, 0.0f)[Text(ReadText([Eta]() { const FDashShipEta* E = Eta(false); return E ? E->Ship : FString(); }), 13.0f, FSlateColor(Ink()), true)]
 		+ SHorizontalBox::Slot().AutoWidth()
