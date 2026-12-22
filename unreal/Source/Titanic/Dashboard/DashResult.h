@@ -47,6 +47,7 @@ void Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Level, FDashRun
 bool Tick(const ATwinFactory& Factory, FDashRun& Run);
 // T 로 건너뛴다. 가는 길에 측정이 끝나면 거기서 멈추고 true
 bool Seek(ATwinFactory& Factory, FDashRun& Run, double T);
+double Deadline(const ATwinFactory& Factory, const FDashRun& Run);   // 재던 배의 출항이 지났으면 늦어도 측정을 끝내는 시각, 아니면 음수
 int32 NumMoved(const ATwinFactory& Factory, const FDashRun& Run);      // 적용한 뒤로 옮긴 차와 칸 배정대로 온 차
 void Measure(const ATwinFactory& Factory, FDashRun& Run);  // 지금까지로 실제값을 채운다
 // 실제값을 서버에 보낸다 (가짜 응답이었거나 끝까지 돌리지 않았으면 보내지 않는다)

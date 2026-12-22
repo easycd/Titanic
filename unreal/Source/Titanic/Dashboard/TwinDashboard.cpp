@@ -351,6 +351,23 @@ void STwinDashboard::SeekTo(double T)
 	}
 }
 
+double STwinDashboard::NextStop() const
+{
+	const ATwinFactory* F = Factory();
+	if (!F)
+	{
+		return -1.0;
+	}
+	const double T = F->GetSimTime();
+	const double End = DashResult::Deadline(*F, *Run);
+	if (End > T)
+	{
+		return End;                                         // 잴 배의 출항이 지났는데 아직 다 싣지 못했다. 다 싣는 때에 멈춘다 (Seek)
+	}
+	const int32 Next = F->GetSailingPlan().Next(T);
+	return Next >= 0 ? F->GetSailingPlan().Ships()[static_cast<size_t>(Next)].Departure : -1.0;
+}
+
 bool STwinDashboard::CanDrive() const
 {
 	const EDashMode M = Mode == EDashMode::Map ? BeforeMap : Mode;
@@ -957,7 +974,7 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 		{
 			const TSharedPtr<STwinDashboard> D = Self();
 			const ATwinFactory* F = D.IsValid() ? D->Factory() : nullptr;
-			return F && D->CanDrive() && (Kind != EIcon::End || F->GetSailingPlan().Next(F->GetSimTime()) >= 0);
+			return F && D->CanDrive() && (Kind != EIcon::End || D->NextStop() >= 0.0);
 		}));
 		return Made;
 	};
@@ -1047,11 +1064,10 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 						Drive(EIcon::End, [Self](ATwinFactory& F)
 						{
 							const TSharedPtr<STwinDashboard> D = Self();
-							const Twin::FSailingPlan& Plan = F.GetSailingPlan();
-							const int32 Next = Plan.Next(F.GetSimTime());
-							if (D.IsValid() && Next >= 0)
+							const double Stop = D.IsValid() ? D->NextStop() : -1.0;
+							if (Stop >= 0.0)
 							{
-								D->SeekTo(Plan.Ships()[static_cast<size_t>(Next)].Departure);
+								D->SeekTo(Stop);
 							}
 						})
 					]

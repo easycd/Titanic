@@ -57,6 +57,7 @@ public:
 	bool CanDrive() const;
 	bool BeginDrive();                                     // 바꿀 수 있으면 true. 결과 요약은 닫는다
 	void SeekTo(double T);                                 // 뒤로 가면 그때까지 적용한 대응안을 다시 적용한다
+	double NextStop() const;                               // 끝으로 단추가 갈 시각: 다음 출항. 재던 배가 출항 시각을 넘겼으면 측정이 끝나는 때. 없으면 음수
 
 	// 공장 좌표 (m) 의 점을 이 위젯 안의 위치로. 카메라 뒤면 false
 	bool Project(const FVector& World, const FGeometry& Geometry, FVector2f& Out) const;

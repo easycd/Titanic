@@ -362,6 +362,16 @@ bool DashResult::Tick(const ATwinFactory& Factory, FDashRun& Run)
 	return false;
 }
 
+double DashResult::Deadline(const ATwinFactory& Factory, const FDashRun& Run)
+{
+	if (!Run.bActive || Run.bDone || Run.Ship < 0)
+	{
+		return -1.0;
+	}
+	const double Departure = Factory.GetSailingPlan().Ships()[static_cast<size_t>(Run.Ship)].Departure;
+	return Factory.GetSimTime() >= Departure ? Departure + Overtime : -1.0;
+}
+
 bool DashResult::Seek(ATwinFactory& Factory, FDashRun& Run, double T)
 {
 	if (Run.bActive && !Run.bDone && Run.Ship >= 0)
