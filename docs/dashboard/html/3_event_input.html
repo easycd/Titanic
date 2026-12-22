@@ -1,0 +1,104 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:P;src:url(Pretendard-Regular.otf);font-weight:400}
+@font-face{font-family:P;src:url(Pretendard-Medium.otf);font-weight:500}
+@font-face{font-family:P;src:url(Pretendard-SemiBold.otf);font-weight:600}
+@font-face{font-family:P;src:url(Pretendard-Bold.otf);font-weight:700}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1920px;height:1080px;background:#000 url(bg.png) center/cover no-repeat;color:#E6EBF2;font-family:P,sans-serif;font-size:14px;
+ overflow:hidden;font-feature-settings:"tnum";text-shadow:0 1px 3px rgba(0,0,0,.9);position:relative}
+body:before{content:"";position:absolute;inset:0;background:
+ linear-gradient(90deg,rgba(0,0,0,.84),rgba(0,0,0,0) 36%,rgba(0,0,0,0) 74%,rgba(0,0,0,.72)),
+ linear-gradient(180deg,rgba(0,0,0,.62),rgba(0,0,0,0) 13%,rgba(0,0,0,0) 66%,rgba(0,0,0,.86))}
+.abs{position:absolute;z-index:2}
+.mut{color:#B9C0CA}
+.h{font-size:14px;font-weight:600;color:#fff}
+.hr{border-top:1px solid rgba(255,255,255,.2)}
+.top{position:absolute;z-index:2;left:0;right:0;top:0;height:52px;display:flex;align-items:center;gap:18px;padding:0 20px;border-bottom:1px solid rgba(255,255,255,.22)}
+.bt{height:28px;padding:0 11px;border:1px solid rgba(255,255,255,.4);border-radius:2px;font-size:12.5px;display:flex;align-items:center;justify-content:center;white-space:nowrap}
+.bt.on{border-color:#FFB300;background:rgba(255,179,0,.25)}
+.grp{display:flex;gap:4px;align-items:center}
+.key{font-size:10.5px;font-weight:600;padding:1px 5px;border:1px solid rgba(255,255,255,.4);border-radius:2px;margin-left:7px;color:#cfd5dd}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
+.sw{display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
+.tag{position:absolute;z-index:2;transform:translate(-50%,-100%);font-size:13.5px;font-weight:600;padding:2px 4px;border-bottom:2px solid #FFB300;white-space:nowrap}
+.tag:after{content:"";position:absolute;left:50%;top:100%;width:2px;height:26px;background:#FFB300;margin-top:2px}
+.tag.red{border-color:#EF5350;color:#ffd0ce}.tag.red:after{background:#EF5350}
+.kv{display:flex;justify-content:space-between;padding:7px 0;font-size:13px}
+.bar{height:8px;background:rgba(255,255,255,.2)}
+</style></head><body><div class="top">
+ <div style="font-size:15.5px;font-weight:700;color:#fff">야적장 주차 최적화 시뮬레이션</div>
+ <div class="mut" style="font-size:12.5px">SC-03 복합 이벤트</div>
+ <div style="font-size:19px;font-weight:700;margin-left:6px">D+1 14:32:10</div>
+ <div class="grp">
+  <span class="bt" style="width:32px;padding:0"><i style="width:2px;height:10px;background:#fff"></i><i style="border:5px solid transparent;border-right:7px solid #fff;margin-left:-3px"></i></span>
+  <span class="bt on" style="width:32px;padding:0"><i style="border:6px solid transparent;border-left:9px solid #fff;margin-right:-5px"></i></span>
+  <span class="bt" style="width:32px;padding:0"><i style="border:5px solid transparent;border-left:7px solid #fff;margin-right:-3px"></i><i style="width:2px;height:10px;background:#fff"></i></span>
+ </div>
+ <div class="grp"><span class="bt">1×</span><span class="bt">4×</span><span class="bt on">16×</span><span class="bt">60×</span></div>
+ <div style="flex:1;position:relative;height:30px">
+  <div style="position:absolute;left:0;right:0;top:11px;height:3px;background:rgba(255,255,255,.28)"></div>
+  <div style="position:absolute;left:0;width:53%;top:11px;height:3px;background:#FFB300"></div><i style="position:absolute;top:4px;left:17%;width:2px;height:16px;background:#EF5350"></i><i style="position:absolute;top:4px;left:41%;width:2px;height:16px;background:#DB7A26"></i><i style="position:absolute;top:4px;left:44%;width:2px;height:16px;background:#EF5350"></i>
+  <div style="position:absolute;left:53%;top:6px;width:13px;height:13px;margin-left:-6px;border-radius:50%;background:#fff"></div><span style="position:absolute;top:22px;left:0.0%;transform:translateX(-50%);font-size:10px;color:#9aa3af">06:00</span><span style="position:absolute;top:22px;left:12.5%;transform:translateX(-50%);font-size:10px;color:#9aa3af">08:00</span><span style="position:absolute;top:22px;left:25.0%;transform:translateX(-50%);font-size:10px;color:#9aa3af">10:00</span><span style="position:absolute;top:22px;left:37.5%;transform:translateX(-50%);font-size:10px;color:#9aa3af">12:00</span><span style="position:absolute;top:22px;left:50.0%;transform:translateX(-50%);font-size:10px;color:#9aa3af">14:00</span><span style="position:absolute;top:22px;left:62.5%;transform:translateX(-50%);font-size:10px;color:#9aa3af">16:00</span><span style="position:absolute;top:22px;left:75.0%;transform:translateX(-50%);font-size:10px;color:#9aa3af">18:00</span><span style="position:absolute;top:22px;left:87.5%;transform:translateX(-50%);font-size:10px;color:#9aa3af">20:00</span><span style="position:absolute;top:22px;left:100.0%;transform:translateX(-50%);font-size:10px;color:#9aa3af">22:00</span>
+ </div>
+ <div class="grp"><span class="mut" style="font-size:12px;margin-right:4px">카메라</span><span class="bt">공장 내부</span><span class="bt">완성차 출구</span><span class="bt on">야적장</span><span class="bt">선적부두</span></div>
+ <span class="bt">디지털 전환</span><span class="bt">패널 숨기기<span class="key">Tab</span></span>
+</div><div class="abs" style="inset:0;top:53px;background:rgba(0,0,0,.5);z-index:1"></div><div style="position:absolute;z-index:3;background:rgba(8,10,14,.9);left:330px;top:150px;width:1260px;padding:30px 36px 32px">
+ <div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:21px;font-weight:700;color:#fff">이벤트 입력</span><span class="mut" style="font-size:13px">기준 시각 <b style="color:#E6EBF2">D+1 14:32:10</b></span></div>
+ <div style="display:flex;gap:48px">
+  <div style="flex:1">
+   <div style="font-size:12.5px;color:#B9C0CA;margin:26px 0 9px">종류</div><div style="display:flex;gap:6px"><span class="bt on" style="height:34px;padding:0 15px;font-size:13.5px;">야적장 사용 불가</span><span class="bt" style="height:34px;padding:0 15px;font-size:13.5px;">AMR 고장</span><span class="bt" style="height:34px;padding:0 15px;font-size:13.5px;">출고 지연</span></div>
+   <div style="font-size:12.5px;color:#B9C0CA;margin:26px 0 9px">대상</div><div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px"><span class="bt" style="height:30px;font-size:13px;">A1</span><span class="bt" style="height:30px;font-size:13px;">A2</span><span class="bt" style="height:30px;font-size:13px;">A3</span><span class="bt on" style="height:30px;font-size:13px;font-weight:700">A4</span><span class="bt" style="height:30px;font-size:13px;">A5</span><span class="bt" style="height:30px;font-size:13px;">A6</span><span class="bt" style="height:30px;font-size:13px;">B1</span><span class="bt" style="height:30px;font-size:13px;">B2</span><span class="bt" style="height:30px;font-size:13px;">B3</span><span class="bt" style="height:30px;font-size:13px;">B4</span><span class="bt" style="height:30px;font-size:13px;">B5</span><span class="bt" style="height:30px;font-size:13px;">B6</span><span class="bt" style="height:30px;font-size:13px;">C1</span><span class="bt" style="height:30px;font-size:13px;">C2</span><span class="bt" style="height:30px;font-size:13px;">C3</span><span class="bt" style="height:30px;font-size:13px;">C4</span><span class="bt" style="height:30px;font-size:13px;">C5</span><span class="bt" style="height:30px;font-size:13px;">C6</span></div>
+   <div style="font-size:12.5px;color:#B9C0CA;margin:26px 0 9px">범위</div><div style="display:flex;align-items:center;gap:28px"><div style="flex:1;height:3px;background:rgba(255,255,255,.28);position:relative"><i style="position:absolute;left:0;top:0;height:3px;width:100%;background:#FFB300"></i><i style="position:absolute;left:100%;top:-6px;width:15px;height:15px;margin-left:-7px;border-radius:50%;background:#fff"></i></div><b style="font-size:17px;width:150px;text-align:right">구역 전체 359면</b></div>
+   <div style="font-size:12.5px;color:#B9C0CA;margin:26px 0 9px">기간</div><div style="display:flex;align-items:center;gap:28px;margin-bottom:16px"><span style="font-size:13.5px">시작 <b>14:32</b></span><div style="flex:1;height:3px;background:rgba(255,255,255,.28);position:relative"><i style="position:absolute;left:0;top:0;height:3px;width:40%;background:#FFB300"></i><i style="position:absolute;left:40%;top:-6px;width:15px;height:15px;margin-left:-7px;border-radius:50%;background:#fff"></i></div><b style="font-size:17px;width:150px;text-align:right">6시간 · 20:32까지</b></div>
+   <div style="display:flex;gap:6px"><span class="bt" style="height:34px;padding:0 15px;font-size:13.5px;">1시간</span><span class="bt" style="height:34px;padding:0 15px;font-size:13.5px;">3시간</span><span class="bt on" style="height:34px;padding:0 15px;font-size:13.5px;">6시간</span><span class="bt" style="height:34px;padding:0 15px;font-size:13.5px;">12시간</span><span class="bt" style="height:34px;padding:0 15px;font-size:13.5px;">종료 시까지</span></div>
+  </div>
+  <div style="width:500px">
+   <div style="font-size:12.5px;color:#B9C0CA;margin:26px 0 9px">대상 위치</div><div style="background:rgba(255,255,255,.04);height:256px;overflow:hidden;display:flex;align-items:center;justify-content:center"><svg width="470" height="250" viewBox="0 0 470 250" xmlns="http://www.w3.org/2000/svg">
+<defs><pattern id="hatch" width="8" height="8" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="#3a1f24"/><line x1="0" y1="0" x2="0" y2="8" stroke="#EF5350" stroke-width="3"/></pattern></defs>
+<polygon points="-132.2,200.5 -24.0,92.4 23.8,120.0 177.2,127.6 207.4,142.7 464.1,233.2 182.3,515.0" fill="#13263a" opacity="0.55"/>
+<polyline points="316.4,131.9 309.3,156.5 303.0,165.3 285.4,165.3 275.4,170.3" fill="none" stroke="#7d5bd6" stroke-width="3" stroke-dasharray="6 4" opacity=".8"/>
+<polyline points="188.6,111.2 189.8,127.6 192.3,135.1 210.0,140.2" fill="none" stroke="#7d5bd6" stroke-width="3" stroke-dasharray="6 4" opacity=".8"/>
+<polygon points="220.3,167.3 271.6,181.3 274.1,172.4 222.8,158.3" fill="#E8ECF2" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="291.3,185.9 343.1,199.5 345.5,190.5 293.7,176.9" fill="#E8ECF2" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="16.0,116.6 44.2,117.4 44.7,101.1 16.5,100.3" fill="#8da1c3" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="44.2,117.4 72.4,118.2 72.9,101.9 44.7,101.1" fill="#879abb" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="72.4,118.2 100.7,119.0 101.1,102.7 72.9,101.9" fill="#788aa9" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="100.7,119.0 128.9,119.8 129.3,103.5 101.1,102.7" fill="#667794" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="128.9,119.8 157.1,120.6 157.6,104.3 129.3,103.5" fill="#505f78" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="157.1,120.6 185.3,121.4 185.8,105.1 157.6,104.3" fill="#3d4b61" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="207.2,151.1 244.3,161.4 249.9,141.5 212.7,131.2" fill="#93a7cb" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="244.3,161.4 281.5,171.7 287.0,151.9 249.9,141.5" fill="#90a3c6" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="281.5,171.7 318.7,182.1 324.2,162.2 287.0,151.9" fill="#889bbd" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="318.7,182.1 355.8,192.4 361.3,172.5 324.2,162.2" fill="url(#hatch)" stroke="#FFD54A" stroke-width="3"/>
+<polygon points="355.8,192.4 393.0,202.7 398.5,182.8 361.3,172.5" fill="#7e91b1" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="393.0,202.7 430.1,213.0 435.6,193.1 398.5,182.8" fill="#63738f" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="311.9,149.0 342.8,141.8 352.3,92.9 313.7,93.0" fill="#97abcf" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="313.7,93.0 352.3,92.9 361.7,44.0 315.6,37.0" fill="#7a8dac" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="342.8,141.8 373.7,134.7 390.8,92.9 352.3,92.9" fill="#91a5c8" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="352.3,92.9 390.8,92.9 407.9,51.1 361.7,44.0" fill="#7082a0" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="373.7,134.7 404.7,127.6 429.3,92.9 390.8,92.9" fill="#8396b7" stroke="#0e141b" stroke-width="1.5"/>
+<polygon points="390.8,92.9 429.3,92.9 454.0,58.1 407.9,51.1" fill="#5e6e89" stroke="#0e141b" stroke-width="1.5"/>
+<text x="30" y="113" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">C1</text>
+<text x="59" y="114" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">C2</text>
+<text x="87" y="114" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">C3</text>
+<text x="115" y="115" text-anchor="middle" font-size="10.5" font-weight="700" fill="#F2F5F9">C4</text>
+<text x="143" y="116" text-anchor="middle" font-size="10.5" font-weight="700" fill="#F2F5F9">C5</text>
+<text x="171" y="117" text-anchor="middle" font-size="10.5" font-weight="700" fill="#F2F5F9">C6</text>
+<text x="229" y="150" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">A1</text>
+<text x="266" y="161" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">A2</text>
+<text x="303" y="171" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">A3</text>
+<text x="340" y="181" text-anchor="middle" font-size="10.5" font-weight="700" fill="#F2F5F9">A4</text>
+<text x="377" y="192" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">A5</text>
+<text x="414" y="202" text-anchor="middle" font-size="10.5" font-weight="700" fill="#F2F5F9">A6</text>
+<text x="330" y="123" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">B1</text>
+<text x="336" y="71" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">B4</text>
+<text x="365" y="120" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">B2</text>
+<text x="378" y="74" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">B5</text>
+<text x="400" y="116" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0e141b">B3</text>
+<text x="421" y="78" text-anchor="middle" font-size="10.5" font-weight="700" fill="#F2F5F9">B6</text>
+</svg></div>
+   <div style="font-size:12.5px;color:#B9C0CA;margin:26px 0 9px">예상 영향</div><div class="kv hr" style="padding:10px 0;font-size:14px"><span class="mut">A4 주차 차량</span><b>296대</b></div><div class="kv hr" style="padding:10px 0;font-size:14px"><span class="mut">A4 입고 예정 차량</span><b>47대</b></div><div class="kv hr" style="padding:10px 0;font-size:14px"><span class="mut">S1 선적 차량</span><b>188대</b></div><div class="kv hr" style="padding:10px 0;font-size:14px"><span class="mut">S1 출항까지</span><b>5시간 28분</b></div>
+  </div>
+ </div>
+ <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:34px"><span class="bt" style="height:38px;padding:0 18px;font-size:13.5px">취소</span><span class="bt" style="height:38px;padding:0 24px;font-size:14px;font-weight:700;background:#FFB300;border-color:#FFB300;color:#111;text-shadow:none">계산 요청</span></div>
+</div></body></html>

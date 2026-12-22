@@ -176,7 +176,7 @@ def build(buf, s, zw, quay_z, gap, q):
     ceil_of = levels[1:] + [deck - 0.25]
     xf = -half + length * lv["funnel_at"]
     yf = -q * b * 0.42
-    lane = sorted((-q * (b - 5.8), -q * (b - 1.2)))                                 # 경사로는 안벽 반대쪽 뱃전을 따라 있다
+    lane = sorted((-q * (b - 8.2), -q * (b - 1.2)))                                 # 경사로는 안벽 반대쪽 뱃전을 따라 있다. 오르는 줄과 내려오는 줄 두 줄 폭
     floor_col, ramp_col = T("5f7468"), T("6b7f72")
     ramps = []                                                                      # (아래 갑판 번호, 시작 x, 끝 x)
     for i in range(len(levels) - 1):
@@ -211,8 +211,8 @@ def build(buf, s, zw, quay_z, gap, q):
                                         (hole[0], hole[0], lane[0], lane[1], (1, 0, 0)), (hole[1], hole[1], lane[0], lane[1], (-1, 0, 0))):
                 face([(xa, ya, z - 0.25), (xb, yb, z - 0.25), (xb, yb, z), (xa, ya, z)], out, "t_lit", inner)
         top_z = ceil_of[i]
-        for x in np.arange(-80.0, 61.0, 20.0):                                      # 기둥
-            for y in (-b * 0.42, b * 0.42):
+        for x in np.arange(-80.0, 61.0, 20.0):                                      # 기둥. 경사로 쪽은 돌아가는 길을 비켜 안쪽에
+            for y in (-q * b * 0.22, q * b * 0.42):
                 if abs(x - xf) < 7.0 and abs(y - yf) < 5.0:
                     continue
                 box(x - 0.25, x + 0.25, y - 0.25, y + 0.25, z, top_z - (0.25 if i < len(levels) - 1 else 0.0), "t_lit", T("e9ebe8"), solid=True)
@@ -234,7 +234,8 @@ def build(buf, s, zw, quay_z, gap, q):
             face([(xa, ya_, za - 0.22), (xb, ya_, zc - 0.22), (xb, ya_, zc), (xa, ya_, za)], out, "t_lit", inner)
             both([(xa, ya_, za + 0.0), (xb, ya_, zc + 0.0), (xb, ya_, zc + 0.45), (xa, ya_, za + 0.45)], "t_matte", T("c9a332"))
         buf.hulls.append(np.array([P(x, y, zz + d_) for x, y, zz in quad for d_ in (-0.22, 0.0)]))
-    box(xf - 6.0, xf + 6.0, yf - 4.0, yf + 4.0, levels[0], deck - 0.25, "t_lit", T("e4e6e3"), solid=True)
+    vent = sorted((yf + q * 4.0, -q * (b - 8.8)))                                  # 뱃전 쪽 끝은 경사로의 내려오는 줄을 비켜 둔다
+    box(xf - 6.0, xf + 6.0, vent[0], vent[1], levels[0], deck - 0.25, "t_lit", T("e4e6e3"), solid=True)
 
     # ---- 갑판 난간: 가로대 두 줄과 기둥
     rail = [(x * (1.0 - 0.3 / half), y * (1.0 - 0.3 / b)) for x, y in top]

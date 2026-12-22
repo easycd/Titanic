@@ -159,6 +159,10 @@ struct FTour
 		if (Index < 0)
 		{
 			Index = 0;
+			if (Factory->IsSimulation())
+			{
+				Factory->SetSimulation(false);             // 시점의 시각은 실시간 모드에 맞춘 값이다
+			}
 			Enter(*Factory);
 			return true;
 		}

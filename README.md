@@ -97,26 +97,28 @@ git config user.email "GitHub에 등록한 메일"
 
 ### 작업 나누기
 
-1. 시작하기 전에 GitHub Issues에 할 일을 올리고 본인을 담당자로 지정한다. 같은 영역을 맡은 사람이 있으면 먼저 이야기한다.
-2. 이슈 하나에 브랜치 하나, PR 하나를 원칙으로 한다.
+1. 할 일은 Jira(프로젝트 `TTN`)에서 관리한다. 시작하기 전에 일감을 만들고 본인을 담당자로 지정한다. 같은 영역을 맡은 사람이 있으면 먼저 이야기한다.
+2. 일감 하나에 브랜치 하나, PR 하나를 원칙으로 한다.
+3. GitHub Issues 는 트러블슈팅 기록용으로 쓴다. 겪은 문제와 원인, 해결 방법을 남긴다.
 
 ### 브랜치
 
-- `main`은 언제 받아도 빌드되고 플레이되는 상태로 둔다. `main`에 직접 push하지 않고 PR로만 넣는다.
-- 작업 브랜치 이름은 `종류/이슈번호-영문요약`으로 짓는다.
+- 기준 브랜치는 `develop`이다. 작업 브랜치는 `develop`에서 만들고, PR 도 `develop`으로 보낸다.
+- `develop`과 `main`은 언제 받아도 빌드되고 플레이되는 상태로 둔다. 둘 다 직접 push하지 않고 PR로만 넣는다.
+- 작업 브랜치 이름은 `종류/Jira키-영문요약`으로 짓는다.
 
 | 종류 | 용도 | 예 |
 | --- | --- | --- |
-| `feat` | 기능 추가 (C++, 블루프린트, UI) | `feat/12-yard-reassign` |
-| `fix` | 버그 수정 | `fix/15-door-carrier-collision` |
-| `model` | 3D 모델 추가·수정 | `model/18-forklift` |
-| `layout` | 배치·로봇 프로그램 변경 | `layout/21-trim-line-gap` |
-| `level` | 레벨 편집, 조명, 연출 | `level/24-pier-lighting` |
-| `backend` | 백엔드 (`backend/`) | `backend/33-slot-assign` |
-| `web` | 웹 프론트엔드 (`web/`) | `web/30-dashboard` |
-| `docs` | 문서 | `docs/27-setup-guide` |
+| `feat` | 기능 추가 (C++, 블루프린트, UI) | `feat/TTN-20-yard-reassign` |
+| `fix` | 버그 수정 | `fix/TTN-15-door-carrier-collision` |
+| `model` | 3D 모델 추가·수정 | `model/TTN-18-forklift` |
+| `layout` | 배치·로봇 프로그램 변경 | `layout/TTN-21-trim-line-gap` |
+| `level` | 레벨 편집, 조명, 연출 | `level/TTN-24-pier-lighting` |
+| `backend` | 백엔드 (`backend/`) | `backend/TTN-33-slot-assign` |
+| `web` | 웹 프론트엔드 (`web/`) | `web/TTN-30-dashboard` |
+| `docs` | 문서 | `docs/TTN-27-setup-guide` |
 
-- 작업이 하루를 넘기면 `main`을 자주 받아 merge한다. 바이너리 파일이 섞여 있으니 rebase나 강제 push는 하지 않는다.
+- 작업이 하루를 넘기면 `develop`을 자주 받아 merge한다. 바이너리 파일이 섞여 있으니 rebase나 강제 push는 하지 않는다.
 - 병합된 브랜치는 지운다.
 
 ### 커밋 메시지
@@ -134,7 +136,7 @@ git config user.email "GitHub에 등록한 메일"
 
 ### PR
 
-- 제목은 커밋 메시지 규칙을 따른다. 본문 첫 줄에 `close #이슈번호`를 적는다.
+- `develop`으로 보낸다. 제목은 커밋 메시지 규칙을 따르고, 본문 첫 줄에 Jira 키를 적는다(예: `TTN-20`).
 - 본문에는 바꾼 것, 확인한 것(아래 "올리기 전 확인" 결과), 화면이 바뀌었으면 스크린샷을 넣는다.
 - 한 명 이상 승인을 받은 뒤 작성자가 Squash merge 한다.
 - 리뷰어는 하루 안에 확인한다. 바이너리 변경은 diff가 안 보이니 브랜치를 받아 에디터에서 직접 열어 본다.
@@ -220,5 +222,5 @@ git lfs unlock Content/Maps/Factory.umap   # 풀기
 
 - `unreal/` 아래의 `Binaries/`(컴파일된 모듈 세 개는 예외), `Intermediate/`, `Saved/`, `DerivedDataCache/` 커밋 (`unreal/.gitignore`에 있음)
 - `backend/`, `web/`의 `node_modules/`, 가상환경, 빌드 결과, `.env` 커밋 (각 폴더 `.gitignore`에 있음)
-- `main`에 강제 push, 남의 브랜치에 강제 push
+- `main`, `develop`에 강제 push, 남의 브랜치에 강제 push
 - 100MB가 넘는 파일을 LFS 밖에서 커밋. 새 바이너리 확장자가 생기면 `.gitattributes`에 먼저 추가한다.

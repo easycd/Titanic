@@ -14,5 +14,11 @@
 			"Type": "Editor",
 			"LoadingPhase": "Default"
 		}
+	],
+	"Plugins": [
+		{
+			"Name": "PixelStreaming2",
+			"Enabled": true
+		}
 	]
 }

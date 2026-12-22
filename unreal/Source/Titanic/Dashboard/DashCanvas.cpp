@@ -63,7 +63,7 @@ bool ClipLine(const TArray<FVector2f>& Poly, FVector2f& A, FVector2f& B)
 
 void FDashPainter::Box(const FVector2f& Pos, const FVector2f& Extent, const FLinearColor& Color, int32 Up) const
 {
-	FSlateDrawElement::MakeBox(Out, Layer + Up, At(Geometry, Pos, Extent), Dash::WhiteBrush(), ESlateDrawEffect::None, Color);
+	FSlateDrawElement::MakeBox(Out, Layer + Up, At(Geometry, Pos, Extent), Dash::WhiteBrush(), Effect, Color);
 }
 
 void FDashPainter::Frame(const FVector2f& Pos, const FVector2f& Extent, const FLinearColor& Color, float Thickness, int32 Up) const
@@ -78,7 +78,7 @@ void FDashPainter::Lines(const TArray<FVector2f>& Points, const FLinearColor& Co
 {
 	if (Points.Num() >= 2)
 	{
-		FSlateDrawElement::MakeLines(Out, Layer + Up, Geometry.ToPaintGeometry(), Points, ESlateDrawEffect::None, Color, true, Thickness);
+		FSlateDrawElement::MakeLines(Out, Layer + Up, Geometry.ToPaintGeometry(), Points, Effect, Color, true, Thickness);
 	}
 }
 
@@ -138,7 +138,7 @@ void FDashPainter::Poly(const TArray<FVector2f>& Points, const FLinearColor& Col
 		Indexes.Add(static_cast<SlateIndex>(I));
 		Indexes.Add(static_cast<SlateIndex>(I + 1));
 	}
-	FSlateDrawElement::MakeCustomVerts(Out, Layer + Up, Handle, Verts, Indexes, nullptr, 0, 0);
+	FSlateDrawElement::MakeCustomVerts(Out, Layer + Up, Handle, Verts, Indexes, nullptr, 0, 0, Effect);
 }
 
 void FDashPainter::Hatch(const TArray<FVector2f>& Points, const FLinearColor& Back, const FLinearColor& Stripe, float Gap, float Thickness, int32 Up) const
@@ -200,10 +200,10 @@ FVector2f FDashPainter::Text(const FVector2f& Pos, const FString& Value, const F
 	const FVector2f Left(FMath::RoundToFloat(Pos.X - Extent.X * Align), FMath::RoundToFloat(Pos.Y));
 	if (bShadow)
 	{
-		FSlateDrawElement::MakeText(Out, Layer + Up, At(Geometry, Left + FVector2f(0.0f, 1.0f), Extent), Value, Font, ESlateDrawEffect::None,
+		FSlateDrawElement::MakeText(Out, Layer + Up, At(Geometry, Left + FVector2f(0.0f, 1.0f), Extent), Value, Font, Effect,
 			Dash::Black(0.9f * Color.A));
 	}
-	FSlateDrawElement::MakeText(Out, Layer + Up + 1, At(Geometry, Left, Extent), Value, Font, ESlateDrawEffect::None, Color);
+	FSlateDrawElement::MakeText(Out, Layer + Up + 1, At(Geometry, Left, Extent), Value, Font, Effect, Color);
 	return Extent;
 }
 
@@ -215,7 +215,7 @@ void FDashPainter::Gradient(const FVector2f& Pos, const FVector2f& Extent, const
 		List.Add(FSlateGradientStop(bHorizontal ? FVector2f(Stop.Key * Extent.X, 0.0f) : FVector2f(0.0f, Stop.Key * Extent.Y), Stop.Value));
 	}
 	// 가로로 바뀌는 그라데이션은 세로 줄무늬라서 Orient_Vertical 이다
-	FSlateDrawElement::MakeGradient(Out, Layer + Up, At(Geometry, Pos, Extent), List, bHorizontal ? Orient_Vertical : Orient_Horizontal);
+	FSlateDrawElement::MakeGradient(Out, Layer + Up, At(Geometry, Pos, Extent), List, bHorizontal ? Orient_Vertical : Orient_Horizontal, Effect);
 }
 
 void SDashCanvas::Construct(const FArguments& Args)
@@ -229,13 +229,18 @@ void SDashCanvas::Construct(const FArguments& Args)
 	}
 }
 
-int32 SDashCanvas::OnPaint(const FPaintArgs&, const FGeometry& Geometry, const FSlateRect&, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle&, bool) const
+bool FDashPainter::SeenRow(float Y, float Height) const
+{
+	return Geometry.LocalToAbsolute(FVector2f(0.0f, Y + Height)).Y >= Clip.Top && Geometry.LocalToAbsolute(FVector2f(0.0f, Y)).Y <= Clip.Bottom;
+}
+
+int32 SDashCanvas::OnPaint(const FPaintArgs&, const FGeometry& Geometry, const FSlateRect& Culling, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle&, bool bParentEnabled) const
 {
 	if (Paint)
 	{
-		Paint(FDashPainter{Geometry, Out, Layer});
+		Paint(FDashPainter{Geometry, Out, Layer, Culling, ShouldBeEnabled(bParentEnabled) ? ESlateDrawEffect::None : ESlateDrawEffect::DisabledEffect});
 	}
-	return Layer + 4;
+	return Layer + 10;                                     // 그림이 쓰는 층의 끝
 }
 
 FReply SDashCanvas::OnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)

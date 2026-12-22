@@ -31,11 +31,14 @@ const FSlateBrush* ButtonBrush(EButton Kind, bool bOn, bool bHover)
 	static const FSlateRoundedBoxBrush Primary = MakeBrush(Accent(), Accent(), 1.0f);
 	static const FSlateRoundedBoxBrush PrimaryHover = MakeBrush(Hex(0xFFC433), Hex(0xFFC433), 1.0f);
 	static const FSlateRoundedBoxBrush GhostHover = MakeBrush(White(0.08f), FLinearColor::Transparent, 0.0f);
+	static const FSlateRoundedBoxBrush Tile = MakeBrush(Hex(0x151D27), Hex(0x222C38), 1.0f);
+	static const FSlateRoundedBoxBrush TileOn = MakeBrush(Accent(0.25f), Mark(), 1.0f);
 	static const FSlateColorBrush None(FLinearColor::Transparent);
 	switch (Kind)
 	{
 	case EButton::Primary: return bHover ? &PrimaryHover : &Primary;
 	case EButton::Ghost: return bOn ? static_cast<const FSlateBrush*>(&On) : bHover ? static_cast<const FSlateBrush*>(&GhostHover) : &None;
+	case EButton::Tile: return bOn ? &TileOn : bHover ? &NormalHover : &Tile;
 	default: return bOn ? &On : bHover ? &NormalHover : &Normal;
 	}
 }
@@ -114,7 +117,7 @@ FString TimeOfDay(double T)
 
 FString Duration(double Seconds)
 {
-	return Utf8(Twin::FormatDuration(Seconds));
+	return FMath::Abs(Seconds) < 30.0 ? FString(TEXT("0분")) : Utf8(Twin::FormatDuration(Seconds));
 }
 
 TSharedRef<STextBlock> Text(const TAttribute<FText>& Value, float Px, const TAttribute<FSlateColor>& Color, bool bBold)
@@ -132,7 +135,7 @@ TSharedRef<STextBlock> Text(const FString& Value, float Px, const FLinearColor& 
 	return Text(TAttribute<FText>(FText::FromString(Value)), Px, TAttribute<FSlateColor>(FSlateColor(Color)), bBold);
 }
 
-TSharedRef<SWidget> Button(const TSharedRef<SWidget>& Content, TFunction<void()> OnClick, const TAttribute<bool>& bOn, EButton Kind, FMargin Pad)
+TSharedRef<SWidget> Button(const TSharedRef<SWidget>& Content, TFunction<void()> OnClick, const TAttribute<bool>& bOn, EButton Kind, FMargin Pad, EHorizontalAlignment Align)
 {
 	TSharedPtr<SButton> Self;
 	TSharedRef<SButton> Widget = SAssignNew(Self, SButton)
@@ -151,7 +154,7 @@ TSharedRef<SWidget> Button(const TSharedRef<SWidget>& Content, TFunction<void()>
 	Widget->SetContent(
 		SNew(SBorder)
 		.Padding(Pad)
-		.HAlign(HAlign_Center)
+		.HAlign(Align)
 		.VAlign(VAlign_Center)
 		.BorderImage_Lambda([Weak, bOn, Kind]()
 		{
@@ -179,18 +182,7 @@ TSharedRef<SWidget> Button(const TAttribute<FText>& Label, TFunction<void()> OnC
 
 TSharedRef<SWidget> Panel(const TSharedRef<SWidget>& Content, FMargin Pad)
 {
-	return SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth()
-		[
-			SNew(SBox).WidthOverride(3.0f)
-			[
-				SNew(SImage).Image(WhiteBrush()).ColorAndOpacity(Accent())
-			]
-		]
-		+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(Pad)
-		[
-			Content
-		];
+	return SNew(SBox).Padding(Pad)[Content];
 }
 
 TSharedRef<SWidget> Sheet(const TSharedRef<SWidget>& Content, FMargin Pad)
@@ -198,11 +190,10 @@ TSharedRef<SWidget> Sheet(const TSharedRef<SWidget>& Content, FMargin Pad)
 	return SNew(SBorder)
 		.BorderImage(WhiteBrush())
 		.BorderBackgroundColor(SheetFill())
-		.Padding(0.0f)
+		.Padding(Pad)
+		.OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent&) { return FReply::Handled(); })      // 뒤의 3D 까지 누르지 않게
 		[
-			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()[HRule(Accent(), 3.0f)]
-			+ SVerticalBox::Slot().FillHeight(1.0f).Padding(Pad)[Content]
+			Content
 		];
 }
 
@@ -216,11 +207,11 @@ TSharedRef<SWidget> HRule(const FLinearColor& Color, float Thickness)
 
 TSharedRef<SWidget> Swatch(const TAttribute<FSlateColor>& Color, float Size, bool bRound)
 {
-	static const FSlateRoundedBoxBrush Square(FLinearColor::White, 2.0f);
-	static const FSlateRoundedBoxBrush Round(FLinearColor::White, 99.0f);
-	return SNew(SBox).WidthOverride(Size).HeightOverride(Size).VAlign(VAlign_Center)
+	// 모서리 반지름이 크기의 반을 넘으면 아무것도 그리지 않으므로 크기마다 붓을 만든다
+	const TSharedRef<FSlateRoundedBoxBrush> Brush = MakeShared<FSlateRoundedBoxBrush>(FLinearColor::White, bRound ? Size * 0.5f : 2.0f, FVector2f(Size, Size));
+	return SNew(SBox).WidthOverride(Size).HeightOverride(Size).HAlign(HAlign_Fill).VAlign(VAlign_Fill)
 		[
-			SNew(SImage).Image(bRound ? &Round : &Square).ColorAndOpacity(Color)
+			SNew(SImage).Image_Lambda([Brush]() { return &Brush.Get(); }).ColorAndOpacity(Color)
 		];
 }
 

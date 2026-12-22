@@ -1,0 +1,14 @@
+{
+  "name": "result-report",
+  "version": "0.2.0",
+  "private": true,
+  "description": "결과 보고서 (명세 S-07): 서버의 JSON 으로 브라우저에서 HTML 과 CSV 를 만드는 정적 페이지",
+  "type": "module",
+  "exports": "./src/report.js",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "serve": "node serve.mjs",
+    "test": "node --test",
+    "example": "node cli.mjs ../../docs/dashboard/examples/order_result.json ../../docs/dashboard/examples/actual.json --out out"
+  }
+}

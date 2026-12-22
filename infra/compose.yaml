@@ -27,10 +27,17 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?infra/.env 에 POSTGRES_PASSWORD 가 없다. .env.example 을 .env 로 복사한 뒤 값을 채운다}
+      SCORER_URL: http://scorer:8000
+      SCORER_TIMEOUT_S: ${SCORER_TIMEOUT_S:-10}
+      SCORER_TOKEN: ${SCORER_TOKEN:-}
+      JOB_MAX_CONCURRENCY: ${JOB_MAX_CONCURRENCY:-2}
+      JOB_QUEUE_MAX: ${JOB_QUEUE_MAX:-100}
     ports:
       - "${SERVER_PORT}:8080"
     depends_on:
       db:
+        condition: service_healthy
+      scorer:
         condition: service_healthy
     healthcheck:
       test: [ "CMD-SHELL", "curl -f http://localhost:6060/actuator/health" ]
@@ -42,8 +49,14 @@ services:
 
   prometheus:
     image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GB
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
     depends_on:
@@ -59,11 +72,23 @@ services:
       - "127.0.0.1:3000:3000"
     volumes:
       - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
     depends_on:
       prometheus:
         condition: service_started
     restart: always
 
+  scorer:
+    build:
+      context: ../
+      dockerfile: backend/scorer/Dockerfile
+    environment:
+      SCORER_TOKEN: ${SCORER_TOKEN:-}
+    restart: always
+
+
 volumes:
   db-data:
   grafana-data:
+  prometheus-data:

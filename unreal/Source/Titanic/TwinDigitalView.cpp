@@ -5,6 +5,8 @@
 #include "Engine/PostProcessVolume.h"
 #include "Engine/StaticMesh.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/Material.h"
@@ -12,6 +14,9 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
+#include "SceneManagement.h"
+#include "SceneView.h"
+#include "SceneViewExtension.h"
 #include "Titanic.h"
 #include "TwinData.h"
 #include "TwinUnit.h"
@@ -19,11 +24,29 @@
 #include "TwinYard.h"
 #include "UObject/UObjectIterator.h"
 
+// 화면을 그릴 때마다 지금 노출을 읽어 둔다
+class FExposureReader : public FWorldSceneViewExtension
+{
+public:
+	FExposureReader(const FAutoRegister& Register, UWorld* InWorld) : FWorldSceneViewExtension(Register, InWorld) {}
+	virtual void SetupViewFamily(FSceneViewFamily&) override {}
+	virtual void BeginRenderViewFamily(FSceneViewFamily&) override {}
+	virtual void SetupView(FSceneViewFamily&, FSceneView& View) override
+	{
+		if (View.bIsGameView && View.State)
+		{
+			Exposure = View.State->GetLastEyeAdaptationExposure();
+		}
+	}
+	float Exposure = 0.0f;
+};
+
 namespace
 {
 const FName WipeName(TEXT("Wipe")), DimName(TEXT("Dim")), ClipEyeName(TEXT("ClipEye")), ClipSideName(TEXT("ClipSide"));
 const float Darken = 3.0f;                                 // 면에 남기는 원래 화면의 밝기를 낮추는 단계
 const float WipeOff = -0.05f, WipeOn = 1.05f;              // 경계의 밝은 띠가 화면 밖으로 완전히 나가는 값
+const float SeenOutside = 0.6f, SeenInside = 1.7f;         // 아직 가 보지 않은 자리의 노출 (재 본 값)
 const double RoadLine = 0.3, RoadLift = 0.10;              // 도로 선의 폭과 노면에서 띄우는 높이 (m)
 
 bool IsWorker(const AActor* Actor)
@@ -41,9 +64,13 @@ bool IsScenery(const UStaticMeshComponent& Component)
 }
 }
 
-bool FTwinDigitalView::Init(UWorld* InWorld, const Twin::FVehicleLog& Log, const Twin::FYardFlow& Flow, double SlotWidth, double SlotPitch)
+bool FTwinDigitalView::Init(UWorld* InWorld, const Twin::FVehicleLog& Log, const Twin::FYardFlow& Flow, double SlotWidth, double SlotPitch, const FVector2D& Building)
 {
 	World = InWorld;
+	Hall = FBox2D(FVector2D(0.0, -Building.Y * 100.0), FVector2D(Building.X * 100.0, 0.0));
+	Reader = FSceneViewExtensions::NewExtension<FExposureReader>(InWorld);
+	Seen[0] = SeenOutside;
+	Seen[1] = SeenInside;
 	FWorldDelegates::OnWorldPostActorTick.Remove(PostTick);
 	PostTick = FWorldDelegates::OnWorldPostActorTick.AddRaw(this, &FTwinDigitalView::AfterTick);
 	UMaterialInterface* LineBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_TwinHoloLine.M_TwinHoloLine"));
@@ -79,12 +106,11 @@ bool FTwinDigitalView::Init(UWorld* InWorld, const Twin::FVehicleLog& Log, const
 	Post->Settings.bOverride_BloomIntensity = true;
 	Post->Settings.BloomIntensity = 0.5f;
 	// 디지털 화면은 밝기가 노출과 무관해서, 자동 노출이 이 화면을 재면 끝없이 한쪽으로 흘러가고
-	// 돌아왔을 때 화면이 어둡게 나온다. 켜져 있는 동안은 노출을 켜기 직전 값에 묶어 둔다.
-	// 속도를 0 으로 주면 엔진이 노출을 엉뚱한 값으로 바꾸므로 아주 느린 값을 쓴다.
+	// 돌아왔을 때 화면이 어둡거나 하얗게 나온다. 켜져 있는 동안은 Expose 가 정한 값에 묶어 둔다.
 	Post->Settings.bOverride_AutoExposureSpeedUp = true;
 	Post->Settings.bOverride_AutoExposureSpeedDown = true;
-	Post->Settings.AutoExposureSpeedUp = 0.002f;
-	Post->Settings.AutoExposureSpeedDown = 0.002f;
+	Post->Settings.AutoExposureSpeedUp = 1000.0f;
+	Post->Settings.AutoExposureSpeedDown = 1000.0f;
 	Screen->SetScalarParameterValue(DimName, FMath::Pow(2.0f, -Darken));
 #if WITH_EDITOR
 	Post->SetActorLabel(TEXT("TwinDigitalView"), false);
@@ -249,16 +275,29 @@ void FTwinDigitalView::Destroy()
 	}
 	Line.Reset();
 	Screen.Reset();
+	Reader.Reset();
 }
 
 void FTwinDigitalView::Set(bool bOn, bool bInstant)
 {
+	if (!bInstant && IsChanging())
+	{
+		return;                                             // 다 바뀐 다음에만 되돌린다
+	}
 	bTarget = bOn;
+	bHeld = false;
 	if (bInstant)
 	{
 		Progress = bOn ? 1.0f : 0.0f;
 		Apply();
 	}
+}
+
+void FTwinDigitalView::Hold(float At)
+{
+	bTarget = bHeld = true;
+	Progress = FMath::Clamp(At, 0.001f, 0.999f);
+	Apply();
 }
 
 void FTwinDigitalView::Tick(float DeltaSeconds)
@@ -267,8 +306,9 @@ void FTwinDigitalView::Tick(float DeltaSeconds)
 	{
 		Gather();                                           // 시작하고 첫 프레임에 해 둔다. 버튼을 누를 때 멈칫하지 않는다
 	}
+	Expose();
 	const float Goal = bTarget ? 1.0f : 0.0f;
-	if (!Screen.IsValid() || Progress == Goal)
+	if (!Screen.IsValid() || bHeld || Progress == Goal)
 	{
 		return;
 	}
@@ -302,6 +342,8 @@ void FTwinDigitalView::Apply()
 		Post->bEnabled = bShown;
 		Post->Settings.bOverride_AutoExposureSpeedUp = bShown;
 		Post->Settings.bOverride_AutoExposureSpeedDown = bShown;
+		Post->Settings.bOverride_AutoExposureMinBrightness = bShown;
+		Post->Settings.bOverride_AutoExposureMaxBrightness = bShown;
 	}
 	if (AActor* Actor = Road.Get())
 	{
@@ -418,6 +460,31 @@ void FTwinDigitalView::Gather()
 	}
 }
 
+void FTwinDigitalView::Expose()
+{
+	const UWorld* W = World.Get();
+	const APlayerController* Player = W ? W->GetFirstPlayerController() : nullptr;
+	APostProcessVolume* Post = Volume.Get();
+	if (!Player || !Reader.IsValid() || !Post || !Player->PlayerCameraManager)
+	{
+		return;
+	}
+	float& Exposure = Seen[Hall.IsInside(FVector2D(Player->PlayerCameraManager->GetCameraLocation())) ? 1 : 0];
+	const float Now = Reader->Exposure;
+	if (Progress <= 0.0f && !bTarget)
+	{
+		if (Now > 0.0f)
+		{
+			Exposure = Now;
+		}
+		return;
+	}
+	// 카메라를 다른 자리로 옮긴 뒤에 끄더라도 그 자리의 밝기로 돌아오도록, 지금 있는 자리의 값을 쓴다
+	const float Level = -FMath::Log2(Exposure);                  // 노출 1 이 EV 0
+	Post->Settings.AutoExposureMinBrightness = Level;
+	Post->Settings.AutoExposureMaxBrightness = Level;
+}
+
 void FTwinDigitalView::Aim(float Wipe)
 {
 	const UWorld* W = World.Get();
@@ -428,8 +495,15 @@ void FTwinDigitalView::Aim(float Wipe)
 		return;
 	}
 	// 화면의 세로선 x = Wipe 는 카메라를 지나는 평면이다. 그 오른쪽(아직 안 바뀐 쪽)만 그리게 한다.
+	// 화면 비율이 16:9 가 아니면 실제 가로 화각이 카메라의 FOV 와 다르므로 그릴 때 쓰는 투영 행렬에서 구한다
+	const ULocalPlayer* Local = Player->GetLocalPlayer();
+	FSceneViewProjectionData View;
+	if (!Local || !Local->ViewportClient || !Local->GetProjectionData(Local->ViewportClient->Viewport, View) || View.ProjectionMatrix.M[0][0] <= 0.0)
+	{
+		return;
+	}
 	const FRotationMatrix Axes(Camera->GetCameraRotation());
-	const double Slope = FMath::Tan(FMath::DegreesToRadians(Camera->GetFOVAngle() * 0.5)) * (2.0 * Wipe - 1.0);
+	const double Slope = (2.0 * Wipe - 1.0 - View.ProjectionMatrix.M[2][0]) / View.ProjectionMatrix.M[0][0];
 	const FVector Side = (Axes.GetScaledAxis(EAxis::Y) - Axes.GetScaledAxis(EAxis::X) * Slope).GetSafeNormal();
 	const FVector Eye = Camera->GetCameraLocation();
 	for (const TPair<UMaterialInterface*, TStrongObjectPtr<UMaterialInstanceDynamic>>& Pair : ClipOf)

@@ -1,7 +1,9 @@
-// 대시보드 화면 전체. 위쪽 줄과 상태 막대는 늘 있고, 패널과 입력 창은 화면 상태에 따라 바뀐다.
+// 대시보드 화면 전체. 위쪽 줄은 늘 있고, 패널과 입력 창은 화면 상태에 따라 바뀐다.
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Dashboard/DashOrder.h"
+#include "Dashboard/DashResult.h"
 #include "Widgets/SCompoundWidget.h"
 
 class ATwinFactory;
@@ -19,6 +21,16 @@ enum class EDashMode : uint8
 	Map,                                                   // 2D 지도 확대
 };
 
+// 적용한 대응안 하나. 시각을 되돌릴 때 같은 때에 다시 적용한다
+struct FDashApplied
+{
+	FDashEvent Event;
+	FDashOrder Order;
+	int32 Level = INDEX_NONE;
+	double T0 = 0.0;
+	double DoneAt = -1.0;                                  // 측정을 끝낸 시각. 음수면 아직
+};
+
 class STwinDashboard : public SCompoundWidget
 {
 public:
@@ -32,38 +44,105 @@ public:
 	void SetMode(EDashMode InMode);
 	bool ArePanelsHidden() const { return bHidden; }
 	void SetPanelsHidden(bool bOn) { bHidden = bOn; }
-	void TogglePanels() { bHidden = !bHidden; }
+	void TogglePanels();                                   // 기본 화면에서만
 	void ToggleMap();
+	void CloseMap() { SetMode(BeforeMap); }                // 지도를 열기 전 화면으로
 
 	ATwinFactory* Factory() const;
 	ATwinPawn* Pawn() const;
 	const FDashSnapshot& Snap() const;
 	void Refresh();                                        // 바로 다시 읽는다
 
+	// 재생과 시각을 바꿀 수 있는 화면인가. 이벤트 입력과 비교는 기준 시각에 멈춰 있어야 한다
+	bool CanDrive() const;
+	bool BeginDrive();                                     // 바꿀 수 있으면 true. 결과 요약은 닫는다
+	void SeekTo(double T);                                 // 뒤로 가면 그때까지 적용한 대응안을 다시 적용한다
+
 	// 공장 좌표 (m) 의 점을 이 위젯 안의 위치로. 카메라 뒤면 false
 	bool Project(const FVector& World, const FGeometry& Geometry, FVector2f& Out) const;
 	// 카메라를 공장 좌표 (m) 의 그 자리로
 	void LookAt(const FVector2f& At, double Z);
 
-	// 이벤트 입력 창을 연다. Kind 는 EDashEvent 번호
+	// 이벤트 입력 창을 연다. Kind 는 EDashEvent 번호. 재생을 멈춘다
 	void OpenEventInput(int32 Kind);
+	void CancelEvent();                                    // 아무것도 보내지 않고 재생을 잇는다
+	bool CanRequest() const;                               // 입력한 이벤트를 보낼 수 있다
+	void RequestOrder();                                   // 입력한 이벤트로 대응안 계산을 요청한다
+	void EditEvent();                                      // 비교 화면에서 입력 창으로 돌아간다
+	void Preview(int32 Level);                             // 그 단계의 재배치를 3D 와 목록에 보인다
+	void Apply(int32 Level);                               // 그 단계를 적용하고 이어서 재생한다
+	void Retry(int32 Level);
+	const FDashOrder& GetOrder() const { return Client->Get(); }
+	int32 GetPreview() const { return PreviewLevel; }
+	// 지금 상태의 요청 본문을 Saved/Dashboard/order_request.json 에 (Name 이 있으면 order_request_<Name>.json)
+	bool SaveRequest(FString& Path, const FString& Name = FString()) const;
+
+	// 적용한 대응안의 측정과 결과 요약
+	const FDashRun& GetRun() const { return *Run; }
+	void FinishRun(bool bPartial);                         // 지금까지로 재고 결과 요약을 연다
+	bool ExportResult(FString* OutPath = nullptr);         // 실제값 CSV 를 Saved/Dashboard 에
+	void ShowSummary();                                    // 다 잰 결과 요약을 다시 연다
+	void Rerun();                                          // 이벤트를 넣은 시각으로 돌아가 대응안 비교 화면을 다시 연다
+	void NewScenario();                                    // 처음부터 다시 재생한다
+
+	FDashEventInput Draft;                                 // 입력 창의 값
+	const FDashImpact& GetImpact() const { return Impact; }
 	// 지도 확대 화면을 그 구역으로 연다
 	void OpenMap(int32 Zone);
 	int32 GetMapZone() const { return MapZone; }
+	// 지도 확대 화면에서 칸 하나를 고른다 (INDEX_NONE 이면 고르지 않음)
+	void SelectSlot(int32 Slot);
+	int32 GetMapSlot() const { return MapSlot; }
+	// 야적장에서 VIN 끝자리가 Tail 인 차를 찾아 고르고 격자를 그 칸으로 옮긴다. 보고 있는 구역부터 찾고, 같은 값으로 다시 찾으면 다음 차
+	bool FindVin(const FString& Tail);
+	bool bFindFailed = false;                              // 지난번 검색에서 찾지 못했다
+	FString FindText;                                      // 찾은 차 가운데 몇 번째인지: 2/7
+	bool bAllMoves = false;                                // 비교 화면의 재배치 차량을 모두 편다
 
-	bool bAmrExpanded = false;                             // AMR 목록을 모두 보인다
+	FString RegionOf(const FString& Vin) const;            // 그 차의 수출 지역. 모르면 빈 글
+
+	// 누른 AMR 의 카드. 빈 이름이면 닫는다
+	void SelectAmr(const FString& Id);
+	const FString& GetAmr() const { return Amr; }
+	const struct FDashRobot* AmrRobot() const;             // 고른 AMR. 없으면 nullptr
+	FBox2f AmrCardBox() const;
+	void LookAtAmr();                                      // 카메라를 고른 AMR 로
+
+	// 지도 확대 화면의 표시 설정
+	bool bTail6 = false;                                   // VIN 뒤 6자리 (아니면 4자리)
+	bool bRegionOn[3] = {true, true, true};                // 수출국 거르기. 미국, 유럽, 중동
+	bool bShowRelocated = true;                            // 재배치 차량 표시
+	int32 MapLabel = 0;                                    // 칸 아랫줄: 0 수출국, 1 차종, 2 선적 배
+	TFunction<void(int32)> RevealSlot;                     // 격자를 그 칸이 보이게 옮긴다 (지도 화면이 정한다)
 
 private:
 	TSharedRef<SWidget> BuildTopBar();
-	TSharedRef<SWidget> BuildStatusBar();
 	TSharedRef<SWidget> BuildTimeline();
 	TSharedRef<SWidget> BuildEdges();
 	TSharedRef<SWidget> BuildPlayPanels();
+	void SyncView();                                       // 지도 화면의 구역과 칸을 모형에 알린다
 
 	TWeakObjectPtr<ATwinHUD> Hud;
 	TSharedPtr<FDashModel> Model;
 	EDashMode Mode = EDashMode::Play;
+	EDashMode BeforeMap = EDashMode::Play;
 	bool bHidden = false;
 	int32 MapZone = INDEX_NONE;
+	int32 MapSlot = INDEX_NONE;
+	TSharedPtr<FDashClient> Client;
+	FDashImpact Impact;
+	double ImpactRead = -1.0;
+	int32 PreviewLevel = INDEX_NONE;
+	bool bWasPaused = false;                               // 입력 창을 열기 전에 멈춰 있었나
 	int32 EventKind = 0;
+	TSharedPtr<FDashRun> Run;
+	void ResetRun();
+	TArray<FDashApplied> Applied;                          // 지금 기록에 적용한 대응안. 시각 순서
+	void Start(const FDashApplied& Item);
+	void Replay(double T, int32 Count);                    // 처음부터 다시 쌓아 T 로. T 까지의 앞 Count 개를 다시 적용한다
+	int32 RevealIn = 0;                                    // 이만큼 프레임 뒤에 고른 칸이 보이게 격자를 옮긴다
+	FString Amr;
+	FVector2f AmrCardAt = FVector2f(500.0f, 206.0f);       // 카드의 왼쪽 위
+	bool bPlaceAmrCard = false;                            // 다음 프레임에 카드 자리를 다시 정한다
+	void PlaceAmrCard(const FGeometry& Geometry);
 };

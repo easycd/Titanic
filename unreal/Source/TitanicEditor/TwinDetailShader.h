@@ -1,14 +1,14 @@
 // M_TwinPaint 의 표면 무늬. 재질 그래프의 Custom 노드에 그대로 들어가는 HLSL 이다.
 // 입력: Base(색), Metal, Rough, Glow(발광색), Kind(무늬 번호, Tools/modeling/materials.py 의 DETAIL), WP(월드 위치 cm),
-//       UV(메시 UV0), VN(정점 법선), T(시간)
+//       UV(메시 UV0), VN(정점 법선), T(시간), Atlas(도로 텍스처 T_RoadAtlas)
 // 출력: 반환값 = 색, OutRough, OutMetal, OutGlow, OutNormal(월드 법선)
-// 무늬는 전부 계산으로 만든다. 텍스처 파일은 쓰지 않는다.
+// 무늬는 계산으로 만든다. 도로와 보도만 텍스처(Content/Art/Road/T_RoadAtlas, 출처는 docs/road-model.md)를 읽는다.
 #pragma once
 
 #include "CoreMinimal.h"
 
 // 그래프를 다시 만들어야 하는지 판단하는 표시. 셰이더를 고치면 숫자를 올린다.
-static const TCHAR* TwinDetailVersion = TEXT("// TwinDetail 4");
+static const TCHAR* TwinDetailVersion = TEXT("// TwinDetail 5");
 
 // 컴파일러의 문자열 길이 제한 때문에 여러 토막으로 나눠 잇는다.
 static const TCHAR* TwinDetailCode =
@@ -226,39 +226,72 @@ TEXT(R"HLSL(else if (K == 14)                                         // 야적�
 	Line *= saturate(1.6 - max(aw.x, aw.y) * 2.2);
 	Col = lerp(Col, float3(0.78, 0.78, 0.76), Line * 0.85);
 }
-else if (K >= 32)                                         // 도로 (u 는 폭 0~1, v 는 길이 m)
+else if (K == 16 || K == 17 || K >= 32)                    // 도로와 보도. 색을 텍스처(Atlas)에서 읽는다. UV 는 (폭 0~1, 길이 m)
 {
-	int Bits = K - 32;
-	float L = (float)(Bits & 15);
-	bool OneWay = (Bits & 16) != 0;
-	float g1 = D.Noise(P * 30.0).w, g2 = D.Noise(P * 0.4).w;
-	Col *= lerp(1.0, 0.86 + 0.28 * g1, saturate(1.5 - Px * 40.0)) * (0.85 + 0.30 * g2);
-	if (L > 0.5)
+	// 텍스처 안의 자리는 Tools/modeling/roadkit.py 의 ATLAS 와 같다. 차로 폭 0.1287, 점선 두 마디 0.3348 이 10.35 m
+	const float Lane = 0.1287, Tile = 10.35;
+	float f = frac(UV.y / Tile);
+	float ua, va, su, sv;                                   // 텍스처 좌표와, 띠의 UV 가 1 늘 때 그것이 느는 양
+	if (K < 32)                                             // 보도 (폭 2.5 m). 찻길 쪽 0.18 m 는 연석이다. 16 은 연석이 u = 0 쪽
 	{
-		float Wm = L * 3.3 + 1.0;
-		float a = (UV.x - 0.5) * Wm;
-		float aw = max(abs(dUx.x), abs(dUy.x)) * Wm;
-)HLSL")
-TEXT(R"HLSL(		float t = a / 3.3 + L * 0.5;
-		float k = clamp(round(t), 0.0, L);
-		float dist = abs(t - k) * 3.3;
-		bool Edge = k < 0.5 || k > L - 0.5;
-		bool Center = !OneWay && abs(k - L * 0.5) < 0.25;
-		float Line = 1.0 - smoothstep(0.075, 0.075 + aw, dist);
-		float3 Paint = float3(0.78, 0.78, 0.76);
-		if (Center)
+		float sgn = K == 16 ? 1.0 : -1.0;
+		float x = (K == 16 ? UV.x : 1.0 - UV.x) * 2.5;
+		if (x < 0.18)
 		{
-			Line = 1.0 - smoothstep(0.06, 0.06 + aw, abs(dist - 0.14));
-			Paint = float3(0.80, 0.56, 0.06);
+			ua = 0.9355 + x / 0.18 * 0.005;
+			su = sgn * 2.5 / 0.18 * 0.005;
+			va = f;
+			sv = 1.0 / Tile;
 		}
-		else if (!Edge)
+		else
 		{
-			Line *= step(frac(UV.y / 8.0), 0.375);
+			ua = 0.766 + (x - 0.18) / 2.32 * 0.1;
+			su = sgn * 2.5 / 2.32 * 0.1;
+			va = f * 0.516;
+			sv = 0.516 / Tile;
 		}
-		Line *= saturate(1.6 - aw * 2.2);
-		Col = lerp(Col, Paint, Line * 0.9);
-		OutRough = lerp(Rough, 0.55, Line);
 	}
+	else
+	{
+		int Bits = K - 32;
+		float L = (float)(Bits & 15);
+		bool OneWay = (Bits & 16) != 0;
+		va = f * 0.3348;
+		sv = 0.3348 / Tile;
+		if (L < 0.5)                                        // 차선 없는 길: 가장자리 쪽 맨 아스팔트를 좌우로 뒤집어 쓴다
+		{
+			ua = 0.002 + (1.0 - abs(2.0 * UV.x - 1.0)) * 0.095;
+			su = 0.19;
+		}
+		else                                                // 차로 경계마다 그 선(가장자리, 점선, 중앙선)이 있는 자리를 읽는다
+		{
+			float t = UV.x * L;
+			float k = clamp(round(t), 0.0, L);
+			float Mid = OneWay ? L : floor((L + 1.0) * 0.5);
+			su = L * Lane;
+			if (k < 0.5)
+			{
+				ua = 0.002 + t * Lane;
+			}
+			else if (k > L - 0.5)
+			{
+				ua = 0.496 - (L - t) * Lane;
+			}
+			else if (!OneWay && abs(k - Mid) < 0.25)
+			{
+				ua = 0.249 + (t - k) * Lane;
+			}
+			else
+			{
+				ua = (k < Mid ? 0.1206 : 0.378) + (t - k) * Lane;
+			}
+		}
+	}
+	// 읽는 자리가 띠 안에서 건너뛰므로 흐림 정도는 띠의 UV 기울기로 직접 준다
+	float3 Tex = Texture2DSampleGrad(Atlas, AtlasSampler, float2(ua, va), float2(dUx.x * su, dUx.y * sv), float2(dUy.x * su, dUy.y * sv)).rgb;
+	Col = Tex * 0.69 * (0.9 + 0.2 * D.Noise(P * 0.4).w);
+	OutRough = 0.86;
+	OutMetal = 0.0;
 }
 return Col;
 )HLSL");

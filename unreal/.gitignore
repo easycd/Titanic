@@ -39,3 +39,6 @@ Thumbs.db
 # Python
 __pycache__/
 *.pyc
+
+# Pixel Streaming 이 넣어 주는 시그널링 서버 받는 스크립트 (엔진에 들어 있다)
+Samples/

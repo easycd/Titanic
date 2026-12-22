@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>결과 보고서</title>
+<!-- 스타일은 src/report.js 의 REPORT_STYLE 한 곳에 있고, app.js 가 여기에 넣는다 -->
+<style id="report-style"></style>
+</head>
+<body data-state="loading">
+<div class="toolbar" id="toolbar" hidden></div>
+<main id="report"><div class="sheet"><h1>결과 보고서</h1><p class="note mut">불러오는 중</p></div></main>
+<noscript>이 페이지는 JavaScript 로 보고서를 만듭니다.</noscript>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>

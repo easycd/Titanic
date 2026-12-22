@@ -1,11 +1,14 @@
 #include "Titanic.h"
 
+#include "Misc/Paths.h"
+
 #include "Engine/World.h"
 #include "Containers/Ticker.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/CoreMisc.h"
 #include "Modules/ModuleManager.h"
 #include "GameFramework/PlayerController.h"
+#include "TwinDigitalView.h"
 #include "TwinFactory.h"
 #include "TwinPawn.h"
 
@@ -70,6 +73,10 @@ struct FVehicleLogTest
 		if (!Factory || Factory->GetVehicleLog().Vehicles().empty())
 		{
 			return World.IsValid();                         // 공장이 준비될 때까지 기다린다
+		}
+		if (Factory->IsSimulation())
+		{
+			Factory->SetSimulation(false);                  // 실시간 모드에서 본다
 		}
 		if (Step++ == 0)
 		{
@@ -172,12 +179,20 @@ FAutoConsoleCommandWithWorldAndArgs GCmdVehicles(
 	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDigital(
-	TEXT("Titanic.Digital"), TEXT("디지털 보기 (파란 선). on | off, 인자가 없으면 바꾼다."),
+	TEXT("Titanic.Digital"), TEXT("디지털 보기 (파란 선). on | off | hold 0.5 (바뀌는 도중에 멈춤), 인자가 없으면 바꾼다."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
-		WithFactory(World, [&Verb](ATwinFactory& F)
+		WithFactory(World, [&Verb, &Args](ATwinFactory& F)
 		{
+			if (Verb == TEXT("hold"))
+			{
+				if (FTwinDigitalView* View = F.GetDigitalView())
+				{
+					View->Hold(Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.5f);
+				}
+				return;
+			}
 			F.SetDigitalView(Verb == TEXT("on") || Verb == TEXT("1") ? true : Verb == TEXT("off") || Verb == TEXT("0") ? false : !F.IsDigitalView());
 		});
 	}));
@@ -239,6 +254,69 @@ FAutoConsoleCommandWithWorldAndArgs GCmdYard(
 		const double Seconds = Args.Num() > 0 && FCString::Atod(*Args[0]) > 0.0 ? FCString::Atod(*Args[0]) : 900.0;
 		const double Back = Args.Num() > 1 ? FCString::Atod(*Args[1]) : 0.0;
 		WithFactory(World, [Seconds, Back](ATwinFactory& F) { F.CheckYard(Seconds, Back); });
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdRobots(
+	TEXT("Titanic.Robots"), TEXT("로봇 배분. <인계 구역 B|C> <주차 조 수, 음수면 기본 규칙> [재배치 전용 조 수=0] | off"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		WithFactory(World, [&Args](ATwinFactory& F)
+		{
+			if (Args.Num() >= 2)
+			{
+				F.SetRobotSplit(Args[0].ToUpper(), FCString::Atoi(*Args[1]), Args.Num() > 2 ? FCString::Atoi(*Args[2]) : 0);
+			}
+			else
+			{
+				F.ClearRobotSplit();
+				UE_LOG(LogTitanic, Display, TEXT("로봇 배분을 기본 규칙으로 돌렸습니다."));
+			}
+		});
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdShips(
+	TEXT("Titanic.Ships"), TEXT("운항 계획의 배마다 선적 시작·출항 시각과 선적 줄에 넣은 대수, 실린 대수, 마지막으로 실린 시각을 알린다"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		WithFactory(World, [](ATwinFactory& F)
+		{
+			const std::vector<Twin::FSailing>& Ships = F.GetSailingPlan().Ships();
+			for (int32 I = 0; I < static_cast<int32>(Ships.size()); ++I)
+			{
+				int32 Queued = 0, Loaded = 0;
+				double Last = -1.0;
+				F.ShipProgress(I, Queued, Loaded, Last);
+				UE_LOG(LogTitanic, Display, TEXT("배 %s: 선적 시작 %.0f s, 출항 %.0f s, 적재 %d대, 줄에 넣음 %d대, 실림 %d대, 마지막 %.0f s (지금 %.0f s)"),
+					UTF8_TO_TCHAR(Ships[static_cast<size_t>(I)].Ship.c_str()), F.ShipLoadStart(I), Ships[static_cast<size_t>(I)].Departure,
+					Ships[static_cast<size_t>(I)].Capacity, Queued, Loaded, Last, F.GetSimTime());
+			}
+			const Twin::FYardFlow& Flow = F.GetYardFlow();
+			if (Flow.IsReady())
+			{
+				UE_LOG(LogTitanic, Display, TEXT("갑판 자리 %d (모든 배·층), 갑판을 비운 횟수 %d, 선적 일정 %d대, 옮겨 세움 %d회, 선적 줄 %d대"),
+					Flow.NumDeckSlots(), Flow.NumVoyages(), Flow.NumLoads(), Flow.NumRehandles(), Flow.NumQueued());
+			}
+		});
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdStartState(
+	TEXT("Titanic.StartState"), TEXT("시작 상태 파일 (api.md 의 yard 모양 JSON) 을 정하고 처음부터 다시 시작한다. 인자: 경로 (상대 경로는 Content/Data 기준, Saved/ 로 시작하면 Saved 기준) | off. 인자가 없으면 지금 파일을 알린다"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		WithFactory(World, [&Args](ATwinFactory& F)
+		{
+			if (Args.Num() > 0)
+			{
+				FString Path = FString::Join(Args, TEXT(" "));
+				if (Path.StartsWith(TEXT("Saved/")))
+				{
+					Path = FPaths::Combine(FPaths::ProjectSavedDir(), Path.Mid(6));
+				}
+				F.SetStartState(Path);
+				F.Restart();
+			}
+			UE_LOG(LogTitanic, Display, TEXT("시작 상태: %s (세워 둔 차 %d대)"), F.GetStartStatePath().IsEmpty() ? TEXT("없음") : *F.GetStartStatePath(), F.GetPreloaded());
+		});
 	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDeck(
