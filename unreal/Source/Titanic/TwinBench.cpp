@@ -131,6 +131,14 @@ struct FBench
 			{
 				return true;
 			}
+			if (!bWarm)
+			{
+				for (const TCHAR* Name : {TEXT("r.ScreenPercentage.Default.Desktop.Mode"), TEXT("r.ScreenPercentage.Default"), TEXT("r.TSR.ThinGeometryDetection"), TEXT("r.VolumetricCloud.ViewRaySampleMaxCount"), TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), TEXT("sg.GlobalIlluminationQuality")})
+				{
+					const IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name);
+					UE_LOG(LogTitanic, Display, TEXT("[벤치] %s = %s"), Name, Var ? *Var->GetString() : TEXT("없음"));
+				}
+			}
 			bStarted = true;
 			bMeasuring = false;
 			Elapsed = 0.0f;
