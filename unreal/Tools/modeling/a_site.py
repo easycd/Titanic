@@ -1081,7 +1081,7 @@ def build_town(a, G, data, R):
         deck = R.top.deck(shapely.Polygon(p).buffer(0)) if b["k"] != "roof" else None
         if deck is not None and z0 + h > deck - 1.6:                # 고가 상판이 뚫고 지나가는 건물은 그리지 않는다 (지도의 건물과 고가가 겹친 자리)
             continue
-        if b["id"] in siteplant.FACTORY or (wall == "b_panel" and area > 1200.0 and in_rect(PLANT_AREA, *c)):
+        if b["id"] in siteplant.FACTORY or (wall == "b_panel" and area > 200.0 and in_rect(PLANT_AREA, *c)):
             plants.append((b, p, z0, zb, h))
             continue
         cen, u, hu, hw = K.obb(p)
@@ -1263,13 +1263,16 @@ def build_plants(a, G, R, data, plants, roads=None):
     halls = [shapely.Polygon(q) for q in (HALL_A, HALL_B, HALL_C)]
     clip = shapely.box(-15.0, -15.0, 197.0, 125.0).union(shapely.box(*LAWN))
     ground = K.Buf()
+    space.trees = siteplant.grounds(ground, G, space, rng)
     siteplant.yard_works(ground, G, space, halls, rng)
+    siteplant.bays(ground, G, space, halls, rng)
     ground.into(a.part("yardworks_ev"))
     ground = K.Buf()
     siteplant.aprons(ground, G, space, polys + halls, clip, [shapely.box(*LAWN).buffer(3.0, join_style="mitre")],
                      halls + [q for q, (b, *_) in zip(polys, plants) if b["id"] in siteplant.FACTORY])
     main = {b["id"]: shapely.Polygon(p) for b, p, *_ in plants if b["id"] in siteplant.FACTORY}
     siteplant.yard_works(ground, G, space, list(main.values()), rng)
+    siteplant.bays(ground, G, space, list(main.values()), rng)
     ids = [q.wkb for q in main.values()]
     siteplant.yard_works(ground, G, space, [q for q in polys if q.area > 6000.0 and q.wkb not in ids], rng, rich=False)
     lids = K.Buf()                                                  # 노면에 놓는 뚜껑. 도로 검사가 따로 보도록 파트를 나눈다
@@ -1325,7 +1328,7 @@ def _tree_pine():
 LEAF = [("4f6b34", 3), ("5b7a3a", 3), ("466232", 2), ("6a8040", 2), ("3f5a30", 2), ("7a8a45", 1)]
 
 
-def build_green(a, G, R, data, built):
+def build_green(a, G, R, data, built, beds=()):
     L = G.L
     rng = np.random.default_rng(9)
     spots = [(t[0], t[1], 0) for t in data["trees"]]                # (x, y, 종류) 종류: 0 가로수, 1 숲, 2 공원
@@ -1357,6 +1360,8 @@ def build_green(a, G, R, data, built):
     s = s[~R.on_road(s[:, 0], s[:, 1], 0.8)]
     _, idx = np.unique(np.floor(s[:, :2] / 3.5).astype(int), axis=0, return_index=True)       # 너무 붙은 나무는 하나만
     s = s[np.sort(idx)]
+    if len(beds):                                                   # 공장 마당 화단의 나무
+        s = np.vstack([s, np.c_[np.asarray(beds, float), np.zeros(len(beds))]])
     n = len(s)
     z = G.z(s[:, 0], s[:, 1]) - 0.1
     d = site_dist(s[:, 0], s[:, 1])
@@ -1368,6 +1373,8 @@ def build_green(a, G, R, data, built):
     # 가까운 나무는 잎 뭉치를 여러 개 쓰고 모양도 몇 가지를 섞는다. 멀수록 단순하다.
     shape = rng.integers(0, 3, n)
     lod = np.where(d < 260.0, 0, np.where(d < 900.0, 1, 2))
+    x0, y0, x1, y1 = PLANT_AREA                                     # 1~5공장 둘레의 가로수는 멀어도 가까이에서 볼 수 있다
+    lod[(lod == 2) & (s[:, 2] == 0) & (s[:, 0] > x0) & (s[:, 0] < x1) & (s[:, 1] > y0) & (s[:, 1] < y1)] = 1
     lod[pine] = 3
     kit = [siteplant.P.kit("broad_" + k) for k in "abc"]            # 블렌더에서 빚은 나무 (blender/tree_kit.py)
     tmpl = {0: kit, 1: [siteplant.P.kit(f"broad_{k}_far") for k in "abc"], 2: [_tree_far(rng)] * 3, 3: [_tree_pine()] * 3}
@@ -1978,7 +1985,7 @@ def assets():
     build_street(G, R, works)
     works.into(a.part("works"))
     built = built_mask(L, data, space.used)
-    build_green(a, G, R, data, built)
+    build_green(a, G, R, data, built, space.trees)
     build_cars(a, G, R, data, built)
     build_yard(a, G, R, data)
     return [a]

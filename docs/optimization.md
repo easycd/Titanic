@@ -219,7 +219,7 @@ Shipping이 아닌 빌드라면 T4에서도 같은 명령으로 잴 수 있다.
 
 | 명령 | 하는 일 |
 | --- | --- |
-| `Titanic.Bench <이름> [장면 이름의 일부] [quit]` | 13가지 장면의 프레임 시간. `Saved/Bench/<이름>/` |
+| `Titanic.Bench <이름> [장면 이름의 일부] [quit]` | 장면마다 프레임 시간을 잰다. 위 표의 13가지와 공장 바깥 13가지(`ext_`)다. 가까이에서 살펴보는 `look_` 장면은 이름을 줄 때만 돈다. `Saved/Bench/<이름>/` |
 | `Titanic.Frames <이름> <장소> <시각> <배속> [장 수] [회전 도/초] [디지털 0\|1] [quit]` | 이어지는 화면을 찍는다. `Saved/Screenshots/Frames/<이름>/` |
 | `Titanic.AA <이름> [방식 이름의 일부] [quit]` | 안티에일리어싱 방식 비교. `Saved/AA/<이름>/` |
 | `Titanic.Soak <이름> <분> [quit]` | 30초마다 메모리와 프레임 시간을 적는다. `Saved/Bench/<이름>.csv` |

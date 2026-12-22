@@ -253,7 +253,7 @@ near, far = leaf_mesh("leaf_near", 2), leaf_mesh("leaf_far", 1)
 out, report = {}, []
 for i, (nm, limbs) in enumerate((("broad_a", 2), ("broad_b", 3), ("broad_c", 2))):
     tree(nm, 11 + i, limbs, 0.16, 240, near, 0.54, (0.46, 0.76), 0.18)
-    tree(nm + "_far", 11 + i, limbs, 0.24, 80, far, 0.80, (1.0, 1.45), 0.06)
+    tree(nm + "_far", 11 + i, limbs, 0.24, 140, far, 0.55, (0.70, 1.05), 0.06)
 near.hide_set(True), far.hide_set(True)
 os.makedirs(OUT, exist_ok=True)
 np.savez_compressed(os.path.join(OUT, "tree_kit.npz"), **out)

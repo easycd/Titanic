@@ -64,6 +64,23 @@ const FScenario Scenarios[] = {
 	{TEXT("ext_north"), TEXT("at"), Early, 1.0f, false, false, {1250.0, 900.0, 130.0}, {1450.0, 480.0, 0.0}},
 	{TEXT("ext_road"), TEXT("at"), Early, 1.0f, false, false, {1880.0, -98.0, 2.2}, {2060.0, -100.0, 1.5}},
 	{TEXT("ext_yard_edge"), TEXT("at"), Early, 1.0f, false, false, {2330.0, -190.0, 22.0}, {2500.0, -60.0, 5.0}},
+	// 가까이에서 살펴보는 자리. 이름을 줄 때만 돈다: Titanic.Bench <이름> look_
+	{TEXT("look_ev_west"), TEXT("at"), Early, 1.0f, false, false, {-62.0, 300.0, 16.0}, {0.0, 200.0, 4.0}},
+	{TEXT("look_ev_pipe"), TEXT("at"), Early, 1.0f, false, false, {650.0, 110.0, 3.0}, {645.0, 240.0, 7.0}},
+	{TEXT("look_ev_yard"), TEXT("at"), Early, 1.0f, false, false, {610.0, -20.0, 16.0}, {620.0, 120.0, 2.0}},
+	{TEXT("look_ev_roof"), TEXT("at"), Early, 1.0f, false, false, {160.0, -60.0, 45.0}, {420.0, 110.0, 15.0}},
+	{TEXT("look_f1_west"), TEXT("at"), Early, 1.0f, false, false, {985.0, 240.0, 6.0}, {1120.0, 330.0, 8.0}},
+	{TEXT("look_f1_roof"), TEXT("at"), Early, 1.0f, false, false, {1330.0, 520.0, 48.0}, {1600.0, 560.0, 18.0}},
+	{TEXT("look_f2_wall"), TEXT("at"), Early, 1.0f, false, false, {1615.0, 240.0, 4.0}, {1720.0, 262.0, 8.0}},
+	{TEXT("look_f2_roof"), TEXT("at"), Early, 1.0f, false, false, {1900.0, 200.0, 60.0}, {1780.0, 420.0, 15.0}},
+	{TEXT("look_f3_wall"), TEXT("at"), Early, 1.0f, false, false, {1640.0, -62.0, 3.0}, {1760.0, -38.0, 7.0}},
+	{TEXT("look_f3_exit"), TEXT("at"), Early, 1.0f, false, false, {1662.0, -62.0, 3.0}, {1684.0, -36.0, 3.0}},
+	{TEXT("look_f4_wall"), TEXT("at"), Early, 1.0f, false, false, {2125.0, -60.0, 4.0}, {2230.0, -20.0, 8.0}},
+	{TEXT("look_f4_roof"), TEXT("at"), Early, 1.0f, false, false, {2300.0, -60.0, 55.0}, {2240.0, 250.0, 15.0}},
+	{TEXT("look_f5_wall"), TEXT("at"), Early, 1.0f, false, false, {2470.0, -85.0, 4.0}, {2540.0, -50.0, 8.0}},
+	{TEXT("look_f5_east"), TEXT("at"), Early, 1.0f, false, false, {2625.0, -40.0, 8.0}, {2590.0, 200.0, 8.0}},
+	{TEXT("look_back"), TEXT("at"), Early, 1.0f, false, false, {2010.0, 640.0, 60.0}, {1850.0, 300.0, 5.0}},
+	{TEXT("look_street"), TEXT("at"), Early, 1.0f, false, false, {1535.0, 30.0, 4.0}, {1560.0, 200.0, 6.0}},
 };
 
 ATwinPawn* PawnOf(UWorld* World)
@@ -111,7 +128,8 @@ struct FBench
 
 	bool Next()
 	{
-		while (Index < UE_ARRAY_COUNT(Scenarios) && !Filter.IsEmpty() && !FString(Scenarios[Index].Name).Contains(Filter))
+		while (Index < UE_ARRAY_COUNT(Scenarios) && (Filter.IsEmpty() ? FString(Scenarios[Index].Name).StartsWith(TEXT("look_"))
+			: !FString(Scenarios[Index].Name).Contains(Filter)))
 		{
 			++Index;
 		}

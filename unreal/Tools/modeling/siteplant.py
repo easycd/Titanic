@@ -65,6 +65,10 @@ class Space:
 
     def free(self, poly, pad=0.8, skip_solid=None):
         q = poly.buffer(pad)
+        if skip_solid is True:                              # 벽에 붙이는 것: 제 건물에 닿는 것은 괜찮다
+            hit = [i for i in self.tree.query(q, predicate="intersects") if self.block[i].intersection(q).area > 0.5]
+            c = np.asarray(q.exterior.coords)
+            return not hit and not any(q.intersects(u) for u in self.used) and not self.yard_area(c[:, 0], c[:, 1]).any()
         for i in self.tree.query(q, predicate="intersects"):
             if skip_solid is None or not self.block[i].equals(skip_solid):
                 return False
@@ -371,6 +375,118 @@ def yard_works(buf, G, space, polys, rng, rich=True):
                         space.take(q)
                         count["hydrant"] += 1
     print("    구내 시설", count)
+
+
+def bays(buf, G, space, polys, rng):
+    """공장 벽 앞 마당의 화물 주차선과 세워 둔 트레일러. 빈자리에만 긋는다. 자리와 수는 추정이다."""
+    white, count = T("c9cac6"), dict(bay=0, trailer=0)
+    for poly in polys:
+        p = P.ccw(np.asarray(poly.exterior.coords)[:-1])
+        for a, b in zip(p, np.roll(p, -1, axis=0)):
+            w = P.Wall(buf, a, b)
+            s = 14.0
+            while s + 24.0 < w.len:
+                n = int(min(rng.integers(6, 13), (w.len - 10.0 - s) // 3.8))
+                q = oriented(w.at(s, 0, 11.5), w.yaw, 0.0, -13.0, n * 3.8, 0.0)
+                if n < 5 or not space.free(q, 0.6):
+                    s += 9.0
+                    continue
+                for i in range(n + 1):                      # 선은 3.25 m 마다 끊어 땅의 굴곡을 따라간다
+                    for d in np.arange(11.5, 24.4, 3.25):
+                        c = np.array([w.at(s + i * 3.8 + x, 0, y)[:2] for x, y in ((-0.06, d), (-0.06, d + 3.25), (0.06, d + 3.25), (0.06, d))])
+                        c = c if (c[1] - c[0])[0] * (c[2] - c[1])[1] - (c[1] - c[0])[1] * (c[2] - c[1])[0] > 0 else c[::-1]
+                        buf.quads([np.c_[c, G.z(c[:, 0], c[:, 1]) + 0.035]], "g_slab", white)
+                for i in range(n):
+                    if rng.random() < 0.4:
+                        x, y = w.at(s + (i + 0.5) * 3.8, 0, 17.4)[:2]
+                        P.put(buf, "trailer", (x, y, float(G.z(x, y)) + 0.02), w.yaw + 90.0, None, ["e8eaea", "dfe3e4", "c9d3da", "3b6fa3", "e8eaea"][rng.integers(0, 5)], hull=True)
+                        count["trailer"] += 1
+                space.take(q)
+                count["bay"] += n
+                s += n * 3.8 + rng.uniform(20.0, 70.0)
+    print("    화물 주차선", count)
+
+
+PIPE_X = (631.4, 670.2)                                     # 배관 다리의 양 끝 (도장동 동쪽 벽, 3동 서쪽 벽)
+
+
+def grounds(buf, G, space, rng):
+    """EV 공장 마당: 서쪽 하역장의 깊은 차양, 화단, 탱크 자리. 준공 사진에 있는 것이고 정확한 자리와 크기는 추정이다. 화단에 심을 나무의 자리를 돌려준다."""
+    trees, count = [], dict(canopy=0, bed=0, tank=0, bridge=0)
+    steel, white, conc = T("9aa1a6"), T(EV_ROOF), T("a3a29b")
+    w = P.Wall(buf, (0.0, 283.0), (0.0, 157.0))             # 1동 서쪽 벽. 바깥은 -X
+    for k in range(int(w.len // 12.0)):
+        a0, a1 = k * 12.0, (k + 1) * 12.0
+        q = oriented(w.at((a0 + a1) / 2, 0, 0.0), w.yaw, -6.0, -9.0, 6.0, -0.3)
+        if not space.free(q, 0.0, True):
+            continue
+        z = float(G.z(*w.at((a0 + a1) / 2, 0, 4.0)[:2]))
+        for d0, d1, z0, z1, mat, c in ((0.0, 9.0, 6.6, 6.85, "b_flat", white), (8.8, 9.05, 6.1, 7.1, "b_iso", white)):     # 지붕판과 앞 띠
+            v = np.array([(*w.at(s, 0, d)[:2], z + h) for s in (a0, a1) for d in (d0, d1) for h in (z0, z1)])
+            for f in ((0, 2, 6, 4), (1, 5, 7, 3), (2, 3, 7, 6), (0, 4, 5, 1), (0, 1, 3, 2), (4, 6, 7, 5)):
+                n = np.cross(v[f[1]] - v[f[0]], v[f[2]] - v[f[0]])
+                f = f if n @ (v[list(f)].mean(axis=0) - v.mean(axis=0)) > 0 else f[::-1]
+                buf.quads([[tuple(v[i]) for i in f]], mat, c)
+            buf.hulls.append(v)
+        for s in (a0 + 0.3, a1 - 0.3):
+            x, y = w.at(s, 0, 8.4)[:2]
+            buf.box(x - 0.15, y - 0.15, z - 0.2, x + 0.15, y + 0.15, z + 6.6, "t_metal", steel, hull=True)
+        P.put(buf, "dock", [(*w.at(s, 0, 0.1)[:2], z) for s in (a0 + 3.0, a0 + 9.0)], w.yaw)
+        space.take(q)
+        count["canopy"] += 1
+    for x in np.arange(566.0, 664.0, 24.0):                 # 마당 화단: 연석을 두른 잔디. 1동과 3동 사이의 빈터를 훑는다
+        for y in np.arange(12.0, 160.0, 44.0):
+            q = box(x, y, x + 4.6, y + 22.0)
+            if not space.free(q, 1.5):
+                continue
+            z = float(G.z(x + 2.3, y + 11.0))
+            buf.box(x, y, z - 0.3, x + 4.6, y + 22.0, z + 0.16, "g_slab", conc, hull=True)
+            buf.box(x + 0.25, y + 0.25, z, x + 4.35, y + 21.75, z + 0.24, "g_soft", T("5f7f3c"))
+            space.take(q)
+            trees += [(x + 2.3, y + v) for v in (3.5, 11.0, 18.5)]
+            count["bed"] += 1
+            if count["bed"] >= 9:
+                break
+    for x, y in ((430.0, 296.0), (520.0, 296.0), (600.0, 296.0), (640.0, 200.0), (640.0, 250.0), (200.0, 160.0)):        # 방류턱을 두른 탱크 넷
+        q = box(x, y, x + 24.0, y + 8.0)
+        if count["tank"] or not space.free(q, 1.0):
+            continue
+        z = float(G.z(x + 12.0, y + 4.0))
+        for r in ((x, y, x + 24.0, y + 0.25), (x, y + 7.75, x + 24.0, y + 8.0), (x, y, x + 0.25, y + 8.0), (x + 23.75, y, x + 24.0, y + 8.0)):
+            buf.box(r[0], r[1], z - 0.3, r[2], r[3], z + 0.9, "g_slab", conc, hull=True)
+        P.put(buf, "silo", [(x + 3.4 + 5.7 * i, y + 4.0, z) for i in range(4)], 0.0, None, "e6e8e8", hull=True)
+        space.take(q)
+        count["tank"] += 4
+    for y in np.arange(172.0, 262.0, 6.0):                  # 도장동과 3동을 잇는 배관 다리. 밑으로 7 m 가 비어 차가 지나간다
+        x0, x1 = PIPE_X
+        legs = np.linspace(x0 + 2.0, x1 - 2.0, max(2, int((x1 - x0) // 16.0) + 1))
+        feet = [box(x - 0.5, y - 1.7, x + 0.5, y + 1.7) for x in legs]
+        if not all(space.free(q, 0.4) for q in feet):
+            continue
+        z = float(max(G.z(x, y) for x in legs)) + 7.0
+        for x, q in zip(legs, feet):
+            for s in (-1.4, 1.4):
+                buf.box(x - 0.18, y + s - 0.18, float(G.z(x, y)) - 0.3, x + 0.18, y + s + 0.18, z + 2.2, "t_metal", steel, hull=True)
+            space.take(q)
+        for s in (-1.4, 1.4):                               # 위아래 현재와 세로재
+            for h in (0.0, 2.0):
+                buf.box(x0, y + s - 0.12, z + h, x1, y + s + 0.12, z + h + 0.24, "t_metal", steel)
+            for x in np.arange(x0 + 2.0, x1 - 1.0, 4.0):
+                buf.box(x - 0.07, y + s - 0.07, z + 0.24, x + 0.07, y + s + 0.07, z + 2.0, "t_metal", steel)
+        for x in np.arange(x0 + 2.0, x1 - 1.0, 4.0):
+            buf.box(x - 0.1, y - 1.4, z, x + 0.1, y + 1.4, z + 0.2, "t_metal", steel)
+        for s, r, c in ((-0.95, 0.30, "d9dcdc"), (-0.25, 0.22, "c9a227"), (0.3, 0.18, "5d8fb0"), (0.9, 0.34, "d9dcdc")):     # 배관
+            a = np.arange(8) * math.pi / 4
+            ring = np.c_[np.cos(a), np.sin(a)]
+            for i in range(8):
+                p, q = ring[i], ring[(i + 1) % 8]
+                buf.quads([[(x0, y + s + r * p[0], z + 0.2 + r + r * p[1]), (x0, y + s + r * q[0], z + 0.2 + r + r * q[1]),
+                            (x1, y + s + r * q[0], z + 0.2 + r + r * q[1]), (x1, y + s + r * p[0], z + 0.2 + r + r * p[1])]], "t_metal", T(c))
+        buf.hulls.append(np.array([(a, b, c) for a in (x0, x1) for b in (y - 1.6, y + 1.6) for c in (z, z + 2.3)]))
+        count["bridge"] += 1
+        break
+    print("    EV 마당", count)
+    return trees
 
 
 def covers(buf, G, R, road_spec, area, rng):

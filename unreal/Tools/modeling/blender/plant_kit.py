@@ -359,6 +359,30 @@ def stack_s():                                              # 지붕 배기통 6
     p.done()
 
 
+def trailer():                                              # 세워 둔 윙바디 세미트레일러 10.2 x 2.5 x 3.9 m. 길이가 X
+    p = Part("trailer")
+    p.box(-5.1, -1.25, 1.25, 5.1, 1.25, 3.85, mat="t_gloss", col=None, bevel=0.05)          # 짐칸 (놓을 때 색을 준다)
+    for s in (-1, 1):                                       # 날개 문의 이음매와 아래 문짝
+        for z in (2.35, 3.62):
+            y = s * 1.252
+            p.box(-5.0, min(y, y + s * 0.02), z, 5.0, max(y, y + s * 0.02), z + 0.05, col=GALV)
+        for i in range(5):
+            x = -5.0 + i * 2.5
+            y = s * 1.252
+            p.box(x - 0.03, min(y, y + s * 0.02), 1.28, x + 0.03, max(y, y + s * 0.02), 2.35, col=GALV)
+        p.box(-1.2, s * 1.18 - 0.02, 0.45, 2.6, s * 1.18 + 0.02, 1.0, col=GALV)             # 옆 보호대
+        p.box(-5.0, s * 0.55 - 0.06, 0.85, 5.0, s * 0.55 + 0.06, 1.25, col=DARK)            # 차대
+        p.box(3.0, s * 0.75 - 0.06, 0.0, 3.14, s * 0.75 + 0.06, 1.1, col=GREY)              # 받침 다리
+        p.box(2.9, s * 0.75 - 0.15, 0.0, 3.24, s * 0.75 + 0.15, 0.05, col=GREY)
+        for x in (-4.1, -2.8):
+            p.cyl((x, s * 0.75, 0.5), (x, s * 1.22, 0.5), 0.5, seg=16, mat="t_matte", col=RUBBER)
+            p.cyl((x, s * 1.0, 0.5), (x, s * 1.23, 0.5), 0.27, seg=12, col=GALV)
+        p.box(-5.14, s * 1.0 - 0.14, 0.95, -5.08, s * 1.0 + 0.14, 1.1, mat="t_gloss", col=RED)
+    p.box(-5.12, -1.2, 0.5, -5.02, 1.2, 0.62, col=YELLOW)                                   # 뒤 범퍼
+    p.box(-5.13, -0.02, 1.35, -5.09, 0.02, 3.75, col=GREY)
+    p.done()
+
+
 def silo():                                                 # 원료 사일로 (지름 3.6, 높이 11 m)
     p = Part("silo")
     for k in range(4):
@@ -468,7 +492,7 @@ def small():
     p.done()
 
 
-for f in (window, shutter, dock, door, louver, downpipe, rtu, fan, monitor, dust, stack, stack_s, silo, rack, small):
+for f in (window, shutter, dock, door, louver, downpipe, rtu, fan, monitor, dust, stack, stack_s, trailer, silo, rack, small):
     f()
 
 out, report = {}, []
