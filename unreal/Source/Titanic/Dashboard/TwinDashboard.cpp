@@ -497,6 +497,13 @@ void STwinDashboard::LookAt(const FVector2f& At, double Z)
 	}
 }
 
+FString STwinDashboard::RegionOf(const FString& Vin) const
+{
+	const ATwinFactory* F = Factory();
+	const int32 Vehicle = F ? F->GetVehicleLog().FindVehicle(TCHAR_TO_UTF8(*Vin)) : -1;
+	return Vehicle >= 0 ? Dash::Utf8(F->GetVehicleLog().Vehicles()[static_cast<size_t>(Vehicle)].Region) : FString();
+}
+
 const FDashRobot* STwinDashboard::AmrRobot() const
 {
 	return Amr.IsEmpty() ? nullptr : Snap().Robots.FindByPredicate([this](const FDashRobot& R) { return R.Id == Amr; });

@@ -79,6 +79,8 @@ public:
 	// 지금 구역에서 VIN 끝자리가 Tail 인 차를 찾아 고르고 격자를 그 칸으로 옮긴다
 	bool FindVin(const FString& Tail);
 
+	FString RegionOf(const FString& Vin) const;            // 그 차의 수출 지역. 모르면 빈 글
+
 	// 누른 AMR 의 카드. 빈 이름이면 닫는다
 	void SelectAmr(const FString& Id);
 	const FString& GetAmr() const { return Amr; }

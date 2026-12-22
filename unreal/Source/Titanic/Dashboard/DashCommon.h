@@ -134,6 +134,13 @@ TSharedRef<SWidget> BigTime(TFunction<TOptional<double>()> Seconds, float Px, fl
 // 큰 숫자 하나와 단위
 TSharedRef<SWidget> BigNumber(const TAttribute<FText>& Value, const TAttribute<FText>& Unit, float Px, float UnitPx, const TAttribute<FSlateColor>& Color);
 
+// Base 와 같은 날이면 20:00, 다른 날이면 D+2 06:00
+inline FString DayClock(double T, double Base)
+{
+	const FString Full = Clock(T, false);
+	return Full.Left(Full.Find(TEXT(" "))) == Clock(Base, false).Left(Clock(Base, false).Find(TEXT(" "))) ? TimeOfDay(T) : Full;
+}
+
 // 세로선
 inline TSharedRef<SWidget> VRule(const FLinearColor& Color = Rule())
 {
