@@ -1192,6 +1192,13 @@ TSharedRef<SWidget> BuildEventInput(const FOwner& Owner)
 					[
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1.0f)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 20.0f, 0.0f)
+						[
+							SNew(SBox).Visibility(When(Owner, [](STwinDashboard& D) { return !D.CanSend(); }))
+							[
+								Text(FText::FromString(FDashClient::NoSend()), 13.5f, FSlateColor(Late()))
+							]
+						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)
 						[
 							Choice(LOCTEXT("Cancel", "취소"), Do(Owner, [](STwinDashboard& D) { D.CancelEvent(); }), false, 38.0f, 13.5f, 18.0f)

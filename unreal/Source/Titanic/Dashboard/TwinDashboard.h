@@ -67,6 +67,7 @@ public:
 	void OpenEventInput(int32 Kind);
 	void CancelEvent();                                    // 아무것도 보내지 않고 재생을 잇는다
 	bool CanRequest() const;                               // 입력한 이벤트를 보낼 수 있다
+	bool CanSend() const;                                  // 시뮬레이션 모드라 계산할 수 있다
 	void RequestOrder();                                   // 입력한 이벤트로 대응안 계산을 요청한다
 	void EditEvent();                                      // 비교 화면에서 입력 창으로 돌아간다
 	void Preview(int32 Level);                             // 그 단계의 재배치를 3D 와 목록에 보인다
