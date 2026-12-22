@@ -48,7 +48,7 @@ VIN이 있는 차(라인 위, 이송 도로, 야적장, 배 안)를 누르면 �
 
 생산 속도를 바꾸면 라인 위의 모습은 그대로 두고 빠르기만 달라진다. 도로와 야적장의 일정은 간격에 맞춰 짠 것이라 새로 시작한다.
 
-콘솔 명령: `Titanic.TimeScale 10`, `Titanic.Time 600`, `Titanic.Pause`, `Titanic.Takt 90`(생산 간격, 초), `Titanic.Camera factory|door|yard|pier`, `Titanic.Camera speed 50`, `Titanic.Digital on|off|hold 0.5`(hold 는 바뀌는 도중에 멈춤), `Titanic.Sim on|off|status`, `Titanic.Load`(선적 시작), `Titanic.Deck 2`(선적 전에 운반선의 층마다 2자리만 남기고 채움), `Titanic.Yard [초] [지난 초]`. 차량 기록을 다루는 `Titanic.Vehicles`는 [야적장과 차량 기록](yard.md)에 적었다.
+콘솔 명령: `Titanic.TimeScale 10`, `Titanic.Time 600`, `Titanic.Pause`, `Titanic.Takt 90`(생산 간격, 초), `Titanic.Camera factory|door|yard|pier`, `Titanic.Camera speed 50`, `Titanic.Digital on|off|hold 0.5`(hold 는 바뀌는 도중에 멈춤), `Titanic.Sim on|off|status`, `Titanic.Load`(선적 시작), `Titanic.Deck 2`(선적 전에 운반선의 층마다 2자리만 남기고 채움), `Titanic.Yard [초] [지난 초]`. 차량 기록을 다루는 `Titanic.Vehicles`는 [야적장과 차량 기록](yard.md)에, 성능을 재는 `Titanic.Bench`, `Titanic.Frames`, `Titanic.AA`, `Titanic.Soak`는 [최적화](optimization.md)에 적었다.
 
 `Titanic.Verify`는 플레이 중에 여러 시각으로 옮겨 가며 모든 물체의 충돌체 위치를 배치 데이터와 대조한다. 배치 데이터는 간섭 검사를 통과한 것이라, 여기서 어긋남이 0건이면 엔진 안에서도 겹치는 물체가 없다. 첫 시각에서는 충돌체 껍질마다 트레이스를 쏴서 물리 충돌체가 실제로 만들어졌는지도 확인한다.
 
@@ -62,12 +62,12 @@ UnrealEditor-Cmd.exe Titanic.uproject -game -windowed -ResX=1600 -ResY=900 -Exec
 
 - DX12, SM6. 조명은 전부 동적이고 Lumen을 쓴다. 하드웨어 레이 트레이싱을 지원하는 GPU에서는 그쪽으로 추적한다 (RTX 3060 기준 소프트웨어 추적보다 빠르다).
 - 천장등은 그림자를 끈 스포트라이트라 아래로만 비춘다. 해와 하늘빛은 천창과 고측창으로 들어온다.
-- 프레임은 RTX 3060 노트북, 1600×900에서 실내 46~65 fps (트림 라인 근처가 가장 낮다), 실외 58~85 fps. 지금 병목은 GPU다.
+- 프레임과 화면 비율, 안티에일리어싱은 [최적화](optimization.md)에 적었다. 지금 병목은 GPU다.
 - 불투명 면은 메시마다 한 구역으로 합치고 색·금속성·거칠기·발광을 UV1~3에, 표면 무늬 번호를 UV4에 실어 `M_TwinPaint` 하나로 그린다. 유리만 재질 인스턴스를 따로 쓴다.
 - 건물 밖의 풀밭, 숲, 물결, 아스팔트, 차선, 창 띠, 골강판은 텍스처 없이 `M_TwinPaint` 안의 Custom 노드(`TwinDetailShader.h`)가 월드 좌표로 계산해 그린다. 무늬 번호가 0인 실내 면은 그대로다. 코드 첫 줄의 판 번호를 올리면 다음 `Titanic.Build` 때 재질을 다시 만든다.
 - 하늘은 대기와 볼류메트릭 구름, 먼 곳은 옅은 높이 안개다.
 - 차체 색은 차량마다 다르다(`TwinFactory.cpp`의 `CarColors`, GV90 유광 외장색 13종을 순서대로. 색 값은 이름과 사진으로 맞춘 근사치다). 도장면은 임포트할 때 정점 색 R을 0으로 표시해 두고, 컴포넌트의 커스텀 프리미티브 데이터 0~3번(색, 적용 여부)으로 덮어쓴다. 로봇이나 캐리어가 든 도어·범퍼·FEM은 보이기 시작할 때, 그 부품이 아직 안 달린 차량 중 가장 가까운 차의 색을 받는다.
-- 매 프레임 부품 4천여 개를 옮기는 비용이 가장 컸다. 그래서 카메라에서 1 m 떨어질 때마다 0.4 mm(화면에서 1/3 픽셀쯤, 최대 1 cm)보다 덜 움직인 묶음은 그 프레임에 옮기지 않는다. `Titanic.Verify`는 정확한 위치로 맞춘 뒤 검사한다.
+- 매 프레임 부품 4천여 개를 옮기는 비용이 가장 컸다. 그래서 카메라에서 1 m 떨어질 때마다 0.4 mm(화면에서 1/3 픽셀쯤, 최대 1 cm)보다 덜 움직인 묶음은 그 프레임에 옮기지 않는다. 화면 밖이거나 먼 묶음은 8프레임에 한 번만 옮기고(`Titanic.FarEvery`), 충돌체도 8프레임에 나눠 따라오게 한다(`Titanic.BodyEvery`). 차를 누르거나 검사할 때는 충돌체를 먼저 제자리로 맞춘다. `Titanic.Verify`는 정확한 위치로 맞춘 뒤 검사한다.
 
 ## 구조
 

@@ -239,6 +239,63 @@ struct FFrames
 	}
 };
 
+// 오래 돌리면서 메모리와 프레임 시간이 늘어나는지 30초마다 적는다. 배속과 시각은 건드리지 않는다
+struct FSoak
+{
+	TWeakObjectPtr<UWorld> World;
+	FString Name;
+	float Minutes = 20.0f, Total = 0.0f, Elapsed = 0.0f;
+	int32 Frames = 0;
+	double Game = 0.0, Gpu = 0.0, Evaluate = 0.0, Apply = 0.0, Longest = 0.0;
+	bool bQuit = false;
+	FString Table = TEXT("real_s,sim_s,scale,fps,longest_ms,game_ms,gpu_ms,evaluate_ms,apply_ms,physical_mb,virtual_mb,objects,vehicles,parked\n");
+
+	bool Tick(float DeltaTime)
+	{
+		ATwinFactory* Factory = ATwinFactory::Find(World.Get());
+		if (!Factory)
+		{
+			return World.IsValid();
+		}
+		Total += DeltaTime;
+		Elapsed += DeltaTime;
+		++Frames;
+		Game += FPlatformTime::ToMilliseconds(GGameThreadTime);
+		Gpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+		Evaluate += Factory->GetEvaluateMs();
+		Apply += Factory->GetApplyMs();
+		Longest = FMath::Max(Longest, DeltaTime * 1000.0);
+		if (Elapsed < 30.0f)
+		{
+			return true;
+		}
+		int32 Parked = 0;
+		for (const Twin::FYardSlot& Slot : Factory->GetVehicleLog().Slots())
+		{
+			Parked += Slot.Vehicle >= 0 ? 1 : 0;
+		}
+		const FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
+		const FString Row = FString::Printf(TEXT("%.0f,%.0f,%.0f,%.1f,%.0f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%d,%d"), Total, Factory->GetSimTime(), Factory->TimeScale, Frames / Elapsed, Longest,
+			Game / Frames, Gpu / Frames, Evaluate / Frames, Apply / Frames, Memory.UsedPhysical / 1048576.0, Memory.UsedVirtual / 1048576.0,
+			GUObjectArray.GetObjectArrayNumMinusAvailable(), static_cast<int32>(Factory->GetVehicleLog().Vehicles().size()), Parked);
+		Table += Row + TEXT("\n");
+		UE_LOG(LogTitanic, Display, TEXT("[오래] %s"), *Row);
+		FFileHelper::SaveStringToFile(Table, *FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Bench"), Name + TEXT(".csv")));
+		Elapsed = 0.0f;
+		Frames = 0;
+		Game = Gpu = Evaluate = Apply = Longest = 0.0;
+		if (Total < Minutes * 60.0f)
+		{
+			return true;
+		}
+		if (bQuit)
+		{
+			FPlatformMisc::RequestExit(false);
+		}
+		return false;
+	}
+};
+
 struct FAntiAliasing
 {
 	const TCHAR* Name;
@@ -415,6 +472,18 @@ FAutoConsoleCommandWithWorldAndArgs GCmdAntiAliasing(
 			}
 		}
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Test](float DeltaTime) { return Test->Tick(DeltaTime); }));
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdSoak(
+	TEXT("Titanic.Soak"), TEXT("오래 돌리면서 메모리와 프레임 시간을 30초마다 적는다. Titanic.Soak <이름> <분> [quit]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		TSharedRef<FSoak> Soak = MakeShared<FSoak>();
+		Soak->World = World;
+		Soak->Name = Args.Num() > 0 ? Args[0] : TEXT("soak");
+		Soak->Minutes = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 20.0f;
+		Soak->bQuit = Args.Contains(TEXT("quit"));
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Soak](float Delta) { return Soak->Tick(Delta); }));
 	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdBench(
