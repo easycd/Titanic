@@ -32,7 +32,7 @@ python -m tools.compare_actual <폴더> [--csv <파일>]                       :
 | 로봇 3조 고장, 6시간 | MEDIUM |
 | F2 의 38대 출고 2시간 지연 | MEDIUM |
 
-나머지 단계(고장과 지연의 NONE, SMALL, LARGE)는 Unreal 로 재지 않았고 yardsim 값만 있다.
+고장과 지연의 NONE, SMALL, LARGE 는 코어를 고친 뒤에 Unreal 로 쟀다(맨 아래).
 
 `results/` 에 요청, 이벤트, 결과, 비교표가 있다. 코어나 아래 표의 코드를 고친 뒤에는 이렇게 다시 견준다. 일부러 바꾼 것이면 Unreal 에서 다시 재서 `unreal.json` 을 바꾼다.
 
@@ -84,6 +84,8 @@ MEDIUM 과 LARGE 는 계산 서버가 같은 재배치 목록을 줘서 값이 �
 | SMALL | 68, 78 | 22, 12 | 2005, 2008 | 0, 1821 |
 | MEDIUM, LARGE | 558, 671 | 201, 88 | 2118, 2137 | 0, 2303 |
 
-로봇 고장과 출고 지연은 네 단계 모두 고치기 전과 값이 같다. 고친 뒤의 값은 yardsim 으로만 쟀고 Unreal 로는 아직 재지 않았다. 그래서 `results/b1/` 의 `unreal.json` 은 고치기 전 값이고, 이 브랜치에서 `results/b1` 을 돌리면 다르다고 나온다. 고친 값은 `results/b1_core_fix/` 에 있다.
+로봇 고장과 출고 지연은 네 단계 모두 고치기 전과 값이 같다. 고친 코어로 Unreal 을 빌드해 세 이벤트의 네 단계씩 열두 경우를 다시 쟀고, 모두 yardsim 과 같다(2026-12-22). `results/b1/` 의 `unreal.json` 은 고치기 전 값이고, 이 브랜치에서 `results/b1` 을 돌리면 다르다고 나온다. 고친 값은 `results/b1_core_fix/` 에 있다.
 
 S1 은 여전히 다 싣지 못한다. 첫째 원인(대응안)은 [`B1_PLANNER.md`](B1_PLANNER.md) 에 정리했다.
+
+출고 지연의 SMALL 과 LARGE 에서는 S2 차가 각각 2대, 16대 실리지 않은 채 남는다. 고치기 전에도 같았고 Unreal 에서도 같다. 원인은 아직 찾지 않았다.
