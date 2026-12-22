@@ -21,6 +21,7 @@ import mesh as M
 import roadkit
 import siteland as SL
 import sitekit as K
+import siteplant
 import siteship
 from asset import Asset
 from materials import tint as T
@@ -44,7 +45,7 @@ LAWN = (-18.0, -45.0, 940.0, -26.0)                 # 구내 도로 사이의 �
 
 GROUND = {SL.URBAN: ("g_hard", "787874"), SL.GRASS: ("g_soft", "66783f"), SL.WOOD: ("g_canopy", "4a6336"),
           SL.FARM: ("g_farm", "8d8c58"), SL.REED: ("g_reed", "a48a55"), SL.BARE: ("g_bare", "8d7c60"),
-          SL.SAND: ("g_bare", "cdbd95"), SL.ROCK: ("g_rock", "85837d"), SL.YARD: ("g_hard", "84847f"),
+          SL.SAND: ("g_bare", "cdbd95"), SL.ROCK: ("g_rock", "85837d"), SL.YARD: ("g_plant", "56585a"),
           SL.TOWN: ("g_hard", "7b7a75")}
 BANDS = [(0.0, 600.0, 12.0), (600.0, 2400.0, 30.0), (2400.0, 6000.0, 80.0), (6000.0, 1e9, 220.0)]
 
@@ -973,7 +974,7 @@ def build_big_bridge(G, ways, buf):
 
 # ---------------------------------------------------------------- 건물
 WALL_FACTORY = [("e9e9e6", 3), ("dfe3e6", 3), ("d6dbe0", 2), ("c9d3dc", 2), ("ece6d6", 2), ("bfc7cc", 1), ("d8d2c2", 1)]
-ROOF_FACTORY = [("d9d8e6", 45), ("c9cad6", 22), ("e8e8ea", 10), ("8fa9c9", 9), ("5fa898", 7), ("9aa0a6", 6), ("b65a48", 1)]
+ROOF_FACTORY = [("93bbd6", 45), ("7fabcd", 22), ("c9d5dd", 10), ("6f9fc6", 9), ("5fa898", 7), ("9aa0a6", 6), ("b65a48", 1)]
 WALL_FLATS = [("efece4", 3), ("e6e2d8", 3), ("dcdad4", 2), ("e9e4d2", 2), ("d9dde0", 2), ("d7cfc0", 1)]
 WALL_TOWN = [("d9d2c4", 3), ("c9c3b6", 3), ("e4e0d6", 3), ("b9b2a6", 2), ("cfc7bb", 2), ("a9a39a", 1), ("d8cdbf", 2), ("c2b8a8", 2),
              ("a8705c", 2), ("8f5f4e", 1)]
@@ -1049,8 +1050,13 @@ def _building_hull(p, z0, z1, lanes):
     return K.obb_hull(p, z0, z1)
 
 
+PLANT_AREA = (-400.0, -400.0, 3200.0, 1300.0)       # 이 안의 큰 공장 건물은 siteplant 가 벽과 지붕을 세운다
+
+
 def build_town(a, G, data, R):
+    """건물. siteplant 로 넘길 공장 건물의 (건물, 윤곽, 바닥, 밑, 높이) 를 돌려준다."""
     L = G.L
+    plants = []
     tiles = defaultdict(K.Buf)                                      # 3 km 칸마다 메시 하나
     lanes = cKDTree(_lane_points())
 
@@ -1074,6 +1080,9 @@ def build_town(a, G, data, R):
         h, wall, wc, roof, rc = building_style(b, area, int(L.kind(c[0], c[1])) == SL.YARD, rng)
         deck = R.top.deck(shapely.Polygon(p).buffer(0)) if b["k"] != "roof" else None
         if deck is not None and z0 + h > deck - 1.6:                # 고가 상판이 뚫고 지나가는 건물은 그리지 않는다 (지도의 건물과 고가가 겹친 자리)
+            continue
+        if b["id"] in siteplant.FACTORY or (wall == "b_panel" and area > 1200.0 and in_rect(PLANT_AREA, *c)):
+            plants.append((b, p, z0, zb, h))
             continue
         cen, u, hu, hw = K.obb(p)
         across = np.array([-u[1], u[0]])
@@ -1113,6 +1122,7 @@ def build_town(a, G, data, R):
             at(*p[0]).prism(p, Z_WATER - 4.0, Z_WATER + 2.6, "g_hard", "g_hard", T("8b8a85"), T("9a9994"))
     for (i, j), buf in sorted(tiles.items()):
         buf.into(a.part(f"town_{i + 4}{j + 4}"))
+    return plants
 
 
 def build_infill(G, data, at, R):
@@ -1171,92 +1181,112 @@ def build_infill(G, data, at, R):
 PANEL, PANEL_LOW, ROOF = "e4e6e3", "c6cacc", "e2e4e6"           # 지붕 색은 a_building 의 지붕과 같다
 
 
-def _facade(buf, p0, p1, h, rng):
-    """바깥벽 한 면의 창 띠, 문, 홈통. p0 -> p1 로 갈 때 오른쪽이 바깥이다."""
-    p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
-    length = float(np.hypot(*(p1 - p0)))
-    if length < 18.0:
-        return
-    u = (p1 - p0) / length
-    out = np.array([u[1], -u[0]])
-    yaw = math.degrees(math.atan2(u[1], u[0]))
-
-    def panel(a0, a1, z0, z1, mat, col, proud=0.05):
-        q0, q1 = p0 + u * a0 + out * proud, p0 + u * a1 + out * proud
-        buf.quads([[(*q0, z0), (*q1, z0), (*q1, z1), (*q0, z1)]], mat, col, [(a0, z0), (a1, z0), (a1, z1), (a0, z1)])
-
-    for z0, z1 in ((7.2, 10.2),) + (((h - 7.0, h - 4.0),) if h > 20.0 else ()):       # 고측창
-        a = 9.0
-        while a + 24.0 < length - 9.0:
-            panel(a, a + 24.0, z0, z1, "b_glass", T("9fb2bd"))
-            a += 30.0
-    a = 6.0
-    while a < length - 3.0:                                         # 홈통
-        q = p0 + u * a + out * 0.09
-        obox(buf, q[0], q[1], yaw, 0.16, 0.16, Z_LAND, h, "t_metal", T("b4b8ba"))
-        a += 12.0
-    a = 30.0 + rng.uniform(0.0, 12.0)
-    while a < length - 20.0:                                        # 셔터문과 출입문, 그 위 차양
-        panel(a - 2.6, a + 2.6, Z_LAND, 5.2, "b_panel", T("8f969b"), 0.06)
-        panel(a + 5.0, a + 6.1, Z_LAND, 2.2, "t_matte", T("3c4348"), 0.06)
-        c = p0 + u * (a + 1.2) + out * 1.3
-        obox(buf, c[0], c[1], yaw, 9.0, 2.6, 5.5, 5.75, "t_metal", T("9aa0a6"), hull=True)
-        a += 54.0 + rng.uniform(0.0, 14.0)
+def _doors():
+    """완성차 출구의 자리 (x, y, 비워 둘 반지름)."""
+    return [(src["wall"][0][0], src["wall"][0][1], 14.0) for src in _yard_layout()["flow"]["sources"] if src.get("wall")]
 
 
-def _hall(buf, poly, rects, h, rng, plain=()):
-    """동 하나. plain 은 창과 문을 내지 않는 변의 번호 (통로에 면한 변)."""
-    p = np.asarray(poly, float)
-    k = len(p)
-    top = h + PARAPET
-    for z0, z1, col in ((Z_LAND - 0.3, 4.5, PANEL_LOW), (4.5, top, PANEL)):
-        buf.prism(p, z0, z1, "b_panel", None, T(col), base=Z_LAND)
-    tri = np.asarray(M._ear_clip([tuple(q) for q in p]), int).reshape(-1, 3)
-    buf.add(np.c_[p, np.full(k, h)], (0, 0, 1), p, tri, "b_roof", T(ROOF))
-    q = np.roll(p, -1, axis=0)
-    inner = np.zeros((k, 4, 3))                                     # 난간벽 안쪽 면
-    inner[:, 0, :2], inner[:, 1, :2], inner[:, 2, :2], inner[:, 3, :2] = q, p, p, q
-    inner[:, 0, 2] = inner[:, 1, 2] = h
-    inner[:, 2, 2] = inner[:, 3, 2] = top
-    buf.quads(inner, "b_panel", T(PANEL))
-    for i in range(k):
-        if i not in plain:
-            _facade(buf, p[i], q[i], h, rng)
-    for x0, y0, x1, y1 in rects:
-        buf.hulls.append(corners(x0, y0, x1, y1, Z_LAND - 0.3, top))
-        if x1 - x0 < 40.0 or y1 - y0 < 30.0:
-            continue
-        for i in range(int((x1 - x0 - 30.0) // 48.0) + 1):          # 지붕 위 공조기
-            for j in range(int((y1 - y0 - 24.0) // 36.0) + 1):
-                cx, cy = x0 + 15.0 + i * 48.0 + rng.uniform(-3, 3), y0 + 12.0 + j * 36.0 + rng.uniform(-2, 2)
-                buf.box(cx - 2.8, cy - 1.4, h, cx + 2.8, cy + 1.4, h + 2.1, "t_metal", T("b8bcc0"), hull=True)
-                buf.box(cx - 3.6, cy - 0.35, h, cx - 2.8, cy + 0.35, h + 0.9, "t_metal", T("9aa0a6"))
+def _drop(mesh, q):
+    """점 (n, 2) 바로 아래 메시 면의 높이 (겹치면 위쪽). 면이 없거나 비탈이면 nan."""
+    v = mesh.v[mesh.tri]
+    lo, hi = v[:, :, :2].min(axis=1), v[:, :, :2].max(axis=1)
+    keep = np.flatnonzero((hi > q.min(axis=0)).all(axis=1) & (lo < q.max(axis=0)).all(axis=1) & (np.ptp(v[:, :, 2], axis=1) < 0.6))
+    v = v[keep]
+    tree = shapely.STRtree(shapely.polygons(np.concatenate([v[:, :, :2], v[:, :1, :2]], axis=1)))
+    i, k = tree.query(shapely.points(q), predicate="intersects")
+    n = np.cross(v[k, 1] - v[k, 0], v[k, 2] - v[k, 0])
+    ok = np.abs(n[:, 2]) > 1e-6
+    i, k, n = i[ok], k[ok], n[ok]
+    z = v[k, 0, 2] - ((q[i] - v[k, 0, :2]) * n[:, :2]).sum(axis=1) / n[:, 2]
+    out = np.full(len(q), -np.inf)
+    np.maximum.at(out, i, z)
+    return np.where(np.isfinite(out), out, np.nan)
 
 
-def build_plant(a, rng):
+def build_plants(a, G, R, data, plants, roads=None):
+    """EV 공장과 1~5공장, 둘레의 공장 건물, 구내 바닥판과 시설."""
+    lanes = _lane_points()
+    space = siteplant.Space(G, R, data, HALL_RECTS, lanes, yard_area, road_spec)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Content", "Data", "layout.json"), encoding="utf-8") as f:
+        bld = json.load(f)["building"]
     buf = K.Buf()
-    _hall(buf, HALL_A, RECTS_A, ROOF_Z, rng, plain=(8, 9))
-    _hall(buf, HALL_B, RECTS_B, 27.0, rng)
-    _hall(buf, HALL_C, RECTS_C, 19.0, rng)
+    siteplant.ev(buf, dict(A=HALL_A, B=HALL_B, C=HALL_C, RA=RECTS_A, RB=RECTS_B, RC=RECTS_C, roof=ROOF_Z, parapet=PARAPET, plainA=(8, 9)),
+                 np.random.default_rng(3), bld["skylights"], bld["openings"])
     # 의장 건물과 1동 나머지 사이의 통로를 덮는 지붕. 밖에서는 1동 전체가 한 지붕으로 보인다.
+    white, panel = T(siteplant.EV_ROOF), T(siteplant.EV_WALL)
     for x0, y0, x1, y1 in ((180.5, 0.0, 195.0, 123.0), (0.0, 108.5, 180.5, 123.0)):
-        buf.prism([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], ROOF_Z - 0.15, ROOF_Z, "t_matte", "b_roof", T("d9dbdc"), T(ROOF), floor=True)
+        buf.prism([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], ROOF_Z - 0.15, ROOF_Z, "t_matte", "b_flat", panel, white, floor=True)
         buf.hulls.append(corners(x0, y0, x1, y1, ROOF_Z - 0.15, ROOF_Z))
     top = ROOF_Z + PARAPET
     for x0, y0, x1, y1, z0 in ((180.5, 0.0, 195.0, 0.4, 9.0), (0.0, 108.5, 0.4, 123.0, 9.0),     # 통로 입구의 윗벽
                                (-0.3, -0.3, 180.5, 0.1, ROOF_Z + 0.02), (-0.3, 0.1, 0.1, 108.5, ROOF_Z + 0.02)):  # 의장 건물 위 난간벽
-        buf.box(x0, y0, z0, x1, y1, top, "b_panel", T(PANEL), hull=True)
+        buf.box(x0, y0, z0, x1, y1, top, "b_iso", panel, hull=True)
     for y in np.arange(6.0, 120.0, 12.0):                           # 통로 조명
         buf.box(187.2, y - 0.6, ROOF_Z - 0.22, 188.0, y + 0.6, ROOF_Z - 0.15, "lamp_white")
     for x in np.arange(6.0, 178.0, 12.0):
         buf.box(x - 0.6, 115.4, ROOF_Z - 0.22, x + 0.6, 116.2, ROOF_Z - 0.15, "lamp_white")
     for rects in LINKS:                                             # 동과 동을 잇는 공중 통로
         for x0, y0, x1, y1 in rects:
-            buf.prism([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], 7.5, 12.5, "b_panel", "b_roof", T(PANEL), T(ROOF), base=0.0, floor=True)
+            buf.prism([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], 7.5, 12.5, "b_iso", "b_flat", panel, white, base=0.0, floor=True)
             buf.hulls.append(corners(x0, y0, x1, y1, 7.5, 12.5))
             for cx, cy in ((x0 + 1.2, y0 + 1.2), (x1 - 1.2, y0 + 1.2), (x1 - 1.2, y1 - 1.2), (x0 + 1.2, y1 - 1.2)):
                 buf.box(cx - 0.4, cy - 0.4, Z_LAND - 0.3, cx + 0.4, cy + 0.4, 7.5, "t_metal", T("9aa0a6"), hull=True)
     buf.into(a.part("plant"))
+
+    keep, tree = _doors(), cKDTree(lanes)
+
+    def busy(x, y):
+        return R.on_road(x, y, 0.4) | yard_area(x, y, 0.5)
+
+    rng = np.random.default_rng(17)
+    near = defaultdict(K.Buf)                                       # 800 m 칸마다 메시 하나. 화면 밖의 칸은 그리지 않는다
+    for b, p, z0, zb, h in plants:
+        st = siteplant.FACTORY.get(b["id"])
+        if st:
+            buf = K.Buf()
+            siteplant.building(buf, p, z0, zb, h, st, np.random.default_rng(b["id"] % 9973), keep, st["zones"], G.z, busy)
+            buf.hulls.append(_building_hull(p, zb, z0 + h, tree))
+            buf.into(a.part(st["id"].lower()))
+            continue
+        st = siteplant.OTHERS[b["id"] % len(siteplant.OTHERS)]
+        if h < 9.0:
+            st = dict(st, bands=[(3.4, 4.6)], low_h=1.2, door_h=4.0)
+        st = dict(st, plain_glass=True, pier=2, pipe=4)
+        buf = near[tuple(int(v // 800.0) for v in p.mean(axis=0))]
+        siteplant.building(buf, p, z0, zb, h, st, rng, keep, [((0.0, 0.0, 1.0, 1.0), st["kind"], "u" if b["id"] % 2 else "v")], G.z, busy, detail=False)
+        buf.hulls.append(_building_hull(p, zb, z0 + h, tree))
+    for (i, j), buf in sorted(near.items()):
+        buf.into(a.part(f"factories_{i + 1}{j + 1}"))
+
+    polys = [shapely.Polygon(p).buffer(0) for _, p, _, _, _ in plants]
+    polys = [q for q in polys if q.geom_type == "Polygon"]
+    halls = [shapely.Polygon(q) for q in (HALL_A, HALL_B, HALL_C)]
+    clip = shapely.box(-15.0, -15.0, 197.0, 125.0).union(shapely.box(*LAWN))
+    ground = K.Buf()
+    siteplant.yard_works(ground, G, space, halls, rng)
+    ground.into(a.part("yardworks_ev"))
+    ground = K.Buf()
+    siteplant.aprons(ground, G, space, polys + halls, clip, [shapely.box(*LAWN).buffer(3.0, join_style="mitre")],
+                     halls + [q for q, (b, *_) in zip(polys, plants) if b["id"] in siteplant.FACTORY])
+    main = {b["id"]: shapely.Polygon(p) for b, p, *_ in plants if b["id"] in siteplant.FACTORY}
+    siteplant.yard_works(ground, G, space, list(main.values()), rng)
+    ids = [q.wkb for q in main.values()]
+    siteplant.yard_works(ground, G, space, [q for q in polys if q.area > 6000.0 and q.wkb not in ids], rng, rich=False)
+    lids = K.Buf()                                                  # 노면에 놓는 뚜껑. 도로 검사가 따로 보도록 파트를 나눈다
+    man, drain, yaws = siteplant.covers(ground, G, R, road_spec, PLANT_AREA, rng)
+    for name, pts, yaw in () if roads is None else (("manhole", man, 0.0), ("drain", drain, yaws)):
+        q = np.asarray(pts)
+        z = _drop(roads, q)
+        for d in ((0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5)):    # 뚜껑은 평평하다. 비탈이나 이음매 위에는 놓지 않는다
+            z = np.where(np.abs(_drop(roads, q + d) - z) < 0.012, z, np.nan)
+        ok = ~np.isnan(z)
+        siteplant.P.put(lids, name, np.c_[q, z - 0.004][ok], np.broadcast_to(np.asarray(yaw, float), len(q))[ok])
+    ground.into(a.part("yardworks"))
+    if roads is not None:
+        x, y, z = np.r_[q[ok][0], z[ok][0]]                         # 파트마다 충돌체가 하나는 있어야 해서 첫 뚜껑 밑에 묻는다
+        lids.hulls.append(corners(x - 0.3, y - 0.3, x + 0.3, y + 0.3, z - 0.25, z - 0.03))
+        lids.into(a.part("covers"))
+    return space
 
 
 # ---------------------------------------------------------------- 나무
@@ -1274,54 +1304,11 @@ def _clump(rng, c, r, seg, rings, z0, z1):
     return m
 
 
-def _tufts(rng, cen, count, z0, z1):
-    """수관 겉에 꽂은 작은 잎 다발. 윤곽을 잘게 깨뜨린다. 법선은 수관 바깥을 향하게 해서 뭉치와 같이 밝아진다."""
-    buf = K.Buf()
-    cen = np.asarray(cen, float)
-    for _ in range(count):
-        x, y, z, r = cen[rng.integers(len(cen))]
-        d = rng.normal(size=3)
-        d[2] = abs(d[2]) * 0.8 - 0.25
-        d /= np.linalg.norm(d)
-        o = np.array([x, y, z]) + d * r * np.array([1.0, 1.0, 0.78]) * rng.uniform(0.92, 1.12)
-        u = np.cross(d, rng.normal(size=3))
-        u /= np.linalg.norm(u)
-        w = np.cross(d, u) * rng.uniform(0.5, 1.0) + d * rng.uniform(-0.4, 0.7)
-        size = rng.uniform(0.32, 0.6)
-        p = np.array([o - u * size, o + u * size, o + w * size * 1.7])
-        shade = -(0.52 + 0.40 * np.clip((o[2] - z0) / (z1 - z0), 0, 1) + rng.uniform(-0.06, 0.10))
-        for tri in ((0, 1, 2), (0, 2, 1)):                          # 양면
-            buf.add(p, np.tile(d, (3, 1)), None, [tri], "t_leaf", np.full((3, 3), shade))
-    return buf.mesh()
-
-
-def _tree_broad(rng, clumps, seg, rings, limbs=True, tufts=0):
-    """활엽수. 줄기 위에 굵은 가지 몇 개와 잎 뭉치 clumps 개."""
-    buf = K.Buf()
-    bark = T("4a3d30")
-    fork = np.array([rng.uniform(-0.12, 0.12), rng.uniform(-0.12, 0.12), 2.7])
-    strut(buf, (0, 0, -0.2), fork, 0.17, "t_matte", bark)
-    m = buf.mesh() if clumps > 1 else M.cone(0.22, 0.12, 3.6, "t_matte", seg=5, at=(0, 0, 1.6))
-    if clumps == 1:
-        m.col = np.tile(bark, (len(m.v), 1))
-        m.add(_clump(rng, (0, 0, 5.3), 2.9, seg, rings, 2.6, 8.0))
-        return m
-    cen = []
-    for i in range(clumps):
-        a = 2.399 * i + rng.uniform(-0.3, 0.3)                      # 황금각으로 돌려 가며 고르게
-        t = (i + 0.5) / clumps
-        rad = 2.15 * math.sqrt(1.0 - (2.0 * t - 1.0) ** 2 * 0.72) * rng.uniform(0.75, 1.0)
-        cen.append((rad * math.cos(a), rad * math.sin(a), 3.7 + 3.6 * t + rng.uniform(-0.25, 0.25), rng.uniform(1.15, 1.65)))
-    cen.append((0.0, 0.0, 5.4, 1.9))                                # 가운데를 메운다
-    if limbs:
-        buf = K.Buf()
-        for x, y, z, _ in sorted(cen, key=lambda q: q[2])[:5]:
-            strut(buf, fork, (x * 0.8, y * 0.8, z - 0.3), 0.07, "t_matte", bark)
-        m.add(buf.mesh())
-    for x, y, z, r in cen:
-        m.add(_clump(rng, (x, y, z), r, seg, rings, 2.6, 8.4))
-    if tufts:
-        m.add(_tufts(rng, cen, tufts, 2.6, 8.4))
+def _tree_far(rng):
+    """900 m 밖의 활엽수. 줄기와 수관 덩어리 하나."""
+    m = M.cone(0.22, 0.12, 3.6, "t_matte", seg=5, at=(0, 0, 1.6))
+    m.col = np.tile(T("4a3d30"), (len(m.v), 1))
+    m.add(_clump(rng, (0, 0, 5.3), 2.9, 6, 4, 2.6, 8.0))
     return m
 
 
@@ -1382,9 +1369,8 @@ def build_green(a, G, R, data, built):
     shape = rng.integers(0, 3, n)
     lod = np.where(d < 260.0, 0, np.where(d < 900.0, 1, 2))
     lod[pine] = 3
-    tmpl = {0: [_tree_broad(rng, 11, 10, 6, tufts=170) for _ in range(3)],
-            1: [_tree_broad(rng, 5, 7, 5, limbs=False, tufts=36) for _ in range(3)],
-            2: [_tree_broad(rng, 1, 6, 4)] * 3, 3: [_tree_pine()] * 3}
+    kit = [siteplant.P.kit("broad_" + k) for k in "abc"]            # 블렌더에서 빚은 나무 (blender/tree_kit.py)
+    tmpl = {0: kit, 1: [siteplant.P.kit(f"broad_{k}_far") for k in "abc"], 2: [_tree_far(rng)] * 3, 3: [_tree_pine()] * 3}
     girth = scale * rng.uniform(0.85, 1.15, n)
     wide = np.c_[girth, girth, scale * rng.uniform(0.9, 1.2, n)]
     buf = K.Buf()
@@ -1955,13 +1941,15 @@ def _handover(buf, G, R, yard, quay_top):
         json.dump(ground, f, separators=(",", ":"))
 
 
-def built_mask(L, data):
+def built_mask(L, data, more=()):
     """가까운 격자에 그린 건물과 탱크 자리."""
     g = L.near
     img = g.image()
     dr = ImageDraw.Draw(img)
     for b in data["buildings"]:
         dr.polygon(g.px(b["p"]), fill=1, outline=1)
+    for q in more:                                                  # 구내 시설
+        dr.polygon(g.px(np.asarray(q.exterior.coords)[:-1]), fill=1, outline=1)
     for t in data["tanks"]:
         (x0, y0), (x1, y1) = g.px([(t[0] - t[2], t[1] - t[2]), (t[0] + t[2], t[1] + t[2])])
         dr.ellipse([x0, y0, x1, y1], fill=1)
@@ -1981,8 +1969,7 @@ def assets():
     roads = R.build(a)
     build_rails(G, R, data, roads)
     roads.into(a.part("roads"))
-    build_town(a, G, data, R)
-    build_plant(a, np.random.default_rng(3))
+    space = build_plants(a, G, R, data, build_town(a, G, data, R), a.get("roads").mesh)
     works = K.Buf()
     big = [w for w in R.ways if w.get("b") and w["length"] > 2500.0]
     if len(big) == 2:
@@ -1990,7 +1977,7 @@ def assets():
     build_power(G, data, works)
     build_street(G, R, works)
     works.into(a.part("works"))
-    built = built_mask(L, data)
+    built = built_mask(L, data, space.used)
     build_green(a, G, R, data, built)
     build_cars(a, G, R, data, built)
     build_yard(a, G, R, data)

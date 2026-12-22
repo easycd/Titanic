@@ -354,7 +354,7 @@ FAutoConsoleCommandWithWorldAndArgs GCmdFollow(
 	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdCamera(
-	TEXT("Titanic.Camera"), TEXT("카메라. factory | door | yard | pier 로 이동, speed <m/s> 로 속도."),
+	TEXT("Titanic.Camera"), TEXT("카메라. factory | door | yard | pier 로 이동, at <x y z 보는점x y z> 로 아무 자리(공장 좌표 m), speed <m/s> 로 속도."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
@@ -367,6 +367,11 @@ FAutoConsoleCommandWithWorldAndArgs GCmdCamera(
 		if (Verb == TEXT("speed") && Args.Num() > 1)
 		{
 			Pawn->SetCameraSpeed(FCString::Atof(*Args[1]));
+		}
+		else if (Verb == TEXT("at") && Args.Num() > 6)
+		{
+			Pawn->LookFrom(FCString::Atod(*Args[1]), FCString::Atod(*Args[2]), FCString::Atod(*Args[3]),
+				FCString::Atod(*Args[4]), FCString::Atod(*Args[5]), FCString::Atod(*Args[6]));
 		}
 		else
 		{

@@ -91,6 +91,11 @@ PALETTE = {
     "b_roof": ("ffffff", 0.25, 0.5),
     "b_flat": ("ffffff", 0.0, 0.9),
     "b_glass": ("ffffff", 0.0, 0.2),
+    "b_iso": ("ffffff", 0.1, 0.5),                  # 가로로 댄 단열 패널
+    "b_rib": ("ffffff", 0.25, 0.5),                 # 골강판 지붕 (박공은 메시로 만든다)
+    "b_solar": ("ffffff", 0.35, 0.16),
+    "g_plant": ("ffffff", 0.0, 0.92),               # 공장 구내의 묵은 아스팔트
+    "g_slab": ("ffffff", 0.0, 0.88),                # 건물 둘레의 콘크리트 판
     "t_leaf": ("ffffff", 0.0, 0.9),
     "t_matte": ("ffffff", 0.0, 0.85),
     "t_gloss": ("ffffff", 0.4, 0.32),
@@ -118,6 +123,7 @@ PALETTE = {
 DETAIL = {
     "g_soft": 1, "g_canopy": 2, "g_asphalt": 3, "g_hard": 4, "b_flat": 4, "g_water": 5, "b_wall": 6, "b_panel": 7,
     "b_roof": 8, "g_rock": 9, "g_reed": 10, "b_glass": 11, "g_bare": 12, "g_farm": 13, "g_park": 14, "t_leaf": 15,
+    "b_iso": 18, "g_plant": 19, "g_slab": 20, "b_solar": 21, "b_rib": 22,
 }
 DETAIL.update({f"road_{n}": 32 + n for n in range(0, 9)})
 DETAIL.update({f"road_o{n}": 48 + n for n in range(1, 5)})

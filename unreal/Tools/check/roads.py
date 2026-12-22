@@ -275,6 +275,8 @@ class Check:
             worst = max(hits, key=lambda q: q[2])
             note = {"yard": "야적장·부두 바닥 밑으로 지나감", "port": "야적장·부두 바닥 밑으로 지나감",     # 제 바닥과 선적 비탈을 그 위에 따로 그린다
                     "works": "울산대교가 내려앉는 자리의 상판 밑으로 지나감"}.get(part)
+            if part == "covers" and worst[2] <= 0.04:           # 맨홀과 배수구 뚜껑은 노면에 놓인 것이다. 떠 있는 것만 문제로 센다
+                note = "맨홀과 배수구 뚜껑이 놓임"
             (self.notes[note] if note else self.found["덮임"]).append(
                 (worst[0], worst[1], f"{self.name(k)} 위에 {part}:{mat} {worst[2] * 100:.1f} cm ({len(hits)}곳)"))
         seen = set()

@@ -285,9 +285,14 @@ void ATwinPawn::GoToPlace(ETwinPlace Place)
 
 void ATwinPawn::LookAtGround(double X, double Y, double Z, double Distance)
 {
+	LookFrom(X, Y - Distance * 0.75, Z + Distance * 0.65, X, Y, Z);
+}
+
+void ATwinPawn::LookFrom(double EyeX, double EyeY, double EyeZ, double X, double Y, double Z)
+{
 	StopFollowing();
 	const FVector Target = TwinData::ToPoint(X, Y, Z);
-	const FVector Eye = TwinData::ToPoint(X, Y - Distance * 0.75, Z + Distance * 0.65);
+	const FVector Eye = TwinData::ToPoint(EyeX, EyeY, EyeZ);
 	SetActorLocation(Eye, false, nullptr, ETeleportType::TeleportPhysics);
 	if (UPawnMovementComponent* Movement = GetMovementComponent())
 	{

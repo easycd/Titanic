@@ -89,7 +89,7 @@ T* Tagged(T* Actor, const FString& Label, const TCHAR* Folder)
 }
 }
 
-bool FTwinBuilder::Run(bool bMeshes, bool bLevel)
+bool FTwinBuilder::Run(bool bMeshes, bool bLevel, const FString& Only)
 {
 	FString Error;
 	if (!TwinData::LoadScene(Scene, Error))
@@ -100,7 +100,7 @@ bool FTwinBuilder::Run(bool bMeshes, bool bLevel)
 	bool bOk = true;
 	if (bMeshes)
 	{
-		bOk = ImportMeshes() && bOk;
+		bOk = ImportMeshes(Only) && bOk;
 		DigitalMaterials();
 		UEditorLoadingAndSavingUtils::SavePackages(Touched, false);
 	}
@@ -772,7 +772,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	return Mesh;
 }
 
-bool FTwinBuilder::ImportMeshes()
+bool FTwinBuilder::ImportMeshes(const FString& Only)
 {
 	const FString SourceDir = FPaths::Combine(FPaths::ProjectDir(), TEXT("SourceArt"), TEXT("Models"));
 	TArray<FString> Files;
@@ -792,6 +792,17 @@ bool FTwinBuilder::ImportMeshes()
 		{
 			Parts.Add(UTF8_TO_TCHAR(Part.Mesh.c_str()), &Part);
 		}
+	}
+
+	TArray<FString> Wanted;
+	Only.ParseIntoArray(Wanted, TEXT(","));
+	const TArray<FString> AllFiles = Files;
+	if (Wanted.Num() > 0)
+	{
+		Files.RemoveAll([&Wanted](const FString& File)
+		{
+			return !Wanted.ContainsByPredicate([&File](const FString& Name) { return File.Contains(Name); });
+		});
 	}
 
 	int32 Failed = 0, NoHull = 0;
@@ -819,7 +830,7 @@ bool FTwinBuilder::ImportMeshes()
 	}
 	for (const TPair<FString, const Twin::FPartDef*>& Pair : Parts)
 	{
-		if (!Files.Contains(Pair.Key + TEXT(".glb")))
+		if (!AllFiles.Contains(Pair.Key + TEXT(".glb")))
 		{
 			UE_LOG(LogTitanic, Error, TEXT("assets.json 의 메시 %s 에 해당하는 GLB 가 없습니다"), *Pair.Key);
 			++Failed;

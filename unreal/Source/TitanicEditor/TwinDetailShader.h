@@ -8,7 +8,7 @@
 #include "CoreMinimal.h"
 
 // 그래프를 다시 만들어야 하는지 판단하는 표시. 셰이더를 고치면 숫자를 올린다.
-static const TCHAR* TwinDetailVersion = TEXT("// TwinDetail 5");
+static const TCHAR* TwinDetailVersion = TEXT("// TwinDetail 9");
 
 // 컴파일러의 문자열 길이 제한 때문에 여러 토막으로 나눠 잇는다.
 static const TCHAR* TwinDetailCode =
@@ -226,7 +226,91 @@ TEXT(R"HLSL(else if (K == 14)                                         // 야적�
 	Line *= saturate(1.6 - max(aw.x, aw.y) * 2.2);
 	Col = lerp(Col, float3(0.78, 0.78, 0.76), Line * 0.85);
 }
-else if (K == 16 || K == 17 || K >= 32)                    // 도로와 보도. 색을 텍스처(Atlas)에서 읽는다. UV 는 (폭 0~1, 길이 m)
+)HLSL")
+TEXT(R"HLSL(else if (K == 18)                                         // 가로로 댄 단열 패널 외벽 (UV 는 m). 장 1.0 x 6.0 m, 줄눈은 파인 홈
+{
+	float2 Cell = float2(6.0, 1.0);
+	float2 w = max(abs(dUx), abs(dUy));
+	float2 f = abs(frac(UV / Cell) - 0.5) * Cell;
+	float2 e = Cell * 0.5 - f;                              // 줄눈까지의 거리
+	float J = max((1.0 - smoothstep(0.012, 0.012 + w.y, e.y)) * saturate(1.5 - w.y * 7.0), (1.0 - smoothstep(0.010, 0.010 + w.x, e.x)) * saturate(1.5 - w.x * 4.0));
+	float r = D.Hash(float3(floor(UV / Cell), 13.0));
+	float Micro = saturate(1.5 - w.y * 40.0);
+	OutNormal = normalize(Nn + float3(0, 0, 1) * sin(UV.y * 6.2832 / 0.10) * 0.06 * Micro);
+	float Streak = D.Noise(P * float3(1.7, 1.7, 0.10)).w, Big = D.Noise(P * 0.06).w;
+	Col *= (0.965 + 0.05 * r) * (0.93 + 0.09 * Streak) * (0.96 + 0.08 * Big) * (1.0 - 0.45 * J);
+	OutRough = saturate(Rough - 0.06 + 0.12 * Streak);
+}
+else if (K == 19 || K == 20)                              // 공장 구내 바닥. 19 는 묵은 아스팔트, 20 은 콘크리트 판
+{
+	float Mid = saturate(1.5 - Px * 1.2);
+	float b1 = D.Noise(P * 0.021).w, b2 = D.Noise(P * 0.17).w;
+	float4 m1 = D.Noise(P * 1.3);
+	float Oil = saturate(D.Noise(P * 0.55 + 31.0).w * 4.0 - 3.05) * Mid;
+	Col *= (0.82 + 0.36 * b1) * (0.86 + 0.28 * b2) * lerp(1.0, 0.93 + 0.14 * m1.w, Mid);
+	if (K == 19)                                          // 골재는 도로 텍스처의 맨 아스팔트를 좌우로 접어 가며 읽는다
+	{
+		float2 uv = float2(0.025 + abs(frac(P.x / 2.6) * 2.0 - 1.0) * 0.050, frac(P.y / 10.35) * 0.3348);
+		float2 k = float2(0.050 / 1.3, 0.3348 / 10.35);
+		float3 Tex = Texture2DSampleGrad(Atlas, AtlasSampler, uv, dPx.xy * k, dPy.xy * k).rgb;
+		float3 Low = Texture2DSampleGrad(Atlas, AtlasSampler, uv, float2(0.4 * k.x, 0), float2(0, 0.4 * k.y)).rgb;      // 0.4 m 로 뭉갠 값으로 나눠 반복이 보이는 얼룩을 뺀다
+		Col *= lerp(1.0, dot(Tex, 0.3333) / max(dot(Low, 0.3333), 0.005), 0.8 * saturate(1.5 - Px * 6.0)) * 0.85;
+		float2 Cell = float2(7.0, 11.0), g = P.xy / Cell + 0.35 * b1, id = floor(g), q = frac(g);      // 덧씌운 자리
+		float h = D.Hash(float3(id, 2.0)), aw = Px / 7.0;
+		float2 e = float2(0.25 + 0.6 * D.Hash(float3(id, 4.0)), 0.2 + 0.6 * D.Hash(float3(id, 6.0))) + 0.06;
+		float2 In = smoothstep(0.06 - aw, 0.06 + aw, q) * (1.0 - smoothstep(e - aw, e + aw, q));
+		float Patch = In.x * In.y * step(0.80, h);
+		// 포장 이음매(4 m 마다)와 가로 금. 메운 자리라 검다
+		float2 c = float2(P.x / 4.0, P.y / 17.0), ci = floor(c);
+		float s1 = abs(c.x - round(c.x)) * 4.0 + 0.05 * (m1.w - 0.5);
+		float s2 = abs(frac(c.y) - 0.15 - 0.7 * D.Hash(float3(ci, 8.0))) * 17.0 + 0.5 * (m1.w - 0.5) + 0.8 * (b2 - 0.5);
+		float Seam = (1.0 - smoothstep(0.012, 0.02 + Px, abs(s1))) * saturate(b2 * 2.5 - 0.7);
+		Seam = max(Seam, (1.0 - smoothstep(0.015, 0.025 + Px, abs(s2))) * step(0.55, D.Hash(float3(ci, 5.0))));
+		Col *= (1.0 - 0.24 * Patch) * (1.0 - 0.42 * Seam * saturate(1.5 - Px * 10.0));
+		OutRough = saturate(Rough - 0.10 * Patch);
+	}
+	else
+	{
+		float Grain = D.Noise(P * 34.0).w;
+		Col *= lerp(1.0, 0.90 + 0.20 * Grain, saturate(1.5 - Px * 40.0));
+		float2 Cell = float2(6.0, 5.0);
+		float2 q = (0.5 - abs(frac(P.xy / Cell) - 0.5)) * Cell;
+		float Joint = 1.0 - smoothstep(0.012, 0.012 + Px, min(q.x, q.y));
+		float r = D.Hash(float3(floor(P.xy / Cell), 9.0));
+		float Edge = 1.0 - smoothstep(0.0, 0.5, min(q.x, q.y));       // 줄눈 둘레에 낀 때
+		Col *= (0.90 + 0.18 * r) * (1.0 - 0.10 * Edge * Mid) * (1.0 - 0.50 * Joint * saturate(1.5 - Px * 8.0));
+	}
+	Col *= 1.0 - 0.45 * Oil;
+	OutRough = saturate(OutRough - 0.25 * Oil);
+}
+else if (K == 21)                                         // 태양광 모듈 (UV 는 m). 장 1.13 x 2.28 m
+{
+	float2 Cell = float2(1.13, 2.28);
+	float2 w = max(abs(dUx), abs(dUy)), q = (0.5 - abs(frac(UV / Cell) - 0.5)) * Cell;
+	float Frame = max((1.0 - smoothstep(0.018, 0.018 + w.x, q.x)) * saturate(1.5 - w.x * 6.0), (1.0 - smoothstep(0.018, 0.018 + w.y, q.y)) * saturate(1.5 - w.y * 4.0));
+	float2 c = abs(frac(UV / float2(0.1883, 0.095)) - 0.5);
+	float Grid = max(smoothstep(0.47 - w.x * 5.0, 0.49, c.x), smoothstep(0.46 - w.y * 10.0, 0.49, c.y)) * saturate(1.5 - max(w.x, w.y) * 24.0);
+	float r = D.Hash(float3(floor(UV / Cell), 17.0));
+	Col *= (0.85 + 0.30 * r) * (1.0 + 0.7 * Grid);
+	Col = lerp(Col, float3(0.42, 0.44, 0.46), Frame * 0.8);
+	OutRough = lerp(0.16, 0.45, Frame);
+}
+else if (K == 22)                                         // 골강판 지붕 (UV 는 m, v 가 물이 흐르는 방향). 박공은 메시로 만든다
+{
+	float w = max(abs(dUx.x), abs(dUy.x));
+	float Rib = saturate(1.5 - w * 7.0);
+	float s = frac(UV.x / 0.45);
+	float Bump = (smoothstep(0.0, 0.12, s) - smoothstep(0.12, 0.24, s));
+	OutNormal = normalize(Nn + Tu * (s < 0.12 ? -1.0 : 1.0) * Bump * 0.45 * Rib);
+	float Sheet = D.Hash(float3(floor(UV.x / 0.9), floor(UV.y / 12.0), 3.0));
+	float Run = D.Noise(float3(UV.x * 1.3, UV.y * 0.06, 2.0)).w, Big = D.Fbm3(P * 0.045).w;
+	float Lap = (1.0 - smoothstep(0.03, 0.03 + Px, abs(frac(UV.y / 12.0) - 0.5) * 12.0)) * saturate(1.5 - Px * 5.0);
+	Col *= (0.93 + 0.11 * Sheet) * (0.84 + 0.22 * Run) * (0.84 + 0.30 * Big) * (1.0 - 0.25 * Lap);
+	Col = lerp(Col, Col * float3(0.78, 0.60, 0.46), saturate(Run * 2.4 - 1.75) * saturate(Big * 3.0 - 1.2) * 0.7);      // 녹물 자국
+	OutRough = saturate(Rough + 0.12 * (Run - 0.5));
+}
+)HLSL")
+TEXT(R"HLSL(else if (K == 16 || K == 17 || K >= 32)                    // 도로와 보도. 색을 텍스처(Atlas)에서 읽는다. UV 는 (폭 0~1, 길이 m)
 {
 	// 텍스처 안의 자리는 Tools/modeling/roadkit.py 의 ATLAS 와 같다. 차로 폭 0.1287, 점선 두 마디 0.3348 이 10.35 m
 	const float Lane = 0.1287, Tile = 10.35;
@@ -289,8 +373,29 @@ else if (K == 16 || K == 17 || K >= 32)                    // 도로와 보도. 
 	}
 	// 읽는 자리가 띠 안에서 건너뛰므로 흐림 정도는 띠의 UV 기울기로 직접 준다
 	float3 Tex = Texture2DSampleGrad(Atlas, AtlasSampler, float2(ua, va), float2(dUx.x * su, dUx.y * sv), float2(dUy.x * su, dUy.y * sv)).rgb;
-	Col = Tex * 0.69 * (0.9 + 0.2 * D.Noise(P * 0.4).w);
+	Col = Tex * 0.80 * (0.9 + 0.2 * D.Noise(P * 0.4).w) * (0.86 + 0.28 * D.Noise(P * 0.031).w);
 	OutRough = 0.86;
+	if (K >= 32)                                            // 닳은 자국: 바퀴 자리, 덧씌운 자리, 금. 칠한 선(밝은 화소)도 같이 닳는다
+	{
+		float L2 = max((float)((K - 32) & 15), 1.0);
+		float x = frac(UV.x * L2);                          // 차로 안의 자리
+		float Wheel = exp(-pow((abs(x - 0.5) - 0.26) * 9.0, 2.0));
+		float n1 = D.Noise(float3(UV.x * L2 * 1.5, UV.y * 0.05, 4.0)).w;
+		float n2 = D.Noise(P * 3.1).w;
+		float Lum = dot(Col, float3(0.33, 0.34, 0.33));
+		float Worn = saturate(n2 * 2.2 - 1.05) * saturate(Lum * 6.0 - 0.6) * saturate(1.5 - Px * 3.0);
+		Col = lerp(Col, float3(0.055, 0.056, 0.058), Worn * 0.75);
+		Col *= 1.0 - 0.17 * Wheel * (0.5 + n1);
+		OutRough -= 0.12 * Wheel;
+		float2 c = float2(UV.x * L2, UV.y / 9.0), id = floor(c), q = frac(c);
+		float h = D.Hash(float3(id, 21.0)), len = 0.2 + 0.6 * D.Hash(float3(id, 22.0));
+		float2 aw = max(abs(dUx), abs(dUy)) * float2(L2, 1.0 / 9.0);
+		float2 In = smoothstep(0.08 - aw, 0.08 + aw, q) * (1.0 - smoothstep(float2(0.92, 0.1 + len) - aw, float2(0.92, 0.1 + len) + aw, q));
+		Col *= 1.0 - 0.24 * In.x * In.y * step(0.90, h);
+		float v = UV.y / 23.0, vi = floor(v);                // 가로 금. 메운 자리라 검고, 23 m 마다 있거나 없다
+		float s = abs(v - vi - 0.15 - 0.7 * D.Hash(float3(vi, 8.0, 3.0))) * 23.0 + 0.5 * (n1 - 0.5) + 0.12 * (n2 - 0.5);
+		Col *= 1.0 - 0.45 * (1.0 - smoothstep(0.015, 0.025 + Px, abs(s))) * step(0.5, D.Hash(float3(vi, 5.0, 3.0))) * saturate(1.5 - Px * 10.0);
+	}
 	OutMetal = 0.0;
 }
 return Col;
