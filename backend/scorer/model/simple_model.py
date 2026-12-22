@@ -41,6 +41,10 @@ PARAMS = dict(
     # Unreal 시연 실측(재원, backend.md)으로 검증 (MODEL.md). C 는 두 실행으로 정해지지 않아 남는 조 모두(16 - 주차 8)로 둔다.
     # 9da9429 코어(경사로 한 줄)에서는 B 7, C 5 였다
     loaders={"B": 10, "C": 8},
+    # C-08 맞추기 스위치. 기본값은 지금 모양(B, 상한 있음, 배율 1)이라 숫자가 바뀌지 않는다.
+    # A(상한 풀고 선적 한 대 시간을 늘림)는 CALIBRATION_A. 팀이 정하면 기본값을 바꾼다 (MODEL.md "C-08 맞추기 스위치")
+    use_loaders_cap=True,                           # 거짓이면 loaders 상한을 쓰지 않는다
+    job_scale=1.0,                                  # 선적 한 대의 로봇 시간(job_time)에 곱한다
     t_transit={"EV": 503, "F1": 359, "F2": 371, "F3": 302, "F4": 256, "F5": 287},  # 공장을 나와 칸에 서기까지 평균 (측정)
     k_reloc=1.0,                                    # 옮겨 세움에 곱하는 보정 계수 (양쪽 통로를 셈한 뒤 1.0 으로 맞음. MODEL.md)
     t_park_mean=240.0,                              # 주차 한 대에 로봇이 쓰는 시간. 코어 ParkingPairs 의 처음 값
@@ -59,6 +63,10 @@ PARAMS = dict(
     reloc_pairs=None,
     t_reloc_dedicated=480.0,                        # 재배치 전용 조가 한 대를 옮기는 시간. 대기 자리에서 나가 옮기고 돌아오며 열이 비기를 기다린 것까지 (실측 약 8분, api.md 2026-12-21)
 )
+
+# C-08 의 A 안 (2026-12-22, 계산). 재원 실측 다섯 가지(이벤트 없음, AMR NONE·SMALL, 지연 NONE·MEDIUM)의 S1 늦음 순서가 맞고
+# 크기는 두 배쯤 크다. 오차 절댓값 합 A 372분, 지금(B) 346분. 아직 기본값이 아니다
+CALIBRATION_A = dict(use_loaders_cap=False, job_scale=2.7)
 
 
 def read_csv(path):
@@ -168,6 +176,11 @@ def reserve(n, every, hub=None):
     if not every:
         return floor
     return max(floor, min(n - 1, math.ceil(PARAMS["t_park_mean"] / max(every, 1.0) * 1.5)))
+
+
+def cap_of(p, hub):
+    """선적에 쓰이는 조 수의 위 한계. use_loaders_cap 이 거짓이면 없음(None)"""
+    return (p.get("loaders") or {}).get(hub) if p.get("use_loaders_cap", True) else None
 
 
 def finish(start, work, hub, robots, fault_list, every, cap=None, park=None):
@@ -435,7 +448,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         else:                                       # 선적 조가 옮긴다. 줄임: 고장과 주차 조의 변화는 보지 않고 선적 시작 전의 조 수로 나눈다
             n0 = robots.get(hub_m, 1)
             k0 = max(1, n0 - (reserve(n0, 0, hub_m) if park_of.get(hub_m) is None else park_of[hub_m]))
-            k0 = min(k0, p.get("loaders", {}).get(hub_m) or k0)
+            k0 = min(k0, cap_of(p, hub_m) or k0)
             done_m = base + (move_work.get(hub_m, 0.0) + t_move) / k0
         if shuts_by(a, done_m):
             blocked += 1
@@ -614,7 +627,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
             load_faults += [(h, base, reloc_done[h])] * reloc_pairs[h]       # 다 옮기면 선적 조로 돌아간다 (api.md)
             hub_t[h] = load_start
             continue
-        busy_until = finish(base, move_work.get(h, 0.0), h, robots, fault_list, every.get(h, 0.0), p.get("loaders", {}).get(h), park_of.get(h)) if move_work.get(h) else base
+        busy_until = finish(base, move_work.get(h, 0.0), h, robots, fault_list, every.get(h, 0.0), cap_of(p, h), park_of.get(h)) if move_work.get(h) else base
         reloc_done[h] = busy_until
         hub_t[h] = max(load_start, busy_until)
     detail["robots"] = {h: dict(park=park_of.get(h), relocate=reloc_pairs.get(h, 0)) for h in robots}   # 받는 범위로 맞춘 뒤의 배분
@@ -668,11 +681,11 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         _, ship, _ = target[v]
         level = deck_level(p["deck"], deck_pos[ship] % deck_total)        # 갑판이 차면 그 배의 갑판만 비운다 (9da9429)
         deck_pos[ship] += 1
-        work = job_time(yard, where[v], ship, level[3], p)
+        work = job_time(yard, where[v], ship, level[3], p) * p.get("job_scale", 1.0)
         key = (hub, r)
         if reloc_count.get(key):
             work += reloc_time.get(key, 0.0) * p["k_reloc"] / reloc_count[key]   # 그 지역을 꺼내며 옮겨 세우는 시간을 나눠 얹는다
-        hub_t[hub] = finish(max(hub_t[hub], now), work, hub, robots, load_faults, every.get(hub, 0.0), p.get("loaders", {}).get(hub), park_of.get(hub))
+        hub_t[hub] = finish(max(hub_t[hub], now), work, hub, robots, load_faults, every.get(hub, 0.0), cap_of(p, hub), park_of.get(hub))
         ship_t[ship] = max(ship_t[ship], now) + level[2]
         done[v] = max(hub_t[hub], ship_t[ship])
         busy = [hub_t[k[1]] for k, h in ready.items() if h]
