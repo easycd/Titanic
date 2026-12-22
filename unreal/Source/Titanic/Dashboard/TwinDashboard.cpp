@@ -493,7 +493,45 @@ bool STwinDashboard::SaveWork(FString& Path, const FString& Name) const
 			W.Pair >= 0 ? *(TEXT("AMR-") + FString(UTF8_TO_TCHAR(Flow.PairName(W.Pair).c_str()))) : TEXT(""),
 			W.Slot >= 0 ? UTF8_TO_TCHAR(F->GetVehicleLog().Slots()[static_cast<size_t>(W.Slot)].Id.c_str()) : TEXT(""));
 	}
+	// 실은 차마다
+	std::vector<Twin::FLoadRow> Rows;
+	Flow.LoadRows(T0, T1, Rows);
+	FString Loads = TEXT("level,vin,factory,region,plan_ship,ship,parked_s,queued_s,amr_start_s,lift_s,loaded_s,amr,from_slot\n");
+	for (const Twin::FLoadRow& L : Rows)
+	{
+		const Twin::FVehicleRecord* R = F->GetRecord(L.Sequence);
+		Loads += FString::Printf(TEXT("%s,%s,%s,%s,%s,%d,%.0f,%.0f,%.0f,%.0f,%.0f,AMR-%s,%s\n"), Level, R ? UTF8_TO_TCHAR(R->Vin.c_str()) : TEXT(""), R ? UTF8_TO_TCHAR(R->Factory.c_str()) : TEXT(""),
+			R ? UTF8_TO_TCHAR(R->Region.c_str()) : TEXT(""), R ? UTF8_TO_TCHAR(R->PlanShip.c_str()) : TEXT(""), L.Ship, R ? R->TParked : -1.0, L.TQueued, L.TStart, L.TLift, L.TDrop,
+			UTF8_TO_TCHAR(Flow.PairName(L.Pair).c_str()), L.From >= 0 ? UTF8_TO_TCHAR(F->GetVehicleLog().Slots()[static_cast<size_t>(L.From)].Id.c_str()) : TEXT(""));
+	}
+	// 칸에서 꺼내는 일마다
+	std::vector<Twin::FMoveRow> MoveList;
+	Flow.MoveRows(T0, T1, MoveList);
+	FString MoveCsv = TEXT("level,kind,amr,vin,from_slot,prev_free_s,plan_s,ready_s,start_s,lift_s,drop_s,free_s\n");
+	for (const Twin::FMoveRow& M : MoveList)
+	{
+		const Twin::FVehicleRecord* R = F->GetRecord(M.Sequence);
+		MoveCsv += FString::Printf(TEXT("%s,%s,AMR-%s,%s,%s,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n"), Level, M.Kind == 1 ? TEXT("load") : M.Kind == 2 ? TEXT("rehandle") : TEXT("relocate"),
+			UTF8_TO_TCHAR(Flow.PairName(M.Pair).c_str()), R ? UTF8_TO_TCHAR(R->Vin.c_str()) : TEXT(""), M.From >= 0 ? UTF8_TO_TCHAR(F->GetVehicleLog().Slots()[static_cast<size_t>(M.From)].Id.c_str()) : TEXT(""),
+			M.TPrevFree, M.TPlan, M.TFirst, M.TStart, M.TLift, M.TDrop, M.TFree);
+	}
+	FFileHelper::SaveStringToFile(MoveCsv, *FPaths::Combine(FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard"))), FString::Printf(TEXT("move_%s.csv"), *Name)), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	// 선적 조가 비었는데 일을 정하지 못한 때 (15초마다 한 줄)
+	FString Stalls = TEXT("level,t_s,hub,why,free_load_pairs,queued\n");
+	const TCHAR* Why[4] = {TEXT("route_gap"), TEXT("car_moving"), TEXT("blocker_arriving"), TEXT("closed")};
+	int32 NumStalls = 0;
+	for (const Twin::FLoadStall& S : Flow.LoadStalls())
+	{
+		if (S.T >= T0 && S.T <= T1)
+		{
+			Stalls += FString::Printf(TEXT("%s,%.0f,%s,%s,%d,%d\n"), Level, S.T, UTF8_TO_TCHAR(Flow.HubId(S.Hub).c_str()), Why[FMath::Clamp(S.Why, 0, 3)], S.FreePairs, S.Queued);
+			++NumStalls;
+		}
+	}
 	const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard")));
+	FFileHelper::SaveStringToFile(Loads, *FPaths::Combine(Dir, FString::Printf(TEXT("load_%s.csv"), *Name)), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	FFileHelper::SaveStringToFile(Stalls, *FPaths::Combine(Dir, FString::Printf(TEXT("load_stall_%s.csv"), *Name)), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	UE_LOG(LogTitanic, Display, TEXT("실은 차 %d대와 선적이 멈춘 때 %d번을 썼습니다"), static_cast<int32>(Rows.size()), NumStalls);
 	Path = FPaths::Combine(Dir, FString::Printf(TEXT("pair_work_%s.csv"), *Name));
 	const bool bPairs = FFileHelper::SaveStringToFile(Pairs, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	const bool bExits = FFileHelper::SaveStringToFile(Exits, *FPaths::Combine(Dir, FString::Printf(TEXT("exit_wait_%s.csv"), *Name)), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
