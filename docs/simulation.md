@@ -119,7 +119,7 @@ EV 공장만 라인까지 만들었다. 나머지 다섯 곳은 지도의 공장
 
 ## 시뮬레이션 모드
 
-화면 오른쪽 위의 `시뮬레이션 켜기` 버튼이나 `Titanic.Sim on`으로 켠다.
+처음부터 켜져 있다(`unreal/Config/DefaultGame.ini` 의 `bSimulation`). 실행 중에는 `Titanic.Sim on`, `Titanic.Sim off` 로 바꾼다.
 
 1. `Content/Data/sim/production_plan.csv`(공장 여섯 곳의 생산계획서)를 읽는다.
 2. 같은 폴더에 `parking_assignment.csv`(배치 결과)가 있으면 읽는다.

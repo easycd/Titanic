@@ -146,6 +146,13 @@ TArray<FRow> Rows(const FDashRun& Run)
 		return X < 0.0 || Y < 0.0 ? FString(TEXT("-")) : FMath::Abs(M) < 50.0 ? FString(TEXT("동일")) : (M > 0.0 ? TEXT("+") : TEXT("−")) + KmText(FMath::Abs(M));
 	};
 	Add(TEXT("AMR 이동 거리"), Km(N.AmrDistanceM), Km(P.AmrDistanceM), Km(A.AmrDistanceM), SignedKm(A.AmrDistanceM, P.AmrDistanceM), SignedKm(A.AmrDistanceM, N.AmrDistanceM));
+	if (Run.Level == 0)
+	{
+		for (FRow& R : Out)
+		{
+			R.Cells[5] = TEXT("-");                         // 미대응을 적용했으니 견줄 것이 없다. 차이는 예측 오차에 있다
+		}
+	}
 	return Out;
 }
 }
@@ -207,6 +214,7 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 	}
 
 	// 재배치 목록과 칸 배정. 목록을 받을 때 건너뛴 줄도 실제값의 blocked 에 넣는다
+	Run.Carried = Flow.NumRelocQueued();
 	Run.Skipped0 = Flow.NumRelocSkipped();
 	Run.ClosedSkipped0 = Flow.RelocSkipWhy(4);
 	if (Level >= 0 && Level < DashLevels)
@@ -617,7 +625,7 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 	{
 		const FDash D = Owner.Pin();
 		const FDashSummary* N = D.IsValid() ? LevelSummary(D->GetRun(), 0) : nullptr;
-		return N && Measured(D->GetRun()) ? TOptional<double>(N->LoadTimeS - D->GetRun().Actual.LoadTimeS) : TOptional<double>();
+		return !N || !Measured(D->GetRun()) ? TOptional<double>() : D->GetRun().Level == 0 ? 0.0 : N->LoadTimeS - D->GetRun().Actual.LoadTimeS;
 	};
 	const auto Count = [Owner](TFunction<int64(const FDashRun&)> Fn, const TCHAR* Unit)
 	{

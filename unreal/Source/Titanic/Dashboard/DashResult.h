@@ -19,6 +19,7 @@ struct FDashRun
 	int32 Level = INDEX_NONE;
 	FDashOrder Order;                                      // 적용한 응답. 미대응과 예측값 열
 	double T0 = 0.0, TEnd = 0.0;
+	int32 Carried = 0;                                     // 앞 이벤트의 재배치 가운데 적용할 때 남아 있던 줄
 	int32 Parked0 = 0;                                     // 적용할 때 야적장에 서 있던 차
 	int32 Stamp = 0;                                       // 공장 기록 번호. 처음으로 돌아가면 바뀌고 측정을 버린다
 	int32 Ship = INDEX_NONE;                               // 잰 배 (운항 계획 번호). T0 뒤 첫 출항

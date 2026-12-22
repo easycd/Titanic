@@ -157,7 +157,7 @@ B1-073-4,S,-132.00,3,1
 
 | `closed_slots` | 그 칸을 사용 불가로 두고 `until_s`(파일의 `base_s` 기준으로 옮김)에 푼다 |
 
-다른 칸(`robots`, `ships`)은 읽지 않는다. 시작 시각은 늘 처음(0초)이다. `Titanic.Dashboard dump` 로 뽑은 파일을 다시 읽으면 같은 칸에 같은 VIN 의 차가 선다(6,119대, 사용 불가 568칸으로 확인). DefaultGame.ini 의 `StartState` 는 시뮬레이션 모드(`Titanic.Sim on`)에서만 쓰고, 지금 값은 우린님 PR 6 의 `sim/initial_yard.json`(2,000대)이다.
+다른 칸(`robots`, `ships`)은 읽지 않는다. 시작 시각은 늘 처음(0초)이다. `Titanic.Dashboard dump` 로 뽑은 파일을 다시 읽으면 같은 칸에 같은 VIN 의 차가 선다(6,119대, 사용 불가 568칸으로 확인). DefaultGame.ini 의 `StartState` 는 시뮬레이션 모드(기본값, `bSimulation`)에서만 쓰고, 지금 값은 우린님 PR 6 의 `sim/initial_yard.json`(2,000대)이다.
 
 ### 계획서와 칸 구조는 계산 서버가 같은 파일을 쓴다
 

@@ -117,7 +117,7 @@ FString TimeOfDay(double T)
 
 FString Duration(double Seconds)
 {
-	return Utf8(Twin::FormatDuration(Seconds));
+	return FMath::Abs(Seconds) < 30.0 ? FString(TEXT("0분")) : Utf8(Twin::FormatDuration(Seconds));
 }
 
 TSharedRef<STextBlock> Text(const TAttribute<FText>& Value, float Px, const TAttribute<FSlateColor>& Color, bool bBold)

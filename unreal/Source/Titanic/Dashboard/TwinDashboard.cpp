@@ -211,7 +211,7 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 			else
 			{
 				const bool bPlan = Run->Level >= 0 && Run->Level < DashLevels;
-				Model->SetReloc(DashResult::NumMoved(*F, *Run), bPlan ? Run->Order.Jobs[Run->Level].Moves.Num() + Run->Order.Jobs[Run->Level].Assignments.Num() : 0);
+				Model->SetReloc(DashResult::NumMoved(*F, *Run), Run->Carried + (bPlan ? Run->Order.Jobs[Run->Level].Moves.Num() + Run->Order.Jobs[Run->Level].Assignments.Num() : 0));
 				if (DashResult::Tick(*F, *Run))
 				{
 					FinishRun(false);

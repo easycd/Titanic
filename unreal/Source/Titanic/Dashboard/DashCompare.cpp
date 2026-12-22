@@ -1205,6 +1205,25 @@ TSharedRef<SWidget> BuildCompare(const FOwner& Owner)
 		+ SOverlay::Slot()[Arcs(Owner)]
 		+ SOverlay::Slot()
 		[
+			// 재배치 선이 글 위를 지나가지 않게 글 자리를 덮는다
+			SNew(SDashCanvas).Visibility(EVisibility::HitTestInvisible).OnPaint([Owner](const FDashPainter& P)
+			{
+				using FStop = TPair<float, FLinearColor>;
+				const FDash D = Owner.Pin();
+				const float W = P.Size().X, H = P.Size().Y, List = D.IsValid() && D->bAllMoves ? 480.0f : 260.0f;
+				P.Box(FVector2f::ZeroVector, FVector2f(W, 52.0f), Black(0.72f));
+				// 아래 끝은 열 줄로 나눠 옅어진다
+				for (int32 I = 0; I <= 10; ++I)
+				{
+					const float A = 1.0f - I / 11.0f, Tall = 6.0f;
+					P.Gradient(FVector2f(W - 490.0f, I ? 52.0f + List + (I - 1) * Tall : 52.0f), FVector2f(490.0f, I ? Tall : List), {FStop(0.0f, Black(0.0f)), FStop(0.12f, Black(0.72f * A)), FStop(1.0f, Black(0.78f * A))}, true);
+					P.Gradient(FVector2f(0.0f, I ? 480.0f + (I - 1) * Tall : 330.0f), FVector2f(540.0f, I ? Tall : 150.0f), {FStop(0.0f, Black(0.6f * A)), FStop(0.85f, Black(0.5f * A)), FStop(1.0f, Black(0.0f))}, true);
+				}
+				P.Gradient(FVector2f(0.0f, H - 420.0f), FVector2f(W, 420.0f), {FStop(0.0f, Black(0.0f)), FStop(0.04f, Black(0.55f)), FStop(1.0f, Black(0.55f))}, false);
+			})
+		]
+		+ SOverlay::Slot()
+		[
 			SNew(SConstraintCanvas)
 			.Visibility(EVisibility::SelfHitTestInvisible)
 			+ DASH_CORNER(0.0f, 0.0f, 20.0f, 350.0f)[EventSummary(Owner)]

@@ -324,16 +324,20 @@ TSharedRef<SWidget> Events(const FOwner& Owner)
 	}
 	const auto Add = [&Owner](const FText& Label, EDashEvent Kind)
 	{
-		return SNew(SBox).HeightOverride(30.0f)
-			[
-				Button(Label, [Owner, Kind]()
-				{
-					if (const TSharedPtr<STwinDashboard> D = Owner.Pin())
-					{
-						D->OpenEventInput(static_cast<int32>(Kind));
-					}
-				}, false, EButton::Normal, 12.5f, FMargin(0.0f))
-			];
+		const TSharedRef<SWidget> Made = Button(Label, [Owner, Kind]()
+		{
+			if (const TSharedPtr<STwinDashboard> D = Owner.Pin())
+			{
+				D->OpenEventInput(static_cast<int32>(Kind));
+			}
+		}, false, EButton::Normal, 12.5f, FMargin(0.0f));
+		// 배가 모두 떠난 뒤에는 잴 선적이 없다
+		Made->SetEnabled(TAttribute<bool>::CreateLambda([Owner]()
+		{
+			const TSharedPtr<STwinDashboard> D = Owner.Pin();
+			return D.IsValid() && D->Snap().Ships.ContainsByPredicate([&D](const FDashShip& Ship) { return Ship.Departure > D->Snap().T; });
+		}));
+		return SNew(SBox).HeightOverride(30.0f)[Made];
 	};
 	return SNew(SBox).WidthOverride(452.0f)
 		[
@@ -972,6 +976,7 @@ TSharedRef<SWidget> Tags(const FOwner& Owner)
 				}
 			}
 			const FSlateFontInfo TagFont = Font(13.5f, true);
+			TArray<FSlateRect> Placed;
 			for (const FDashTag& Tag : S.Tags)
 			{
 				FVector2f At;
@@ -989,6 +994,13 @@ TSharedRef<SWidget> Tags(const FOwner& Owner)
 				const float Stem = 26.0f;
 				const FVector2f BoxSize(Extent.X + 8.0f, Extent.Y + 4.0f);
 				const FVector2f BoxAt(FMath::RoundToFloat(At.X - BoxSize.X * 0.5f), FMath::RoundToFloat(At.Y - Stem - 2.0f - BoxSize.Y));
+				// 멀리서 보면 배 두 척이 한자리에 겹친다. 먼저 그린 것만 남긴다
+				const FSlateRect Rect(BoxAt.X - 4.0f, BoxAt.Y - 2.0f, BoxAt.X + BoxSize.X + 4.0f, BoxAt.Y + BoxSize.Y + 4.0f);
+				if (Placed.ContainsByPredicate([&Rect](const FSlateRect& Other) { return FSlateRect::DoRectanglesIntersect(Rect, Other); }))
+				{
+					continue;
+				}
+				Placed.Add(Rect);
 				P.Text(BoxAt + FVector2f(4.0f, 2.0f), Tag.Text, TagFont, Tag.bAlert ? Hex(0xFFD0CE) : Ink(), 0.0f, true, 2);
 				P.Box(FVector2f(BoxAt.X, BoxAt.Y + BoxSize.Y), FVector2f(BoxSize.X, 2.0f), Line, 2);
 				P.Box(FVector2f(FMath::RoundToFloat(At.X) - 1.0f, At.Y - Stem), FVector2f(2.0f, Stem), Line, 2);
