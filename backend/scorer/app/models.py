@@ -44,12 +44,14 @@ class Event(Loose):
     known_s: Optional[float] = None
 
     # 종류마다 꼭 있어야 하는 칸 (api.md "이벤트"). 출고 지연에서 빠지면 계산 중에 오류(500)가 났고,
-    # 사용 불가에서 target 이 빠지면 아무 칸도 막지 않은 채 계산했다 (2026-12-22)
+    # 사용 불가에서 target 이 빠지면 아무 칸도 막지 않은 채 계산했다 (2026-12-22).
+    # AMR 고장도 targets 가 없거나 비면 고장 없이 조용히 계산했다 (#27 리뷰, 연창)
     @model_validator(mode="after")
     def _required_by_type(self):
-        need = {"ZONE_CLOSED": ("target",), "DELIVERY_DELAY": ("target", "count", "delay_s")}.get(self.type, ())
+        need = {"ZONE_CLOSED": ("target",), "DELIVERY_DELAY": ("target", "count", "delay_s"),
+                "AMR_FAULT": ("targets",)}.get(self.type, ())
         for name in need:
-            if getattr(self, name) is None:
+            if getattr(self, name) in (None, []):
                 raise PydanticCustomError("missing", "{type} 에는 {field} 이 있어야 합니다", dict(type=self.type, field=name))
         return self
 
