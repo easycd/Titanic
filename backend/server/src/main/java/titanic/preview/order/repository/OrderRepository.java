@@ -15,9 +15,11 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     Optional<OrderKey> findByIdempotencyKey(String idempotencyKey);
 
-    /** 요청 행을 잠근다. 같은 요청의 작업들이 한 번에 하나씩만 끝나게 하는 자물쇠로 쓴다 */
+    /** 요청 행을 잠근다. 같은 요청의 작업을 끝내거나 다시 줄 세우는 일이 한 번에 하나씩만 되게 하는 자물쇠다. 없으면 null */
     @Query(value = "SELECT id FROM orders WHERE id = :id FOR UPDATE", nativeQuery = true)
     UUID lock(UUID id);
+
+    boolean existsByIdAndActualLevelIsNotNull(UUID id);
 
     /** 이미 추천이 있으면 덮어쓰지 않는다 */
     @Modifying

@@ -5,13 +5,19 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import titanic.preview.common.ApiException;
+import titanic.preview.common.ErrorCode;
 import titanic.preview.common.FailureReason;
+import titanic.preview.job.dto.AttemptAccepted;
 import titanic.preview.job.dto.JobWork;
 import titanic.preview.job.dto.LastAttempt;
+import titanic.preview.job.entity.Attempt;
 import titanic.preview.job.entity.AttemptStatus;
 import titanic.preview.job.repository.AttemptRepository;
 import titanic.preview.order.repository.OrderRepository;
@@ -30,6 +36,7 @@ public class JobService {
 
     private final AttemptRepository attempts;
     private final OrderRepository orders;
+    private final JobProperties properties;
 
     /** 가장 오래 기다린 시도를 RUNNING 으로 바꾸고 가져온다. 잠금은 커밋할 때 풀리고, 그때는 이미 QUEUED 가 아니다 */
     @Transactional
@@ -91,6 +98,53 @@ public class JobService {
         if (attempts.markFailed(work.getAttemptId(), finishedAt, reason.name()) == 0) {
             logAlreadyEnded(work);
         }
+    }
+
+    /**
+     * 실패한 작업을 다시 줄 세운다. 앞 시도는 고치지 않고 새 시도를 만든다.
+     * complete, fail 처럼 요청 행을 먼저 잠근다. 그래서 일꾼이 FAILED 로 바꾸는 중이면 그 커밋을 기다렸다가 읽고,
+     * 같은 단계에 동시에 온 요청도 한 번에 하나씩만 지나간다.
+     */
+    @Transactional
+    public AttemptAccepted retry(UUID orderId, UUID jobId) {
+        if (orders.lock(orderId) == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "그런 번호의 요청이 없습니다.", "order_id");
+        }
+        // 잠근 뒤에 읽어야 한다. 잠그기 전에 읽은 상태는 기다리는 동안 바뀌었을 수 있다
+        LastAttempt last = attempts.findLastAttempts(orderId).stream()
+                .filter(attempt -> attempt.getJobId().equals(jobId))
+                .findFirst()
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "그 요청에 없는 단계입니다.", "job_id"));
+        // 받으면 실제값을 기록한 뒤에 예상치와 추천이 바뀐다. 실제값 저장도 요청 행을 잠그므로 겹치지 않는다
+        if (orders.existsByIdAndActualLevelIsNotNull(orderId)) {
+            throw conflict("이미 실제값이 기록된 요청입니다.");
+        }
+        if (last.getStatus() == AttemptStatus.DONE) {
+            throw conflict("이미 계산이 끝난 단계입니다.");
+        }
+        if (last.getStatus() != AttemptStatus.FAILED) {
+            throw conflict("아직 계산 중인 단계입니다.");
+        }
+        // 접수(OrderCreator)와 같은 기준이다: 새로 넣을 것까지 더해 상한을 넘으면 거절한다
+        if (attempts.countQueued() + 1 > properties.queueMax()) {
+            throw new ApiException(ErrorCode.QUEUE_FULL, "계산 대기 줄이 찼습니다. 잠시 후 다시 보내 주세요.", null);
+        }
+
+        Attempt attempt;
+        try {
+            // 바로 INSERT 를 보내서, 유일 색인에 걸리면 커밋할 때가 아니라 여기서 예외가 나게 한다
+            attempt = attempts.saveAndFlush(new Attempt(jobId, last.getAttemptNo() + 1, Instant.now()));
+        } catch (DataIntegrityViolationException e) {
+            // 잠금을 지키면 오지 않는 길이다. uq_attempts_one_unfinished 나 uq_attempts_job_no 가 막았다
+            log.warn("유일 색인이 겹친 시도를 막았습니다. order={} job={}", orderId, jobId, e);
+            throw conflict("아직 계산 중인 단계입니다.");
+        }
+        log.info("다시 계산 접수. order={} job={} attempt_no={}", orderId, jobId, attempt.getAttemptNo());
+        return AttemptAccepted.of(attempt);
+    }
+
+    private static ApiException conflict(String message) {
+        return new ApiException(ErrorCode.CONFLICT, message, null);
     }
 
     /**

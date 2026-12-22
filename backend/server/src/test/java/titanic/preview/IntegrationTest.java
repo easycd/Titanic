@@ -46,7 +46,7 @@ public abstract class IntegrationTest {
     }
 
     @LocalServerPort
-    private int port;
+    protected int port;
     @Autowired
     protected JdbcTemplate db;
     @Autowired
@@ -89,6 +89,15 @@ public abstract class IntegrationTest {
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
+    protected HttpResponse<String> postAttempt(String orderId, String jobId) throws IOException, InterruptedException {
+        return send(HttpRequest.newBuilder(uri("/api/orders/" + orderId + "/jobs/" + jobId + "/attempts"))
+                .POST(HttpRequest.BodyPublishers.noBody()));
+    }
+
+    protected HttpResponse<String> send(HttpRequest.Builder request) throws IOException, InterruptedException {
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
     /** 요청을 보내고 order_id 를 돌려준다 */
     protected String createOrder(String key) throws IOException, InterruptedException {
         return json.readTree(post(key, BODY).body()).get("order_id").stringValue();
@@ -115,7 +124,7 @@ public abstract class IntegrationTest {
         return db.queryForObject("SELECT count(*) FROM " + table, Integer.class);
     }
 
-    private URI uri(String path) {
+    protected URI uri(String path) {
         return URI.create("http://localhost:" + port + path);
     }
 }

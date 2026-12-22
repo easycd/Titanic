@@ -53,7 +53,7 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
 
     /** 한 요청의 작업마다 마지막 시도 (attempt_no 가 가장 큰 것) */
     @Query(value = """
-            SELECT DISTINCT ON (j.id) j.id AS job_id, j.level AS level, a.status AS status,
+            SELECT DISTINCT ON (j.id) j.id AS job_id, j.level AS level, a.attempt_no AS attempt_no, a.status AS status,
                    CAST(a.result_body -> 'summary' AS text) AS summary
             FROM jobs j
             JOIN attempts a ON a.job_id = j.id

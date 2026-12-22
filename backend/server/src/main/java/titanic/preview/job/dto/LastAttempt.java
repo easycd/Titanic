@@ -11,6 +11,8 @@ public interface LastAttempt {
 
     Level getLevel();
 
+    int getAttemptNo();
+
     AttemptStatus getStatus();
 
     String getSummary();

@@ -8,7 +8,8 @@ public enum ErrorCode {
     MISSING_FIELD(HttpStatus.BAD_REQUEST),
     NOT_FOUND(HttpStatus.NOT_FOUND),
     CONFLICT(HttpStatus.CONFLICT),
-    QUEUE_FULL(HttpStatus.TOO_MANY_REQUESTS);
+    QUEUE_FULL(HttpStatus.TOO_MANY_REQUESTS),
+    INTERNAL(HttpStatus.INTERNAL_SERVER_ERROR);
 
     private final HttpStatus status;
 
