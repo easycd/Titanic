@@ -43,3 +43,7 @@ dist/
 coverage/
 *.db
 *.sqlite3
+
+# to_yardsim 이 다시 만드는 입력
+yardsim/results/*/*/*.csv
+yardsim/results/*/*/scenario.json

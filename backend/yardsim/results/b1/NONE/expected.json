@@ -1,0 +1,27 @@
+{
+ "relocations": 1117,
+ "out_of_order": 0,
+ "blocked": 0,
+ "load_time_s": 179105,
+ "exit_wait_avg_s": 0,
+ "exit_wait_max_s": 0,
+ "departures": 0,
+ "moved": 0,
+ "ships": [
+  {
+   "ship": "S1",
+   "planned_s": 127600.0,
+   "expected_s": 127600,
+   "on_time": false
+  },
+  {
+   "ship": "S2",
+   "planned_s": 275400.0,
+   "expected_s": 275400,
+   "on_time": false
+  }
+ ],
+ "not_loaded": 924,
+ "amr_work_s": 0,
+ "amr_distance_m": 5248134
+}
