@@ -11,6 +11,7 @@
 | `tools/export_yard.bat` | 칸 목록(`data/yard_slots.csv`)과 칸마다 들어가는 쪽(`data/yard_access.csv`)을 Unreal 계산 코어로 뽑는다. `layout.json`이 바뀔 때만 다시 돌린다 |
 | `tools/check_plan.bat` | 생산계획서를 Unreal 과 같은 파서(`FProductionPlan`)로 읽어 본다 |
 | `tools/measure_core.bat` | 간이 모형의 매개변수(공장에서 칸까지 시간, 배 안 층마다 싣는 시간과 간격)를 계산 코어로 잰다. 결과는 `data/measure/`, 읽은 값은 `MODEL.md` |
+| `tools/to_yardsim.py` | 단계마다 계산 서버의 대응안(moves, assignments, robots)과 이벤트를 yardsim 입력 폴더로 바꾼다(C-11). `plan.csv`(출고 지연 반영), `assignment.csv`(Core 배치 결과 읽기 모양 `vin,seq,slot`), `moves.csv`(`order,vin,seq,from_slot,to_slot`), `scenario.json`(로봇 배분, 사용 불가 칸 이름, 고장 조), `expected.json`(간이 모형 요약). `python -m tools.to_yardsim data/demo/yard_1000.json <폴더> --events <이벤트.json>` |
 | `MODEL.md` | 간이 모형(C-02) 설계 초안과 코어와 견준 결과 |
 | `model/simple_model.py` | 간이 모형 시제품. M3 요청과 대응안을 받아 summary 를 낸다 |
 | `model/calibrate.py` | 시제품을 코어로 잰 값(`data/measure/`)과 견준다 |
