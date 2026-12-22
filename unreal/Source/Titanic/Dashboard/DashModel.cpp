@@ -411,6 +411,7 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 
 	ReadRobots(Factory);
 	ReadVehicle(Factory, Pawn);
+	ReadMoves(Factory);
 	ReadView(Factory);
 
 	// 카메라 위치와 보고 있는 구역 (시선이 바닥에 닿는 곳)
@@ -625,6 +626,47 @@ void FDashModel::ReadVehicle(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 	}
 }
 
+void FDashModel::ReadMoves(const ATwinFactory& Factory)
+{
+	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
+	for (FDashMoveRow& M : Snap.Moves)
+	{
+		if (M.Vehicle < 0)
+		{
+			M.Vehicle = Log.FindVehicle(TCHAR_TO_UTF8(*M.Vin));
+			M.FromSlot = M.From.IsEmpty() ? -1 : Log.FindSlot(TCHAR_TO_UTF8(*M.From));
+			M.ToSlot = Log.FindSlot(TCHAR_TO_UTF8(*M.To));
+			M.FromZone = SlotZone.IsValidIndex(M.FromSlot) ? SlotZone[M.FromSlot] : INDEX_NONE;
+			M.ToZone = SlotZone.IsValidIndex(M.ToSlot) ? SlotZone[M.ToSlot] : INDEX_NONE;
+			if (M.Vehicle >= 0)
+			{
+				M.Region = RegionIndex(Log.Vehicles()[static_cast<size_t>(M.Vehicle)].Region);
+			}
+		}
+		if (M.Vehicle < 0 || M.State == EDashMove::Done)
+		{
+			continue;
+		}
+		const Twin::FVehicleRecord& R = Log.Vehicles()[static_cast<size_t>(M.Vehicle)];
+		if (M.ToSlot >= 0 && (R.Slot == M.ToSlot || (R.Slot < 0 && R.LastSlot == M.ToSlot)))
+		{
+			M.State = EDashMove::Done;
+		}
+		else if (R.Slot >= 0)
+		{
+			M.State = R.Slot == M.FromSlot ? EDashMove::Waiting : EDashMove::Skipped;
+		}
+		else if (R.State == Twin::EVehicleState::InTransit)
+		{
+			M.State = EDashMove::Moving;
+		}
+		else
+		{
+			M.State = R.State == Twin::EVehicleState::Loading || R.State == Twin::EVehicleState::Loaded ? EDashMove::Skipped : EDashMove::Waiting;
+		}
+	}
+}
+
 void FDashModel::ReadView(const ATwinFactory& Factory)
 {
 	FDashSnapshot& S = Snap;
@@ -668,6 +710,14 @@ void FDashModel::ReadView(const ATwinFactory& Factory)
 					++View.Parked;
 				}
 			}
+		}
+	}
+	for (const FDashMoveRow& M : S.Moves)
+	{
+		FDashCell* Cell = M.State == EDashMove::Done ? View.Cells.Find(M.ToSlot) : nullptr;
+		if (Cell && Log.Slots()[static_cast<size_t>(M.ToSlot)].Vehicle == M.Vehicle)
+		{
+			Cell->bRelocated = true;
 		}
 	}
 	for (const Twin::FYardTarget& Target : Factory.GetYardFrame().Targets)

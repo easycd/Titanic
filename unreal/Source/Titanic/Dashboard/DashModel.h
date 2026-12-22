@@ -103,6 +103,19 @@ struct FDashCell
 	EDashCell State = EDashCell::Empty;
 	FString Vin, Model, Ship;
 	int32 Region = INDEX_NONE;
+	bool bRelocated = false;                               // 재배치로 옮겨 온 차
+};
+
+// 적용한 대응안의 재배치 한 줄 (이미 주차한 차와 입고 예정 차)
+enum class EDashMove : uint8 { Waiting, Moving, Done, Skipped };
+
+struct FDashMoveRow
+{
+	FString Vin, From, To;                                 // From 이 비어 있으면 입고 예정 차
+	int32 Region = INDEX_NONE;
+	EDashMove State = EDashMove::Waiting;
+	int32 Vehicle = -1, FromSlot = -1, ToSlot = -1;        // 기록과 칸의 번호
+	int32 FromZone = INDEX_NONE, ToZone = INDEX_NONE;
 };
 
 // 지도 확대 화면에서 보는 구역. Zone 이 없으면 비어 있다
@@ -164,6 +177,7 @@ struct FDashSnapshot
 
 	// 재배치 진행. Total 이 0 이면 진행 중인 재배치가 없다
 	int32 RelocDone = 0, RelocTotal = 0;
+	TArray<FDashMoveRow> Moves;
 
 	FDashVehicle Vehicle;
 	TArray<TArray<FDashBand>> ZoneBands;                   // 구역마다 띠와 열. 한 번만 만든다
@@ -192,6 +206,8 @@ public:
 	void ClearEvents() { Applied.Reset(); }
 	void SetReloc(int32 Done, int32 Total) { Snap.RelocDone = Done; Snap.RelocTotal = Total; }
 
+	void SetMoves(TArray<FDashMoveRow>&& Rows) { Snap.Moves = MoveTemp(Rows); }
+
 	static constexpr double Interval = 0.25;
 
 private:
@@ -199,6 +215,7 @@ private:
 	void BuildMap(const ATwinFactory& Factory);            // 구역 모양처럼 바뀌지 않는 것. 한 번만 만든다
 	void ReadRobots(const ATwinFactory& Factory);
 	void ReadVehicle(const ATwinFactory& Factory, const ATwinPawn* Pawn);
+	void ReadMoves(const ATwinFactory& Factory);
 	void ReadView(const ATwinFactory& Factory);
 
 	FDashSnapshot Snap;

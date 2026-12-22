@@ -55,9 +55,10 @@ FString Duration(double Seconds);                                  // 5시간 28
 
 enum class EButton : uint8
 {
-	Normal,                                                        // 흰 테두리
-	Primary,                                                       // 강조색 바탕에 검은 글자
-	Ghost,                                                         // 테두리 없음
+	Normal,
+	Primary,
+	Ghost,
+	Tile,                                                  // 지도 확대의 구역 버튼
 };
 
 // 그림자를 넣은 글자

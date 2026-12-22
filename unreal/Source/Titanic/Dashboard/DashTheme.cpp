@@ -31,11 +31,14 @@ const FSlateBrush* ButtonBrush(EButton Kind, bool bOn, bool bHover)
 	static const FSlateRoundedBoxBrush Primary = MakeBrush(Accent(), Accent(), 1.0f);
 	static const FSlateRoundedBoxBrush PrimaryHover = MakeBrush(Hex(0xFFC433), Hex(0xFFC433), 1.0f);
 	static const FSlateRoundedBoxBrush GhostHover = MakeBrush(White(0.08f), FLinearColor::Transparent, 0.0f);
+	static const FSlateRoundedBoxBrush Tile = MakeBrush(Hex(0x151D27), Hex(0x222C38), 1.0f);
+	static const FSlateRoundedBoxBrush TileOn = MakeBrush(Accent(0.25f), Mark(), 1.0f);
 	static const FSlateColorBrush None(FLinearColor::Transparent);
 	switch (Kind)
 	{
 	case EButton::Primary: return bHover ? &PrimaryHover : &Primary;
 	case EButton::Ghost: return bOn ? static_cast<const FSlateBrush*>(&On) : bHover ? static_cast<const FSlateBrush*>(&GhostHover) : &None;
+	case EButton::Tile: return bOn ? &TileOn : bHover ? &NormalHover : &Tile;
 	default: return bOn ? &On : bHover ? &NormalHover : &Normal;
 	}
 }

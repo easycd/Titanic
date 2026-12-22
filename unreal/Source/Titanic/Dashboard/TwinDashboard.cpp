@@ -219,6 +219,7 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 void STwinDashboard::ResetRun()
 {
 	Model->SetReloc(0, 0);
+	Model->SetMoves({});
 	Run = MakeShared<FDashRun>();                          // 보내는 중인 요청은 옛것을 붙잡고 끝난다
 }
 
@@ -451,6 +452,24 @@ void STwinDashboard::Apply(int32 Level)
 	if (ATwinFactory* F = Factory())
 	{
 		DashResult::Begin(*F, Order, Level, *Run);
+		TArray<FDashMoveRow> Rows;
+		if (Level >= 0 && Level < DashLevels)
+		{
+			for (const FDashMove& Move : Order.Jobs[Level].Moves)
+			{
+				FDashMoveRow& Row = Rows.AddDefaulted_GetRef();
+				Row.Vin = Move.Vin;
+				Row.From = Move.From;
+				Row.To = Move.To;
+			}
+			for (const FDashAssign& Assign : Order.Jobs[Level].Assignments)
+			{
+				FDashMoveRow& Row = Rows.AddDefaulted_GetRef();
+				Row.Vin = Assign.Vin;
+				Row.To = Assign.Slot;
+			}
+		}
+		Model->SetMoves(MoveTemp(Rows));
 	}
 	UE_LOG(LogTitanic, Display, TEXT("대응안 적용: %s (%s), 재배치 %d대, 칸 배정 %d대"), LevelName(Level), LevelCode(Level),
 		Level >= 0 && Level < DashLevels ? Order.Jobs[Level].Moves.Num() : 0, Level >= 0 && Level < DashLevels ? Order.Jobs[Level].Assignments.Num() : 0);
