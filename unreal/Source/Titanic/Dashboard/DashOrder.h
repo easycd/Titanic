@@ -132,6 +132,8 @@ public:
 	const FDashOrder& Get() const { return Order; }
 
 	static constexpr double PollInterval = 1.0, TimeLimit = 30.0;
+	// 응답을 기다리는 시간. 서버는 DB 가 끊기면 5초를 기다렸다가 500 을 보내므로 그보다 길게 둔다
+	static constexpr float ReplyLimit = 10.0f;
 	// 429 QUEUE_FULL: 이만큼 기다렸다가(Retry-After 가 있으면 그 초) 같은 Idempotency-Key 로 다시 보낸다. BusyTries 번 넘게 차 있으면 그만둔다
 	static constexpr double BusyWait = 5.0;
 	static constexpr int32 BusyTries = 6;

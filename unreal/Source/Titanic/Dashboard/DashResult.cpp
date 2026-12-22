@@ -439,7 +439,7 @@ void DashResult::Send(const TSharedRef<FDashRun>& Run)
 	Request->SetVerb(TEXT("POST"));
 	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json; charset=utf-8"));
 	Request->SetContentAsString(ActualJson(*Run));
-	Request->SetTimeout(5.0f);
+	Request->SetTimeout(10.0f);
 	Run->Save = EDashSave::Sending;
 	Run->SaveText = TEXT("서버에 보내는 중");
 	const TWeakPtr<FDashRun> Weak = Run;
@@ -459,7 +459,7 @@ void DashResult::Send(const TSharedRef<FDashRun>& Run)
 		else
 		{
 			Self->Save = EDashSave::Failed;
-			Self->SaveText = FString::Printf(TEXT("서버 저장 실패 (응답 %d)"), Code);
+			Self->SaveText = Code == 0 ? FString(TEXT("서버 저장 실패 · 서버 응답 없음")) : FString::Printf(TEXT("서버 저장 실패 (응답 %d)"), Code);
 		}
 	});
 	Request->ProcessRequest();
@@ -531,7 +531,7 @@ const FDashShipEta* FirstShip(const FDashRun& Run)
 
 FString OnTimeText(const FDashShipEta* E)
 {
-	return !E ? FString(TEXT("-")) : E->bOnTime ? FString(TEXT("정시")) : Span(FMath::Max(60.0, E->ExpectedS - E->PlannedS)) + TEXT(" 지연");
+	return !E ? FString(TEXT("-")) : E->bOnTime ? FString(TEXT("정시")) : E->ExpectedS <= E->PlannedS ? FString(TEXT("지연")) : Span(FMath::Max(60.0, E->ExpectedS - E->PlannedS)) + TEXT(" 지연");
 }
 
 // 단축 시간 옆의 값 하나: 이름, 34px 값, 미대응이나 전체와 견준 글

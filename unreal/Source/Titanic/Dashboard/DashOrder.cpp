@@ -800,7 +800,7 @@ void FDashClient::Send()
 	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json; charset=utf-8"));
 	Request->SetHeader(TEXT("Idempotency-Key"), IdempotencyKey);
 	Request->SetContentAsString(SentBody);
-	Request->SetTimeout(5.0f);
+	Request->SetTimeout(ReplyLimit);
 	const TWeakPtr<FDashClient> Weak = AsShared();
 	Request->OnProcessRequestComplete().BindLambda([Weak, Key = IdempotencyKey](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
 	{
@@ -894,6 +894,7 @@ void FDashClient::Tick(double RealTime)
 				Job.Failure = TEXT("TIMEOUT");
 			}
 		}
+		Order.Error.RemoveFromEnd(TEXT(". 다시 묻는 중"));
 		Order.Status = EDashOrder::Done;
 		Order.ElapsedS = RealTime - Order.SentReal;
 		return;
@@ -910,7 +911,7 @@ void FDashClient::Poll()
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(OrderEndpoint(Base, TEXT("api/orders/") + Order.OrderId));
 	Request->SetVerb(TEXT("GET"));
-	Request->SetTimeout(5.0f);
+	Request->SetTimeout(ReplyLimit);
 	const TWeakPtr<FDashClient> Weak = AsShared();
 	Request->OnProcessRequestComplete().BindLambda([Weak, Key = IdempotencyKey](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
 	{
@@ -927,10 +928,11 @@ void FDashClient::Poll()
 			Self->Order.Error.Reset();
 			Self->Parse(Response->GetContentAsString());
 		}
-		else if (Code >= 500 && Self->Order.Status == EDashOrder::Running)
+		else if (Self->Order.Status == EDashOrder::Running)
 		{
-			Self->Order.Error = FString::Printf(TEXT("서버 오류 (%d). 다시 묻는 중"), Code);       // 가짜 응답으로 바꾸지 않고 다음 물음을 기다린다
-			UE_LOG(LogTitanic, Warning, TEXT("대응안 상태를 묻다 서버 오류 (응답 %d)"), Code);
+			// 가짜 응답으로 바꾸지 않고 다음 물음을 기다린다
+			Self->Order.Error = Code == 0 ? FString(TEXT("서버 응답 없음. 다시 묻는 중")) : FString::Printf(TEXT("서버 오류 (%d). 다시 묻는 중"), Code);
+			UE_LOG(LogTitanic, Warning, TEXT("대응안 상태를 묻다 실패 (응답 %d)"), Code);
 		}
 	});
 	bWaiting = true;
@@ -1085,19 +1087,21 @@ void FDashClient::Retry(int32 Level)
 	FDashJob& Job = Order.Jobs[Level];
 	Job.Status = EDashJob::Queued;
 	Job.Failure.Reset();
+	Order.Error.Reset();
 	Order.Status = EDashOrder::Running;
 	Order.SentReal = FPlatformTime::Seconds();
 	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(OrderEndpoint(Base, FString::Printf(TEXT("api/orders/%s/jobs/%s/attempts"), *Order.OrderId, *Job.JobId)));
 	Request->SetVerb(TEXT("POST"));
-	Request->SetTimeout(5.0f);
+	Request->SetTimeout(ReplyLimit);
 	const TWeakPtr<FDashClient> Weak = AsShared();
 	Request->OnProcessRequestComplete().BindLambda([Weak, Key = IdempotencyKey, Level](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
 	{
 		const TSharedPtr<FDashClient> Self = Weak.Pin();
 		const int32 Code = bOk && Response.IsValid() ? Response->GetResponseCode() : 0;
-		if (Self.IsValid() && Self->IdempotencyKey == Key && (Code == 0 || Code >= 400))
+		// 409: 화면에서만 제한 시간이 지났고 서버는 아직 계산 중이거나 끝냈다. 상태를 다시 물어 받는다
+		if (Self.IsValid() && Self->IdempotencyKey == Key && Code != 409 && (Code == 0 || Code >= 400))
 		{
 			Self->Order.Jobs[Level].Status = EDashJob::Failed;
 			Self->Order.Jobs[Level].Failure = Code == 0 ? FString(TEXT("서버 연결 안 됨")) : FString::Printf(TEXT("응답 %d"), Code);

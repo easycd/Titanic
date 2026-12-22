@@ -637,7 +637,7 @@ TSharedRef<SWidget> EffectShip(const FOwner& Owner, int32 Index)
 		const FDashSummary* N = Predicted(Owner, true);
 		return N ? N->Ships.FindByPredicate([E](const FDashShipEta& O) { return O.Ship == E->Ship; }) : nullptr;
 	};
-	const auto State = [](const FDashShipEta* E) { return !E ? FString() : E->bOnTime ? FString(TEXT("정시")) : Duration(FMath::Max(60.0, E->ExpectedS - E->PlannedS)) + TEXT(" 지연"); };
+	const auto State = [](const FDashShipEta* E) { return !E ? FString() : E->bOnTime ? FString(TEXT("정시")) : E->ExpectedS <= E->PlannedS ? FString(TEXT("지연")) : Duration(FMath::Max(60.0, E->ExpectedS - E->PlannedS)) + TEXT(" 지연"); };
 	return SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 5.0f, 0.0f)[Text(ReadText([Eta]() { const FDashShipEta* E = Eta(false); return E ? E->Ship : FString(); }), 13.0f, FSlateColor(Ink()), true)]
 		+ SHorizontalBox::Slot().AutoWidth()
