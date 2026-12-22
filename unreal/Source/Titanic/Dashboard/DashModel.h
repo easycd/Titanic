@@ -157,7 +157,7 @@ struct FDashSnapshot
 	double T = 0.0;
 	bool bPaused = false;
 	float TimeScale = 1.0f;
-	bool bDigital = false;
+	bool bDigital = false, bDigitalChanging = false;
 	int32 Place = INDEX_NONE;                              // 카메라가 마지막으로 간 곳 (ETwinPlace)
 
 	int32 Slots = 0, Parked = 0;                           // 야적장 칸, 차가 선 칸

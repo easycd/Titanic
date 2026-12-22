@@ -986,7 +986,9 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)[SNew(SBox).HeightOverride(28.0f)[Place(ETwinPlace::Pier, LOCTEXT("GoPier", "선적부두"))]]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
-					SNew(SBox).HeightOverride(28.0f)[Button(LOCTEXT("Digital", "디지털 전환"), WithFactory([](ATwinFactory& F) { F.SetDigitalView(!F.IsDigitalView()); }),
+					SNew(SBox).HeightOverride(28.0f)
+					.IsEnabled_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && !D->Snap().bDigitalChanging; })
+					[Button(LOCTEXT("Digital", "디지털 전환"), WithFactory([](ATwinFactory& F) { F.SetDigitalView(!F.IsDigitalView()); }),
 						TAttribute<bool>::CreateLambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->Snap().bDigital; }),
 						EButton::Normal, 12.5f, FMargin(11.0f, 0.0f))]
 				]
