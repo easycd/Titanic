@@ -56,6 +56,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Twin")
 	float GetCameraSpeed() const;
 
+	// 화면의 그 자리 (px) 를 누른 것과 같다: AMR 이면 카드, 차면 따라가기, 빈 곳이면 그만두기
+	void ClickAt(const FVector2D& Screen);
+
 private:
 	void PressMouse();
 	void ReleaseMouse();
@@ -72,6 +75,7 @@ private:
 	void TogglePanels();
 	void ToggleMap();
 	void CloseAmrCard();
+	bool CanMove() const;                                  // 3D 가 보이는 화면인가. 아니면 휠과 속도 키를 쓰지 않는다
 	class STwinDashboard* Dashboard() const;
 
 	bool bFollowing = false;

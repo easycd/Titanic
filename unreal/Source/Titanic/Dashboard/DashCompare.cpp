@@ -5,6 +5,7 @@
 #include "Styling/SlateTypes.h"
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SOverlay.h"
 
 #define LOCTEXT_NAMESPACE "DashCompare"
@@ -36,7 +37,7 @@ TAttribute<EVisibility> When(const FOwner& Owner, TFunction<bool(STwinDashboard&
 	return TAttribute<EVisibility>::CreateLambda([Owner, Fn]()
 	{
 		const FDash D = Owner.Pin();
-		return D.IsValid() && D->Snap().bReady && Fn(*D) ? EVisibility::Visible : EVisibility::Collapsed;
+		return D.IsValid() && D->Snap().bReady && Fn(*D) ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
 	});
 }
 
@@ -367,7 +368,7 @@ TSharedRef<SWidget> EventFields(const FOwner& Owner)
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
 				[
-					Slider(Owner, 0.05f, 1.0f, 0.05f, [](STwinDashboard& D) { return D.Draft.Amount; }, [](STwinDashboard& D, float V) { D.Draft.Amount = V; })
+					Slider(Owner, 0.05f, 1.0f, 0.05f, [](STwinDashboard& D) { return D.Draft.Amount; }, [](STwinDashboard& D, float V) { D.Draft.Amount = FMath::RoundToFloat(V * 20.0f) / 20.0f; })
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
@@ -455,10 +456,10 @@ TSharedRef<SWidget> ImpactRows(const FOwner& Owner)
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.Draft.Zone + TEXT(" 주차 차량"); }, [](STwinDashboard& D) { return Num(D.GetImpact().Parked) + TEXT("대"); }, Zone)]
 		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.Draft.Zone + TEXT(" 입고 예정 차량"); }, [](STwinDashboard& D) { return Num(D.GetImpact().Incoming) + TEXT("대"); }, Zone)]
-		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.GetImpact().Hub + TEXT(" 구역 AMR"); },
-			[](STwinDashboard& D) { return FString::Printf(TEXT("%d대 → %d대"), D.GetImpact().HubRobots, D.GetImpact().HubLeft); }, Amr)]
+		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.GetImpact().Hub.IsEmpty() ? FString(TEXT("선택한 AMR")) : D.GetImpact().Hub + TEXT(" 구역 AMR"); },
+			[](STwinDashboard& D) { return D.GetImpact().Hub.IsEmpty() ? FString(TEXT("없음")) : FString::Printf(TEXT("%d대 → %d대"), D.GetImpact().HubRobots, D.GetImpact().HubLeft); }, Amr)]
 		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.Draft.Factory + TEXT(" 지연 차량"); },
-			[](STwinDashboard& D) { return FString::Printf(TEXT("%d대 · %s"), D.Draft.Count, *Dur(D.Draft.DelayS)); }, Delay)]
+			[](STwinDashboard& D) { return D.GetImpact().bDelayLeft ? FString(TEXT("앞선 지연 진행 중")) : FString::Printf(TEXT("%d대 · %s"), D.Draft.Count, *Dur(D.Draft.DelayS)); }, Delay)]
 		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.GetImpact().Ship + TEXT(" 선적 차량"); },
 			[](STwinDashboard& D) { return Num(D.GetImpact().ShipCars) + TEXT("대"); }, [Ship, Zone](STwinDashboard& D) { return Ship(D) && Zone(D); })]
 		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.GetImpact().Ship + TEXT(" 출항까지"); }, [](STwinDashboard& D) { return Dur(D.GetImpact().ToDeparture); }, Ship)];
@@ -577,7 +578,7 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 				BigTime([Owner, Level]() -> TOptional<double>
 				{
 					const FDash D = Owner.Pin();
-					return D.IsValid() ? TOptional<double>(Saved(*D, Level)) : TOptional<double>();
+					return D.IsValid() && HasSummary(*D, 0) ? TOptional<double>(Saved(*D, Level)) : TOptional<double>();      // 미대응이 없으면 견줄 값이 없다
 				}, 40.0f, 19.0f, TAttribute<FSlateColor>::CreateLambda([Owner, Level, IsPicked]()
 				{
 					const FDash D = Owner.Pin();
@@ -608,14 +609,14 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 				]
 			]
 			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("Moved", "재배치 차량"), [Level](STwinDashboard& D) { return Num(D.GetOrder().Jobs[Level].Summary.Moved) + TEXT("대"); })]
-			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("AmrWork", "AMR 작업 시간"), [Level](STwinDashboard& D) { return Duration(D.GetOrder().Jobs[Level].Summary.AmrWorkS); })]
+			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("AmrWork", "AMR 작업 시간"), [Level](STwinDashboard& D) { return Dur(D.GetOrder().Jobs[Level].Summary.AmrWorkS); })]
 			+ SVerticalBox::Slot().AutoHeight()[ShipRow(Owner, Level, 0)]
 			+ SVerticalBox::Slot().AutoHeight()[ShipRow(Owner, Level, 1)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 0.0f)
 			[
-				SNew(SBox).Visibility(When(Owner, Picked))
+				SNew(SBox).MaxDesiredHeight(40.0f).Clipping(EWidgetClipping::ClipToBounds).Visibility(When(Owner, Picked))
 				[
-					SNew(STextBlock).Text(Of(Owner, [](STwinDashboard& D) { return D.GetOrder().Reason; })).Font(Font(12.5f)).ColorAndOpacity(Sub()).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+					SNew(STextBlock).Text(Of(Owner, [](STwinDashboard& D) { return D.GetOrder().Reason; })).Font(Font(12.5f)).ColorAndOpacity(Sub()).AutoWrapText(true)
 				]
 			]
 		]
@@ -638,6 +639,16 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 				]
 			]
 		];
+	const auto Pick = [Owner, Level]()
+	{
+		const FDash D = Owner.Pin();
+		if (!D.IsValid() || !HasSummary(*D, Level))
+		{
+			return false;
+		}
+		D->Preview(Level);
+		return true;
+	};
 	return SNew(SOverlay)
 		+ SOverlay::Slot()
 		[
@@ -656,20 +667,16 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 					P.Box(FVector2f::ZeroVector, P.Size(), White(0.05f));
 				}
 			})
-			.OnClick([Owner, Level](const FVector2f&)
-			{
-				const FDash D = Owner.Pin();
-				if (!D.IsValid() || !HasSummary(*D, Level))
-				{
-					return false;
-				}
-				D->Preview(Level);
-				return true;
-			})
+			.OnClick([Pick](const FVector2f&) { return Pick(); })
 		]
 		+ SOverlay::Slot().Padding(22.0f, 14.0f, 22.0f, 0.0f)
 		[
-			SNew(SBox).Visibility(EVisibility::SelfHitTestInvisible)[Body]
+			// 글 위를 눌러도 바탕을 누른 것과 같다
+			SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("NoBorder")).Padding(0.0f)
+			.OnMouseButtonDown_Lambda([Pick](const FGeometry&, const FPointerEvent& Event) { return Event.GetEffectingButton() == EKeys::LeftMouseButton && Pick() ? FReply::Handled() : FReply::Unhandled(); })
+			[
+				Body
+			]
 		];
 }
 
@@ -778,6 +785,37 @@ TSharedRef<SWidget> MoveList(const FOwner& Owner)
 		return !Job ? FString() : Job->Moves.IsValidIndex(I) ? Job->Moves[I].From + TEXT(" → ") + Job->Moves[I].To
 			: Job->Assignments.IsValidIndex(A) ? TEXT("입고 → ") + Job->Assignments[A].Slot : FString();
 	};
+	const auto CountOf = [](STwinDashboard& D)
+	{
+		const FDashJob* Job = PreviewJob(D);
+		return Job ? Job->Moves.Num() + Job->Assignments.Num() : 0;
+	};
+	// 모두 폈을 때의 목록. 보이는 줄만 그린다
+	constexpr float RowH = 32.0f;
+	const TSharedRef<SWidget> All =
+		SNew(SBox)
+		.HeightOverride_Lambda([Owner, CountOf]() { const FDash D = Owner.Pin(); return FOptionalSize(D.IsValid() ? RowH * CountOf(*D) : 0.0f); })
+		[
+			SNew(SDashCanvas).OnPaint([Owner, VinAt, WayAt, CountOf](const FDashPainter& P)
+			{
+				const FDash D = Owner.Pin();
+				const int32 Total = D.IsValid() && D->Snap().bReady ? CountOf(*D) : 0;
+				const FSlateFontInfo Bold = Font(13.0f, true), Plain = Font(13.0f);
+				for (int32 I = 0; I < Total; ++I)
+				{
+					const float Y = I * RowH;
+					if (!P.SeenRow(Y, RowH))
+					{
+						continue;
+					}
+					const FString Vin = VinAt(*D, I), Region = D->RegionOf(Vin);
+					P.Box(FVector2f(0.0f, Y), FVector2f(P.Size().X, 1.0f), Rule());
+					P.Text(FVector2f(0.0f, Y + 7.0f), Vin.Right(4), Bold, Ink(), 0.0f, true, 1);
+					P.Box(FVector2f(54.0f, Y + 11.0f), FVector2f(10.0f, 10.0f), Region.IsEmpty() ? Idle() : RegionColor(Region), 1);
+					P.Text(FVector2f(79.0f, Y + 7.0f), WayAt(*D, I), Plain, Ink(), 0.0f, true, 1);
+				}
+			})
+		];
 	TSharedRef<SVerticalBox> List = SNew(SVerticalBox);
 	for (int32 I = 0; I < Rows; ++I)
 	{
@@ -831,17 +869,32 @@ TSharedRef<SWidget> MoveList(const FOwner& Owner)
 					return Job ? FString::Printf(TEXT("%s · %s대"), LevelShort(Job->Level), *Num(Job->Moves.Num() + Job->Assignments.Num())) : FString();
 				}))
 			]
-			+ SVerticalBox::Slot().AutoHeight()[List]
 			+ SVerticalBox::Slot().AutoHeight()
 			[
-				Ruled(
-					Text(Of(Owner, [](STwinDashboard& D)
-					{
-						const FDashJob* Job = PreviewJob(D);
-						const int32 Total = Job ? Job->Moves.Num() + Job->Assignments.Num() : 0;
-						return !Job ? FString() : Total == 0 ? FString(TEXT("재배치 없음")) : Total > Rows ? FString::Printf(TEXT("%s대 더 보기"), *Num(Total - Rows)) : FString();
-					}), 12.0f, FSlateColor(Sub())),
-					FMargin(0.0f, 8.0f, 0.0f, 0.0f))
+				SNew(SBox).Visibility(When(Owner, [](STwinDashboard& D) { return !D.bAllMoves; }))[List]
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SBox).MaxDesiredHeight(380.0f).Visibility(When(Owner, [](STwinDashboard& D) { return D.bAllMoves; }))
+				[
+					SNew(SScrollBox).ScrollBarThickness(FVector2D(4.0, 4.0)) + SScrollBox::Slot()[All]
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight()[HRule()]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f).HAlign(HAlign_Left)
+			[
+				SNew(SBox).Visibility(When(Owner, [CountOf](STwinDashboard& D) { return CountOf(D) > Rows; }))
+				[
+					Choice(Of(Owner, [CountOf](STwinDashboard& D) { return D.bAllMoves ? FString(TEXT("접기")) : FString::Printf(TEXT("%s대 더 보기"), *Num(CountOf(D) - Rows)); }),
+						Do(Owner, [](STwinDashboard& D) { D.bAllMoves = !D.bAllMoves; }), false, 26.0f, 12.0f, 11.0f)
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SBox).Visibility(When(Owner, [CountOf](STwinDashboard& D) { return PreviewJob(D) && CountOf(D) == 0; }))
+				[
+					Text(LOCTEXT("NoMoves", "재배치 없음"), 12.0f, FSlateColor(Sub()))
+				]
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 12.0f, 0.0f, 0.0f)
 			[
@@ -1075,6 +1128,13 @@ TSharedRef<SWidget> Arcs(const FOwner& Owner)
 		});
 }
 
+TSharedRef<SWidget> RequestButton(const FOwner& Owner)
+{
+	const TSharedRef<SWidget> Made = Button(LOCTEXT("Request", "계산 요청"), Do(Owner, [](STwinDashboard& D) { D.RequestOrder(); }), false, EButton::Primary, 14.0f, FMargin(24.0f, 0.0f));
+	Made->SetEnabled(On(Owner, [](STwinDashboard& D) { return D.CanRequest(); }));
+	return Made;
+}
+
 TSharedRef<SWidget> BuildEventInput(const FOwner& Owner)
 {
 	return SNew(SBox)
@@ -1129,7 +1189,7 @@ TSharedRef<SWidget> BuildEventInput(const FOwner& Owner)
 						[
 							SNew(SBox).HeightOverride(38.0f)
 							[
-								Button(LOCTEXT("Request", "계산 요청"), Do(Owner, [](STwinDashboard& D) { D.RequestOrder(); }), false, EButton::Primary, 14.0f, FMargin(24.0f, 0.0f))
+								RequestButton(Owner)
 							]
 						]
 					],

@@ -107,11 +107,19 @@ void ATwinPawn::ReleaseMouse()
 	// 끌지 않고 짧게 눌렀다 뗀 것만 누른 것으로 친다
 	const APlayerController* Player = Cast<APlayerController>(GetController());
 	const FRotator Turned = (GetControlRotation() - PressView).GetNormalized();
-	if (!bPressValid || !Player || GetWorld()->GetRealTimeSeconds() - PressTime > 0.35 || FMath::Abs(Turned.Yaw) + FMath::Abs(Turned.Pitch) > 1.0)
+	const bool bPressed = bPressValid;
+	bPressValid = false;
+	const STwinDashboard* Panels = Dashboard();
+	if (!bPressed || !Player || (Panels && Panels->GetMode() != EDashMode::Play) || GetWorld()->GetRealTimeSeconds() - PressTime > 0.35 || FMath::Abs(Turned.Yaw) + FMath::Abs(Turned.Pitch) > 1.0)
 	{
 		return;
 	}
-	const FString Amr = PickAmrAt(PressAt);
+	ClickAt(PressAt);
+}
+
+void ATwinPawn::ClickAt(const FVector2D& Screen)
+{
+	const FString Amr = PickAmrAt(Screen);
 	if (STwinDashboard* Panels = Dashboard())
 	{
 		Panels->SelectAmr(Amr);
@@ -121,7 +129,7 @@ void ATwinPawn::ReleaseMouse()
 	{
 		return;
 	}
-	if (PickAt(PressAt, Sequence))
+	if (PickAt(Screen, Sequence))
 	{
 		Follow(Sequence);
 	}
@@ -252,6 +260,10 @@ float ATwinPawn::GetCameraSpeed() const
 void ATwinPawn::GoToPlace(ETwinPlace Place)
 {
 	StopFollowing();
+	if (STwinDashboard* Panels = Dashboard(); Panels && Panels->GetMode() == EDashMode::Map)
+	{
+		Panels->CloseMap();                                // 옮긴 곳이 보이게
+	}
 	LastPlace = static_cast<int32>(Place);
 	const FPlaceView& View = Places[FMath::Clamp(static_cast<int32>(Place), 0, static_cast<int32>(UE_ARRAY_COUNT(Places)) - 1)];
 	const FVector Eye = TwinData::ToPoint(View.Eye.X, View.Eye.Y, View.Eye.Z);
@@ -284,8 +296,18 @@ void ATwinPawn::LookAtGround(double X, double Y, double Z, double Distance)
 	}
 }
 
+bool ATwinPawn::CanMove() const
+{
+	const STwinDashboard* Panels = Dashboard();
+	return !Panels || Panels->GetMode() == EDashMode::Play || Panels->GetMode() == EDashMode::Compare;
+}
+
 void ATwinPawn::SpeedUp()
 {
+	if (!CanMove())
+	{
+		return;
+	}
 	if (bFollowing)
 	{
 		FollowDistance = FMath::Max(FollowDistance / 1.2f, MinFollow);      // 따라가는 동안 휠은 거리를 바꾼다
@@ -296,6 +318,10 @@ void ATwinPawn::SpeedUp()
 
 void ATwinPawn::SpeedDown()
 {
+	if (!CanMove())
+	{
+		return;
+	}
 	if (bFollowing)
 	{
 		FollowDistance = FMath::Min(FollowDistance * 1.2f, MaxFollow);
@@ -337,17 +363,31 @@ void ATwinPawn::ToggleMap()
 
 void ATwinPawn::TogglePause()
 {
-	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
+	ATwinFactory* Factory = ATwinFactory::Find(GetWorld());
+	STwinDashboard* Panels = Dashboard();
+	if (Factory && (!Panels || Panels->BeginDrive()))
 	{
 		Factory->bPaused = !Factory->bPaused;
 	}
+}
+
+namespace
+{
+const float TimeScales[] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 30.0f, 60.0f};      // 화면의 단추 1, 4, 16, 60 과 맞춘다
 }
 
 void ATwinPawn::Faster()
 {
 	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
 	{
-		Factory->TimeScale = FMath::Min(Factory->TimeScale * 2.0f, 64.0f);
+		for (const float Scale : TimeScales)
+		{
+			if (Scale > Factory->TimeScale * 1.01f)
+			{
+				Factory->TimeScale = Scale;
+				break;
+			}
+		}
 	}
 }
 
@@ -355,6 +395,13 @@ void ATwinPawn::Slower()
 {
 	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
 	{
-		Factory->TimeScale = FMath::Max(Factory->TimeScale * 0.5f, 0.25f);
+		for (int32 I = UE_ARRAY_COUNT(TimeScales) - 1; I >= 0; --I)
+		{
+			if (TimeScales[I] < Factory->TimeScale * 0.99f)
+			{
+				Factory->TimeScale = TimeScales[I];
+				break;
+			}
+		}
 	}
 }

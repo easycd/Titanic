@@ -1,6 +1,7 @@
 #include "Dashboard/DashMap.h"
 
 #include "Dashboard/DashCommon.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Widgets/Input/SEditableText.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
 #include "Widgets/Layout/SScrollBar.h"
@@ -230,7 +231,7 @@ TSharedRef<SWidget> LeftColumn(const FOwner& Owner)
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumSlots", "주차면"), [](const FDashSnapshot& S) { return S.View.Slots; })]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumParked", "주차 차량"), [](const FDashSnapshot& S) { return S.View.Parked; })]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumIncoming", "입고 예정"), [](const FDashSnapshot& S) { return S.View.Incoming; })]
-		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumDelayed", "지연 차량 배정"), [](const FDashSnapshot&) { return 0; })]
+		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumDelayed", "지연 차량 배정"), [](const FDashSnapshot& S) { return S.View.Delayed; })]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumEmpty", "빈칸"), [](const FDashSnapshot& S) { return S.View.Empty; })]
 		+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("SumReloc", "재배치 입고"), [](const FDashSnapshot& S)
 		{
@@ -339,8 +340,8 @@ TSharedRef<SWidget> Grid(const FOwner& Owner, const TSharedRef<FGrid>& Layout, c
 					if (Cell->State == EDashCell::Incoming)
 					{
 						const FVector2f A = At + FVector2f(0.5f, 0.5f), Bt = At + Extent - FVector2f(0.5f, 0.5f);
-						P.Dashed({A, FVector2f(Bt.X, A.Y), Bt, FVector2f(A.X, Bt.Y), A}, Hex(0x3DDC84), 1.0f, 3.0f, 3.0f, 2);
-						P.Text(At + FVector2f(CellW * 0.5f, 12.0f), TEXT("예약"), Font(11.0f), Hex(0x7FD6A4), 0.5f, false, 3);
+						P.Dashed({A, FVector2f(Bt.X, A.Y), Bt, FVector2f(A.X, Bt.Y), A}, Cell->bDelayed ? RegionME() : Hex(0x3DDC84), 1.0f, 3.0f, 3.0f, 2);
+						P.Text(At + FVector2f(CellW * 0.5f, 12.0f), Cell->bDelayed ? TEXT("지연") : TEXT("예약"), Font(11.0f), Cell->bDelayed ? RegionME() : Hex(0x7FD6A4), 0.5f, false, 3);
 						continue;
 					}
 					const bool bShown = Cell->Region == INDEX_NONE || D->bRegionOn[Cell->Region];
@@ -457,8 +458,12 @@ TSharedRef<SWidget> Grid(const FOwner& Owner, const TSharedRef<FGrid>& Layout, c
 	if (const TSharedPtr<STwinDashboard> D = Owner.Pin())
 	{
 		const TWeakPtr<SScrollBox> WeakAcross = Across, WeakDown = Down;
-		D->RevealSlot = [Layout, WeakAcross, WeakDown](int32 Slot)
+		D->RevealSlot = [Owner, Layout, WeakAcross, WeakDown](int32 Slot)
 		{
+			if (const FDashSnapshot* S = SnapOf(Owner))
+			{
+				Layout->Update(*S, S->View.Zone);
+			}
 			const FVector2f* At = Layout->Cells.Find(Slot);
 			const TSharedPtr<SScrollBox> H = WeakAcross.Pin(), V = WeakDown.Pin();
 			if (At && H.IsValid() && V.IsValid())
@@ -538,7 +543,6 @@ TSharedRef<SWidget> CenterColumn(const FOwner& Owner)
 			}
 		});
 	};
-	TSharedPtr<SEditableText> Search;
 	const TSharedRef<FGrid> Layout = MakeShared<FGrid>();
 	const TSharedRef<SScrollBar> Bar = SNew(SScrollBar).Orientation(Orient_Horizontal).AlwaysShowScrollbar(true).AlwaysShowScrollbarTrack(true).Thickness(FVector2D(8.0, 8.0));
 	TSharedPtr<SScrollBox> Across, Down;
@@ -554,15 +558,38 @@ TSharedRef<SWidget> CenterColumn(const FOwner& Owner)
 				Title(Live(Owner, [](const FDashSnapshot& S) { return ZoneName(S) + TEXT(" 구역 주차면"); }))
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.0f)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 10.0f, 0.0f)
+			[
+				Text(TAttribute<FText>::CreateLambda([Owner]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return D.IsValid() ? FText::FromString(D->FindText) : FText::GetEmpty(); }), 12.5f,
+					TAttribute<FSlateColor>::CreateLambda([Owner]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return FSlateColor(D.IsValid() && D->bFindFailed ? Late() : Sub()); }))
+			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
 			[
 				Box(
 					SNew(SBox).WidthOverride(200.0f)
 					[
-						SAssignNew(Search, SEditableText)
+						SNew(SEditableText)
 						.HintText(LOCTEXT("SearchHint", "VIN 뒷번호 검색"))
+						.ClearKeyboardFocusOnCommit(false)                 // Enter 를 다시 누르면 다음 차
+						.OnKeyDownHandler_Lambda([](const FGeometry&, const FKeyEvent& Event)
+						{
+							if (Event.GetKey() != EKeys::Escape)
+							{
+								return FReply::Unhandled();
+							}
+							FSlateApplication::Get().SetAllUserFocusToGameViewport();      // 단축키를 다시 쓸 수 있게
+							return FReply::Handled();
+						})
 						.Font(Font(13.0f))
-						.ColorAndOpacity(FSlateColor(Ink()))
+						.ColorAndOpacity_Lambda([Owner]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return FSlateColor(D.IsValid() && D->bFindFailed ? Late() : Ink()); })
+						.OnTextChanged_Lambda([Owner](const FText&)
+						{
+							if (const TSharedPtr<STwinDashboard> D = Owner.Pin())
+							{
+								D->bFindFailed = false;
+								D->FindText.Reset();
+							}
+						})
 						.OnTextCommitted_Lambda([Owner](const FText& Value, ETextCommit::Type How)
 						{
 							const TSharedPtr<STwinDashboard> D = Owner.Pin();
@@ -636,6 +663,35 @@ TSharedRef<SWidget> CenterColumn(const FOwner& Owner)
 			+ SHorizontalBox::Slot().AutoWidth()[Legend(Swatch(FSlateColor(Mark()), 10.0f, true), LOCTEXT("LReloc", "R 재배치 차량"))]
 		],
 		FMargin(16.0f, 4.0f, 16.0f, 12.0f));
+}
+
+// 고른 칸. 고르지 않았으면 따라가는 차가 선 칸
+int32 PickedSlot(const FOwner& Owner)
+{
+	const TSharedPtr<STwinDashboard> D = Owner.Pin();
+	const FDashSnapshot* S = SnapOf(Owner);
+	const int32 Slot = !S ? INDEX_NONE : D->GetMapSlot() != INDEX_NONE ? D->GetMapSlot() : S->Vehicle.bValid ? S->Vehicle.SlotIndex : INDEX_NONE;
+	return S && S->SlotPos.IsValidIndex(Slot) && S->SlotZones.IsValidIndex(Slot) && S->Zones.IsValidIndex(S->SlotZones[Slot]) ? Slot : INDEX_NONE;
+}
+
+// 카메라를 고른 칸으로
+TSharedRef<SWidget> ShowIn3D(const FOwner& Owner)
+{
+	const TSharedRef<SWidget> Made = Button(LOCTEXT("Show3D", "이동"), [Owner]()
+	{
+		const TSharedPtr<STwinDashboard> D = Owner.Pin();
+		const int32 Slot = PickedSlot(Owner);
+		if (D.IsValid() && Slot != INDEX_NONE)
+		{
+			const FDashSnapshot& S = D->Snap();
+			const FVector2f At = S.SlotPos[Slot];           // 지도를 닫으면 스냅숏을 다시 읽는다
+			const double Z = S.Zones[S.SlotZones[Slot]].Z;
+			D->CloseMap();
+			D->LookAt(At, Z);
+		}
+	}, false, EButton::Normal, 12.0f, FMargin(10.0f, 4.0f));
+	Made->SetEnabled(TAttribute<bool>::CreateLambda([Owner]() { return PickedSlot(Owner) != INDEX_NONE; }));
+	return Made;
 }
 
 TSharedRef<SWidget> RightColumn(const FOwner& Owner)
@@ -715,6 +771,11 @@ TSharedRef<SWidget> RightColumn(const FOwner& Owner)
 						continue;
 					}
 					const TCHAR* State = M.State == EDashMove::Done ? TEXT("완료") : M.State == EDashMove::Moving ? TEXT("이동 중") : M.State == EDashMove::Skipped ? TEXT("건너뜀") : TEXT("대기");
+					if (!P.SeenRow(Y, RowH))
+					{
+						Y += RowH;
+						continue;
+					}
 					P.Box(FVector2f(0.0f, Y), FVector2f(P.Size().X, 1.0f), Rule(), 1);
 					P.Text(FVector2f(0.0f, Y + 7.0f), M.Vin.Right(4), Bold, Ink(), 0.0f, false, 2);
 					P.Box(FVector2f(52.0f, Y + 11.0f), FVector2f(10.0f, 10.0f), RegionTone(M.Region), 2);
@@ -732,21 +793,7 @@ TSharedRef<SWidget> RightColumn(const FOwner& Owner)
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
 				[
 					Header(LOCTEXT("Picked", "선택한 차량"), FText::GetEmpty(),
-						Button(LOCTEXT("Show3D", "이동"), [Owner]()
-						{
-							const TSharedPtr<STwinDashboard> D = Owner.Pin();
-							if (!D.IsValid())
-							{
-								return;
-							}
-							const FDashSnapshot& S = D->Snap();
-							const int32 Slot = D->GetMapSlot();
-							if (S.SlotPos.IsValidIndex(Slot) && S.Zones.IsValidIndex(S.View.Zone))
-							{
-								D->SetMode(EDashMode::Play);
-								D->LookAt(S.SlotPos[Slot], S.Zones[S.View.Zone].Z);
-							}
-						}, false, EButton::Normal, 12.0f, FMargin(10.0f, 4.0f)))
+						ShowIn3D(Owner))
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[

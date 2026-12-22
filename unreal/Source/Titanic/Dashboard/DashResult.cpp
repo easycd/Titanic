@@ -117,7 +117,7 @@ TArray<FRow> Rows(const FDashRun& Run)
 		const double Cut = N.LoadTimeS - A.LoadTimeS;
 		const bool bDone = Measured(Run);
 		const FString None = TEXT("-");
-		Add(TEXT("선적 완료 시각"), Clock(O.BaseS + N.LoadTimeS, false), Clock(O.BaseS + P.LoadTimeS, false), bDone ? Clock(Run.T0 + A.LoadTimeS, false) : None,
+		Add(TEXT("선적 완료 시각"), Clock(O.BaseS + N.LoadTimeS, false), Clock(O.BaseS + P.LoadTimeS, false), bDone ? Clock(Run.LoadStart + A.LoadTimeS, false) : None,
 			bDone ? Signed(A.LoadTimeS - P.LoadTimeS) : None,
 			!bDone ? None : FMath::Abs(Cut) < 30.0 ? FString(TEXT("동일")) : Span(Cut) + (Cut > 0.0 ? TEXT(" 단축") : TEXT(" 늘어남")));
 	}
@@ -160,6 +160,10 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 	Run.Order = Order;
 	Run.T0 = Factory.GetSimTime();
 	Run.Stamp = Factory.GetRecordingStamp();
+	for (const Twin::FVehicleRecord& Record : Factory.GetVehicleLog().Vehicles())
+	{
+		Run.Parked0 += Record.State == Twin::EVehicleState::Parked ? 1 : 0;
+	}
 	const Twin::FYardFlow& Flow = Factory.GetYardFlow();
 	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
 	const FDashEventInput& E = Order.Event;
@@ -284,6 +288,26 @@ bool DashResult::Tick(const ATwinFactory& Factory, FDashRun& Run)
 		Run.bDone = true;
 		return true;
 	}
+	return false;
+}
+
+bool DashResult::Seek(ATwinFactory& Factory, FDashRun& Run, double T)
+{
+	if (Run.bActive && !Run.bDone && Run.Ship >= 0)
+	{
+		// 잴 배가 떠난 뒤로는 조금씩 가면서 다 실었는지 본다
+		const double Departure = Factory.GetSailingPlan().Ships()[static_cast<size_t>(Run.Ship)].Departure;
+		for (double At = FMath::Max(Departure, Factory.GetSimTime()); At <= T; At += 300.0)
+		{
+			Factory.SeekTo(At);
+			Factory.SyncLog();
+			if (Tick(Factory, Run))
+			{
+				return true;
+			}
+		}
+	}
+	Factory.SeekTo(T);
 	return false;
 }
 
@@ -663,10 +687,9 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
 						[
 							Figure(Owner, [](const FDashRun&) { return FString(TEXT("재배치 차량")); }, Count([](const FDashRun& Run) { return static_cast<int64>(Run.Actual.Moved); }, TEXT("대")),
-								[Owner](const FDashRun& Run)
+								[](const FDashRun& Run)
 								{
-									const FDash D = Owner.Pin();
-									const int32 Parked = D.IsValid() ? D->Snap().Parked : 0;
+									const int32 Parked = Run.Parked0;
 									const FString Skipped = Run.Actual.Blocked > 0 ? FString::Printf(TEXT(" · 건너뜀 %s건"), *Num(Run.Actual.Blocked)) : FString();
 									return (Parked > 0 ? FString::Printf(TEXT("%s대 중 %.1f%%"), *Num(Parked), 100.0 * Run.Actual.Moved / Parked) : FString()) + Skipped;
 								})
@@ -693,6 +716,15 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 										const FDash D = Owner.Pin();
 										return FSlateColor(D.IsValid() && D->GetRun().Save == EDashSave::Failed ? Late() : Sub());
 									}))
+							]
+							+ SVerticalBox::Slot().AutoHeight()
+							[
+								SNew(SBox)
+								.Visibility_Lambda([Owner]() { const FDash D = Owner.Pin(); return D.IsValid() && !D->GetRun().ExportText.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
+								[
+									Text(RunText(Owner, [](const FDashRun& Run) { return Run.ExportText; }), 12.5f,
+										TAttribute<FSlateColor>::CreateLambda([Owner]() { const FDash D = Owner.Pin(); return FSlateColor(D.IsValid() && D->GetRun().bExportFailed ? Late() : Sub()); }))
+								]
 							]
 							+ SVerticalBox::Slot().AutoHeight()
 							[

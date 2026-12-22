@@ -19,6 +19,7 @@ struct FDashRun
 	int32 Level = INDEX_NONE;
 	FDashOrder Order;                                      // 적용한 응답. 미대응과 예측값 열
 	double T0 = 0.0, TEnd = 0.0;
+	int32 Parked0 = 0;                                     // 적용할 때 야적장에 서 있던 차
 	int32 Stamp = 0;                                       // 공장 기록 번호. 처음으로 돌아가면 바뀌고 측정을 버린다
 	int32 Ship = INDEX_NONE;                               // 잰 배 (운항 계획 번호). T0 뒤 첫 출항
 	double LoadStart = 0.0;                                // 그 배의 선적을 시작한 시각
@@ -32,6 +33,8 @@ struct FDashRun
 	FDashSummary Actual;
 	EDashSave Save = EDashSave::None;
 	FString SaveText;
+	FString ExportText;                                    // CSV 를 저장한 자리
+	bool bExportFailed = false;
 };
 
 namespace DashResult
@@ -40,6 +43,8 @@ namespace DashResult
 void Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Level, FDashRun& Run);
 // 측정. 잰 배의 출항 시각이 지났고 그 배에 실을 차를 다 실었거나, 출항 6시간 뒤가 지나면 끝낸다. 끝난 순간 true
 bool Tick(const ATwinFactory& Factory, FDashRun& Run);
+// T 로 건너뛴다. 가는 길에 측정이 끝나면 거기서 멈추고 true
+bool Seek(ATwinFactory& Factory, FDashRun& Run, double T);
 int32 NumMoved(const ATwinFactory& Factory, const FDashRun& Run);      // 적용한 뒤로 옮긴 차와 칸 배정대로 온 차
 void Measure(const ATwinFactory& Factory, FDashRun& Run);  // 지금까지로 실제값을 채운다
 // 실제값을 서버에 보낸다 (가짜 응답이었거나 끝까지 돌리지 않았으면 보내지 않는다)

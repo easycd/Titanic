@@ -73,6 +73,10 @@ struct FVehicleLogTest
 		{
 			return World.IsValid();                         // 공장이 준비될 때까지 기다린다
 		}
+		if (Factory->IsSimulation())
+		{
+			Factory->SetSimulation(false);                  // 실시간 모드에서 본다
+		}
 		if (Step++ == 0)
 		{
 			Factory->SetSimTime(Factory->GetSimTime() + Advance);

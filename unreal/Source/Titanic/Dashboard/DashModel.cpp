@@ -407,6 +407,14 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 		const int32 Plan = Sailing.Find(TCHAR_TO_UTF8(*Ship.Id));
 		Ship.Capacity = Plan >= 0 ? Sailing.Ships()[static_cast<size_t>(Plan)].Capacity : 0;
 		Ship.Departure = Plan >= 0 ? Sailing.Ships()[static_cast<size_t>(Plan)].Departure : -1.0;
+		Ship.Left = 0;
+		if (Plan >= 0 && Ship.Departure <= S.T)
+		{
+			int32 Queued = 0, Loaded = 0;
+			double Last = 0.0;
+			Factory.ShipProgress(Plan, Queued, Loaded, Last);
+			Ship.Left = Queued - Loaded;
+		}
 	}
 
 	ReadRobots(Factory);
@@ -575,8 +583,9 @@ void FDashModel::ReadVehicle(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 			}
 		}
 	}
+	const bool bPicked = ViewZone != INDEX_NONE && ViewSlot >= 0;        // 빈칸을 골랐으면 따라가던 차를 대신 보이지 않는다
 	const Twin::FVehicleRecord* Record = Index >= 0 ? &Log.Vehicles()[static_cast<size_t>(Index)]
-		: Pawn && Pawn->IsFollowing() ? Factory.GetRecord(Pawn->GetFollowSequence()) : nullptr;
+		: !bPicked && Pawn && Pawn->IsFollowing() ? Factory.GetRecord(Pawn->GetFollowSequence()) : nullptr;
 	if (!Record)
 	{
 		HistoryVehicle = -1;
@@ -623,6 +632,16 @@ void FDashModel::ReadVehicle(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 	case Twin::EVehicleState::Parked: V.Status = TEXT("주차 완료 ") + Dash::TimeOfDay(Record->TParked); break;
 	case Twin::EVehicleState::Loading: V.Status = TEXT("선적 중"); break;
 	case Twin::EVehicleState::Loaded: V.Status = TEXT("선적 완료 ") + Dash::TimeOfDay(Record->TLoaded); break;
+	}
+	// 재배치로 옮겨 온 차
+	const FDashMoveRow* Move = Snap.Moves.FindByPredicate([&V](const FDashMoveRow& M) { return M.State == EDashMove::Done && !M.From.IsEmpty() && M.Vin == V.Vin && M.To == V.Slot; });
+	if (Move)
+	{
+		V.PrevSlot = Move->From;
+		if (Record->State == Twin::EVehicleState::Parked)
+		{
+			V.Status = TEXT("재배치 완료 ") + Dash::TimeOfDay(Record->TParked);
+		}
 	}
 }
 
@@ -733,6 +752,8 @@ void FDashModel::ReadView(const ATwinFactory& Factory)
 		{
 			Fill(Cell, *Record);
 		}
+		Cell.bDelayed = Factory.IsDelayed(Target.Sequence);
+		View.Delayed += Cell.bDelayed ? 1 : 0;
 		++View.Incoming;
 	}
 	View.Empty = View.Slots - View.Parked - View.Incoming;

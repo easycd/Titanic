@@ -62,6 +62,7 @@ struct FDashShip
 	FString Id;
 	int32 Aboard = 0, Capacity = 0;
 	double Departure = -1.0;                               // 출항 계획. 없으면 음수
+	int32 Left = 0;                                        // 출항 계획이 지났는데 아직 싣지 못한 차
 	FVector Pos = FVector::ZeroVector;                     // 공장 좌표 (m)
 	TArray<FVector2f> Outline;                             // 지도에 그릴 선체 네 모서리
 };
@@ -103,6 +104,7 @@ struct FDashCell
 	EDashCell State = EDashCell::Empty;
 	FString Vin, Model, Ship;
 	int32 Region = INDEX_NONE;
+	bool bDelayed = false;                                 // 출고 지연으로 늦게 나온 차에 배정한 칸
 	bool bRelocated = false;                               // 재배치로 옮겨 온 차
 };
 
@@ -123,7 +125,7 @@ struct FDashZoneView
 {
 	int32 Zone = INDEX_NONE;
 	int32 FirstColumn = 0, LastColumn = 0;
-	int32 Slots = 0, Parked = 0, Incoming = 0, Empty = 0;
+	int32 Slots = 0, Parked = 0, Incoming = 0, Delayed = 0, Empty = 0;
 	int32 Region[DashRegions] = {0, 0, 0};
 	TMap<int32, FDashCell> Cells;                          // 빈칸이 아닌 칸만
 	TArray<int32> Robots;                                  // 이 구역에서 일하는 AMR (Robots 의 번호)

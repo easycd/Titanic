@@ -173,7 +173,11 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 		Model->Refresh(Owner->GetWorld(), CurrentTime);
 	}
 	Client->Tick(FPlatformTime::Seconds());
-	if (Mode == EDashMode::EventInput && CurrentTime - ImpactRead > 0.25)
+	if (RevealIn > 0 && --RevealIn == 0 && RevealSlot && MapSlot != INDEX_NONE)
+	{
+		RevealSlot(MapSlot);
+	}
+	if (ImpactRead < 0.0 || (Mode == EDashMode::EventInput && CurrentTime - ImpactRead > 0.25))
 	{
 		ImpactRead = CurrentTime;
 		if (const ATwinFactory* F = Factory())
@@ -197,6 +201,7 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 			if (F->GetRecordingStamp() != Run->Stamp)
 			{
 				ResetRun();
+				Applied.Reset();
 				Model->ClearEvents();
 				if (Mode == EDashMode::Summary)
 				{
@@ -237,6 +242,10 @@ void STwinDashboard::FinishRun(bool bPartial)
 		Run->bDone = true;
 		Run->bPartial = bPartial;
 	}
+	if (!Applied.IsEmpty() && Applied.Last().DoneAt < 0.0)
+	{
+		Applied.Last().DoneAt = F->GetSimTime();
+	}
 	F->ClearRobotSplit();                                   // 대응안의 로봇 배분은 측정이 끝날 때까지다
 	if (Run->Save == EDashSave::None)
 	{
@@ -250,7 +259,9 @@ void STwinDashboard::FinishRun(bool bPartial)
 bool STwinDashboard::ExportResult(FString* OutPath)
 {
 	FString Path;
-	if (!Run->bDone || !DashResult::ExportCsv(*Run, Path))
+	Run->bExportFailed = !Run->bDone || !DashResult::ExportCsv(*Run, Path);
+	Run->ExportText = Run->bExportFailed ? FString(TEXT("CSV 저장 실패")) : TEXT("CSV 저장 완료 · Saved/Dashboard/") + FPaths::GetCleanFilename(Path);
+	if (Run->bExportFailed)
 	{
 		UE_LOG(LogTitanic, Warning, TEXT("결과 CSV 를 쓰지 못했습니다."));
 		return false;
@@ -271,20 +282,121 @@ void STwinDashboard::Rerun()
 		return;
 	}
 	const double Base = Run->T0;
+	// 적용한 뒤에 나머지 단계의 계산이 끝났을 수 있다
+	const FDashOrder Order = Client->Get().OrderId == Run->Order.OrderId && Client->Get().Status != EDashOrder::Idle ? Client->Get() : Run->Order;
+	Replay(Base, Applied.Num() - 1);                        // 이번 이벤트만 사라지고 앞서 적용한 것은 남는다
+	F->bPaused = true;
+	bWasPaused = false;
+	Client->Restore(Order);
+	Draft = Order.Event;
+	ImpactRead = -1.0;
+	PreviewLevel = INDEX_NONE;
+	SetMode(EDashMode::Compare);
+	UE_LOG(LogTitanic, Display, TEXT("다시 실행: %.0f s 로 돌아가 대응안 비교를 다시 엽니다."), F->GetSimTime());
+}
+
+void STwinDashboard::Replay(double T, int32 Count)
+{
+	ATwinFactory* F = Factory();
+	if (!F)
+	{
+		return;
+	}
+	TArray<FDashApplied> Again;
+	for (int32 I = 0; I < Count && I < Applied.Num(); ++I)
+	{
+		if (Applied[I].T0 <= T)
+		{
+			Again.Add(Applied[I]);
+		}
+	}
 	ResetRun();
 	Model->ClearEvents();
-	F->SeekTo(Base);                                       // 처음부터 다시 쌓아 그 시각으로. 적용했던 이벤트는 사라진다
-	F->bPaused = true;
-	PreviewLevel = INDEX_NONE;
-	SetMode(Client->Get().Status == EDashOrder::Done ? EDashMode::Compare : EDashMode::EventInput);
-	UE_LOG(LogTitanic, Display, TEXT("다시 실행: %.0f s 로 돌아가 대응안 비교를 다시 엽니다."), F->GetSimTime());
+	Applied.Reset();
+	F->Restart();                                          // 기록은 앞으로만 쌓인다
+	for (FDashApplied& Item : Again)
+	{
+		F->SeekTo(Item.T0);
+		F->SyncLog();
+		Start(Item);
+		if (Item.DoneAt >= 0.0 && Item.DoneAt <= T)
+		{
+			F->SeekTo(Item.DoneAt);
+			F->SyncLog();
+			DashResult::Measure(*F, *Run);
+			Run->bDone = true;
+			Run->Save = EDashSave::Saved;
+			F->ClearRobotSplit();
+		}
+		else
+		{
+			Item.DoneAt = -1.0;
+		}
+		Applied.Add(Item);
+	}
+	F->SeekTo(T);
+	F->SyncLog();
+}
+
+void STwinDashboard::SeekTo(double T)
+{
+	ATwinFactory* F = Factory();
+	if (F && T < F->GetSimTime() && !Applied.IsEmpty())
+	{
+		Replay(T, Applied.Num());
+	}
+	else if (F && DashResult::Seek(*F, *Run, T))
+	{
+		FinishRun(false);
+	}
+}
+
+bool STwinDashboard::CanDrive() const
+{
+	const EDashMode M = Mode == EDashMode::Map ? BeforeMap : Mode;
+	return M == EDashMode::Play || M == EDashMode::Summary;
+}
+
+bool STwinDashboard::BeginDrive()
+{
+	if (!CanDrive())
+	{
+		return false;
+	}
+	if (Mode == EDashMode::Summary)
+	{
+		SetMode(EDashMode::Play);
+	}
+	return true;
+}
+
+void STwinDashboard::TogglePanels()
+{
+	if (Mode == EDashMode::Play)
+	{
+		bHidden = !bHidden;
+	}
+}
+
+void STwinDashboard::ShowSummary()
+{
+	if (Run->bDone)
+	{
+		if (ATwinFactory* F = Factory())
+		{
+			F->bPaused = true;
+		}
+		SetMode(EDashMode::Summary);
+	}
 }
 
 void STwinDashboard::NewScenario()
 {
 	ResetRun();
+	Applied.Reset();
 	Model->ClearEvents();
 	Client->Clear();
+	Draft = FDashEventInput();
 	PreviewLevel = INDEX_NONE;
 	if (ATwinFactory* F = Factory())
 	{
@@ -306,6 +418,10 @@ void STwinDashboard::SetMode(EDashMode InMode)
 {
 	if (InMode == EDashMode::Map && Mode != EDashMode::Map)
 	{
+		if (Mode != EDashMode::Play && Mode != EDashMode::Compare)
+		{
+			return;                                        // 입력 창과 결과 요약 위에는 지도를 열지 않는다
+		}
 		BeforeMap = Mode == EDashMode::Compare ? EDashMode::Compare : EDashMode::Play;
 	}
 	Mode = InMode;
@@ -320,6 +436,14 @@ void STwinDashboard::SetMode(EDashMode InMode)
 
 void STwinDashboard::ToggleMap()
 {
+	const FDashVehicle& Car = Snap().Vehicle;
+	if (Mode != EDashMode::Map && Car.bValid && Snap().SlotZones.IsValidIndex(Car.SlotIndex) && Snap().Zones.IsValidIndex(Snap().SlotZones[Car.SlotIndex]))
+	{
+		// 따라가던 차가 선 구역을 열고 그 칸을 고른다
+		MapSlot = Car.SlotIndex;
+		MapZone = Snap().SlotZones[MapSlot];
+		RevealIn = 3;
+	}
 	SetMode(Mode == EDashMode::Map ? BeforeMap : EDashMode::Map);
 }
 
@@ -336,6 +460,8 @@ void STwinDashboard::OpenMap(int32 Zone)
 void STwinDashboard::SelectSlot(int32 Slot)
 {
 	MapSlot = Slot;
+	bFindFailed = false;
+	FindText.Reset();
 	SyncView();
 }
 
@@ -348,23 +474,47 @@ void STwinDashboard::SyncView()
 bool STwinDashboard::FindVin(const FString& Tail)
 {
 	const FString Want = Tail.TrimStartAndEnd().ToUpper();
+	bFindFailed = false;
 	if (Want.IsEmpty())
 	{
 		return false;
 	}
-	for (const TPair<int32, FDashCell>& Cell : Snap().View.Cells)
+	TArray<int32> Slots;                                   // 끝자리가 같은 차가 여럿일 수 있다 (공장마다 일련번호를 따로 센다)
+	if (const ATwinFactory* F = Factory())
 	{
-		if (Cell.Value.Vin.EndsWith(Want))
+		for (const Twin::FVehicleRecord& Record : F->GetVehicleLog().Vehicles())
 		{
-			SelectSlot(Cell.Key);
-			if (RevealSlot)
+			if (Record.State == Twin::EVehicleState::Parked && Snap().SlotZones.IsValidIndex(Record.Slot) && Snap().Zones.IsValidIndex(Snap().SlotZones[Record.Slot]) && Utf8(Record.Vin).EndsWith(Want))
 			{
-				RevealSlot(Cell.Key);
+				Slots.Add(Record.Slot);
 			}
-			return true;
 		}
 	}
-	return false;
+	bFindFailed = Slots.IsEmpty();
+	FindText = bFindFailed ? FString(TEXT("없음")) : FString();
+	if (bFindFailed)
+	{
+		return false;
+	}
+	Slots.Sort();
+	int32 At = Slots.IndexOfByKey(MapSlot);
+	if (At != INDEX_NONE)
+	{
+		At = (At + 1) % Slots.Num();
+	}
+	else
+	{
+		At = FMath::Max(0, Slots.IndexOfByPredicate([this](int32 S) { return Snap().SlotZones[S] == MapZone; }));
+	}
+	const int32 Slot = Slots[At];
+	if (Snap().SlotZones[Slot] != MapZone)
+	{
+		OpenMap(Snap().SlotZones[Slot]);
+	}
+	SelectSlot(Slot);
+	FindText = FString::Printf(TEXT("%d/%d"), At + 1, Slots.Num());
+	RevealIn = 3;                                          // 격자의 크기가 바뀐 뒤에
+	return true;
 }
 
 void STwinDashboard::OpenEventInput(int32 Kind)
@@ -385,6 +535,7 @@ void STwinDashboard::OpenEventInput(int32 Kind)
 	{
 		Draft.Amrs.Add(Snap().Robots[0].Id);
 	}
+	ImpactRead = -1.0;
 	SetMode(EDashMode::EventInput);
 }
 
@@ -399,6 +550,16 @@ void STwinDashboard::CancelEvent()
 	SetMode(EDashMode::Play);
 }
 
+bool STwinDashboard::CanRequest() const
+{
+	switch (Draft.Kind)
+	{
+	case EDashEvent::ZoneClosed: return Impact.Slots > 0;
+	case EDashEvent::AmrFault: return !Draft.Amrs.IsEmpty();
+	default: return Impact.Factories.Contains(Draft.Factory) && !Impact.bDelayLeft && Draft.Count > 0;
+	}
+}
+
 void STwinDashboard::RequestOrder()
 {
 	const ATwinFactory* F = Factory();
@@ -406,6 +567,13 @@ void STwinDashboard::RequestOrder()
 	{
 		return;
 	}
+	Impact = FDashClient::Impact(*F, Draft);
+	if (!CanRequest())
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("보낼 수 없는 이벤트입니다. 대상을 확인하세요."));
+		return;
+	}
+	bAllMoves = false;
 	Draft.StartS = F->GetSimTime() + Draft.LeadS;
 	PreviewLevel = INDEX_NONE;
 	Client->Submit(*F, Draft);
@@ -431,7 +599,15 @@ void STwinDashboard::Apply(int32 Level)
 {
 	const FDashOrder& Order = Client->Get();
 	const FDashEventInput& E = Order.Event;
-	FDashEvent Event;
+	if (Level < 0 || Level >= DashLevels || Order.Jobs[Level].Status != EDashJob::Done || !Order.Jobs[Level].bSummary)
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("계산이 끝난 대응안이 아니라 적용하지 않았습니다."));
+		return;
+	}
+	FDashApplied Item;
+	Item.Order = Order;
+	Item.Level = Level;
+	FDashEvent& Event = Item.Event;
 	Event.Kind = E.Kind;
 	Event.T = E.StartS;
 	Event.End = E.Kind == EDashEvent::DeliveryDelay ? E.StartS + E.DelayS : E.DurationS < 0.0 ? -1.0 : E.StartS + E.DurationS;
@@ -448,37 +624,44 @@ void STwinDashboard::Apply(int32 Level)
 		Event.Count = E.Count;
 		break;
 	}
-	Model->AddEvent(Event);
 	if (ATwinFactory* F = Factory())
 	{
-		DashResult::Begin(*F, Order, Level, *Run);
-		TArray<FDashMoveRow> Rows;
-		if (Level >= 0 && Level < DashLevels)
-		{
-			for (const FDashMove& Move : Order.Jobs[Level].Moves)
-			{
-				FDashMoveRow& Row = Rows.AddDefaulted_GetRef();
-				Row.Vin = Move.Vin;
-				Row.From = Move.From;
-				Row.To = Move.To;
-			}
-			for (const FDashAssign& Assign : Order.Jobs[Level].Assignments)
-			{
-				FDashMoveRow& Row = Rows.AddDefaulted_GetRef();
-				Row.Vin = Assign.Vin;
-				Row.To = Assign.Slot;
-			}
-		}
-		Model->SetMoves(MoveTemp(Rows));
-	}
-	UE_LOG(LogTitanic, Display, TEXT("대응안 적용: %s (%s), 재배치 %d대, 칸 배정 %d대"), LevelName(Level), LevelCode(Level),
-		Level >= 0 && Level < DashLevels ? Order.Jobs[Level].Moves.Num() : 0, Level >= 0 && Level < DashLevels ? Order.Jobs[Level].Assignments.Num() : 0);
-	if (ATwinFactory* F = Factory())
-	{
+		Item.T0 = F->GetSimTime();
+		Start(Item);
+		Applied.Add(Item);
 		F->bPaused = false;
 	}
+	UE_LOG(LogTitanic, Display, TEXT("대응안 적용: %s (%s), 재배치 %d대, 칸 배정 %d대"), LevelName(Level), LevelCode(Level), Order.Jobs[Level].Moves.Num(), Order.Jobs[Level].Assignments.Num());
 	PreviewLevel = INDEX_NONE;
 	SetMode(EDashMode::Play);
+}
+
+void STwinDashboard::Start(const FDashApplied& Item)
+{
+	ATwinFactory* F = Factory();
+	if (!F)
+	{
+		return;
+	}
+	Model->AddEvent(Item.Event);
+	Run = MakeShared<FDashRun>();                          // 앞선 측정의 요청이 아직 보내는 중일 수 있다
+	DashResult::Begin(*F, Item.Order, Item.Level, *Run);
+	const FDashJob& Job = Item.Order.Jobs[Item.Level];
+	TArray<FDashMoveRow> Rows;
+	for (const FDashMove& Move : Job.Moves)
+	{
+		FDashMoveRow& Row = Rows.AddDefaulted_GetRef();
+		Row.Vin = Move.Vin;
+		Row.From = Move.From;
+		Row.To = Move.To;
+	}
+	for (const FDashAssign& Assign : Job.Assignments)
+	{
+		FDashMoveRow& Row = Rows.AddDefaulted_GetRef();
+		Row.Vin = Assign.Vin;
+		Row.To = Assign.Slot;
+	}
+	Model->SetMoves(MoveTemp(Rows));
 }
 
 bool STwinDashboard::SaveRequest(FString& Path, const FString& Name) const
@@ -544,8 +727,13 @@ void STwinDashboard::LookAtAmr()
 {
 	if (const FDashRobot* R = AmrRobot())
 	{
-		SetMode(EDashMode::Play);
-		LookAt(R->Pos, R->Z);
+		const FVector2f At = R->Pos;                       // 화면을 바꾸면 스냅숏을 다시 읽는다
+		const double Z = R->Z;
+		if (Mode == EDashMode::Map)
+		{
+			CloseMap();
+		}
+		LookAt(At, Z);
 		bPlaceAmrCard = true;
 	}
 }
@@ -627,10 +815,19 @@ const FDashSnapshot& STwinDashboard::Snap() const
 TSharedRef<SWidget> STwinDashboard::BuildEdges()
 {
 	// 화면 가장자리를 어둡게 해서 배경 없는 글자가 읽히게 한다
+	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
 	return SNew(SDashCanvas)
-		.OnPaint([](const FDashPainter& P)
+		.OnPaint([Weak](const FDashPainter& P)
 		{
 			const FVector2f Size = P.Size();
+			const TSharedPtr<STwinDashboard> D = Weak.Pin();
+			if (D.IsValid() && !D->bHidden)
+			{
+				// 아래쪽 패널 자리. 비교 화면은 글이 많아 더 높고 짙다
+				const bool bCompare = D->Mode == EDashMode::Compare;
+				const float H = bCompare ? 470.0f : 270.0f;
+				P.Gradient(FVector2f(0.0f, Size.Y - H), FVector2f(Size.X, H), {TPair<float, FLinearColor>(0.0f, Black(0.0f)), TPair<float, FLinearColor>(0.18f, Black(bCompare ? 0.62f : 0.4f)), TPair<float, FLinearColor>(1.0f, Black(bCompare ? 0.7f : 0.45f))}, false, 1);
+			}
 			using FStop = TPair<float, FLinearColor>;
 			P.Gradient(FVector2f::ZeroVector, Size, {FStop(0.0f, Black(0.84f)), FStop(0.36f, Black(0.0f)), FStop(0.74f, Black(0.0f)), FStop(1.0f, Black(0.72f))}, true);
 			P.Gradient(FVector2f::ZeroVector, Size, {FStop(0.0f, Black(0.62f)), FStop(0.13f, Black(0.0f)), FStop(0.66f, Black(0.0f)), FStop(1.0f, Black(0.86f))}, false, 1);
@@ -652,6 +849,25 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 				D->Refresh();
 			}
 		};
+	};
+	// 재생과 시각을 바꾸는 단추. 이벤트 입력과 비교 화면에서는 쓸 수 없다
+	const auto Drive = [Self, WithFactory](EIcon Kind, TFunction<void(ATwinFactory&)> Fn, bool bOn = false)
+	{
+		const TSharedRef<SWidget> Made = Button(Icon(Kind), WithFactory([Self, Fn](ATwinFactory& F)
+		{
+			const TSharedPtr<STwinDashboard> D = Self();
+			if (D.IsValid() && D->BeginDrive())
+			{
+				Fn(F);
+			}
+		}), bOn, EButton::Normal, FMargin(1.0f));
+		Made->SetEnabled(TAttribute<bool>::CreateLambda([Self, Kind]()
+		{
+			const TSharedPtr<STwinDashboard> D = Self();
+			const ATwinFactory* F = D.IsValid() ? D->Factory() : nullptr;
+			return F && D->CanDrive() && (Kind != EIcon::End || F->GetSailingPlan().Next(F->GetSimTime()) >= 0);
+		}));
+		return Made;
 	};
 	const auto Speed = [Self, WithFactory](float Value)
 	{
@@ -684,7 +900,7 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 		.BorderImage(WhiteBrush())
 		.BorderBackgroundColor(FLinearColor::Transparent)
 		.Padding(0.0f)
-		.Visibility(EVisibility::SelfHitTestInvisible)
+		.OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent&) { return FReply::Handled(); })
 		[
 			SNew(SVerticalBox)
 			+ SVerticalBox::Slot().FillHeight(1.0f).Padding(FMargin(20.0f, 0.0f))
@@ -714,7 +930,7 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)
 					[
-						Button(Icon(EIcon::Restart), WithFactory([](ATwinFactory& F) { F.Restart(); }), false, EButton::Normal, FMargin(1.0f))
+						Drive(EIcon::Restart, [](ATwinFactory& F) { F.Restart(); })
 					]
 					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)
 					[
@@ -723,20 +939,29 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 						[
 							SNew(SBox).Visibility_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->Snap().bPaused ? EVisibility::Visible : EVisibility::Collapsed; })
 							[
-								Button(Icon(EIcon::Play), WithFactory([](ATwinFactory& F) { F.bPaused = false; }), true, EButton::Normal, FMargin(1.0f))
+								Drive(EIcon::Play, [](ATwinFactory& F) { F.bPaused = false; }, true)
 							]
 						]
 						+ SOverlay::Slot()
 						[
 							SNew(SBox).Visibility_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && !D->Snap().bPaused ? EVisibility::Visible : EVisibility::Collapsed; })
 							[
-								Button(Icon(EIcon::Pause), WithFactory([](ATwinFactory& F) { F.bPaused = true; }), false, EButton::Normal, FMargin(1.0f))
+								Drive(EIcon::Pause, [](ATwinFactory& F) { F.bPaused = true; })
 							]
 						]
 					]
 					+ SHorizontalBox::Slot().AutoWidth()
 					[
-						Button(Icon(EIcon::End), WithFactory([](ATwinFactory& F) { F.SkipToNextDeparture(); }), false, EButton::Normal, FMargin(1.0f))
+						Drive(EIcon::End, [Self](ATwinFactory& F)
+						{
+							const TSharedPtr<STwinDashboard> D = Self();
+							const Twin::FSailingPlan& Plan = F.GetSailingPlan();
+							const int32 Next = Plan.Next(F.GetSimTime());
+							if (D.IsValid() && Next >= 0)
+							{
+								D->SeekTo(Plan.Ships()[static_cast<size_t>(Next)].Departure);
+							}
+						})
 					]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
@@ -767,7 +992,9 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
-					SNew(SBox).HeightOverride(28.0f)[Button(
+					SNew(SBox).HeightOverride(28.0f)
+					.IsEnabled_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && (D->GetMode() == EDashMode::Play || D->GetMode() == EDashMode::Map); })
+					[Button(
 						TSharedRef<SWidget>(SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
 						[
@@ -840,13 +1067,12 @@ TSharedRef<SWidget> STwinDashboard::BuildTimeline()
 		.OnClick([Weak, Width](const FVector2f& At)
 		{
 			const TSharedPtr<STwinDashboard> D = Weak.Pin();
-			ATwinFactory* F = D.IsValid() ? D->Factory() : nullptr;
-			if (!F || !D->Snap().bReady || At.Y > 22.0f)
+			if (!D.IsValid() || !D->Snap().bReady || At.Y > 22.0f || !D->BeginDrive())
 			{
 				return false;
 			}
 			const FDashSnapshot& S = D->Snap();
-			F->SeekTo(FMath::Lerp(S.TimelineStart, S.TimelineEnd, FMath::Clamp(static_cast<double>(At.X / *Width), 0.0, 1.0)));
+			D->SeekTo(FMath::Lerp(S.TimelineStart, S.TimelineEnd, FMath::Clamp(static_cast<double>(At.X / *Width), 0.0, 1.0)));
 			D->Refresh();
 			return true;
 		});
@@ -928,7 +1154,15 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 			{
 				Joined += (I > 1 ? TEXT(" ") : TEXT("")) + Args[I];
 			}
-			Joined.ParseIntoArray(Script->Steps, TEXT(";"), true);
+			if (Joined.StartsWith(TEXT("@")))
+			{
+				// run @이름: Saved/Dashboard/이름 에 한 줄에 하나씩 적은 명령
+				FFileHelper::LoadFileToStringArray(Script->Steps, *FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard"), Joined.Mid(1).TrimStartAndEnd()));
+			}
+			else
+			{
+				Joined.ParseIntoArray(Script->Steps, TEXT(";"), true);
+			}
 			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Script](float Delta) { return Script->Tick(Delta); }));
 			return;
 		}
@@ -1038,10 +1272,7 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 		}
 		else if (Verb == TEXT("summary"))
 		{
-			if (Dashboard->GetRun().bDone)
-			{
-				Dashboard->SetMode(EDashMode::Summary);
-			}
+			Dashboard->ShowSummary();
 		}
 		else if (Verb == TEXT("export"))
 		{

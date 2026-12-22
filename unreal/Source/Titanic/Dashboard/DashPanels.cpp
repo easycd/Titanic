@@ -481,7 +481,7 @@ TSharedRef<SWidget> YardStatus(const FOwner& Owner)
 							}
 							if (X->Departure <= S.T)
 							{
-								return FString(TEXT("출항 완료"));
+								return X->Left > 0 ? FString::Printf(TEXT("%s 지연 · %s대 남음"), *Duration(S.T - X->Departure), *Num(X->Left)) : FString(TEXT("출항 완료"));
 							}
 							// 가장 먼저 떠날 배는 남은 시간, 나머지는 출항 시각
 							const bool bNext = !S.Ships.ContainsByPredicate([&S, X](const FDashShip& O) { return O.Departure > S.T && O.Departure < X->Departure; });
@@ -661,7 +661,14 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 		const TSharedPtr<STwinDashboard> D = Owner.Pin();
 		return S && D.IsValid() ? Clock(D->GetRun().Order.BaseS + S->LoadTimeS, false) : FString(TEXT("-"));
 	};
-	return SNew(SBox).WidthOverride(1440.0f).HeightOverride(200.0f)
+	return SNew(SBox).HeightOverride(200.0f)
+		.WidthOverride_Lambda([Owner]()
+		{
+			// 오른쪽 아래의 선택한 차량 (너비 400) 과 겹치지 않게
+			const TSharedPtr<STwinDashboard> D = Owner.Pin();
+			const float W = D.IsValid() ? static_cast<float>(D->GetTickSpaceGeometry().GetLocalSize().X) : 0.0f;
+			return FOptionalSize(W > 1.0f ? FMath::Clamp(W - 480.0f, 960.0f, 1440.0f) : 1440.0f);
+		})
 		[
 			SNew(SVerticalBox)
 			+ SVerticalBox::Slot().AutoHeight()[HRule(White(0.3f))]
@@ -689,6 +696,22 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 									const int32 Level = D->GetRun().Level;
 									return FString(Level > 0 ? TEXT("대응안 ") : TEXT("")) + LevelShort(Level) + TEXT(" · 미대응 대비 예측값");
 								}), 12.5f, FSlateColor(Sub()))
+							]
+							+ SHorizontalBox::Slot().FillWidth(1.0f)
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+							[
+								// 결과 요약을 닫고 이어서 재생한 뒤에 다시 연다
+								SNew(SBox).HeightOverride(24.0f)
+								.Visibility_Lambda([Owner]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return D.IsValid() && D->GetRun().bDone ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+								[
+									Button(LOCTEXT("OpenSummary", "결과 요약"), [Owner]()
+									{
+										if (const TSharedPtr<STwinDashboard> D = Owner.Pin())
+										{
+											D->ShowSummary();
+										}
+									}, false, EButton::Normal, 12.0f, FMargin(8.0f, 0.0f))
+								]
 							]
 						]
 						+ SVerticalBox::Slot().AutoHeight()
@@ -805,6 +828,7 @@ TSharedRef<SWidget> AmrCard(const FOwner& Owner)
 		SNew(SBorder)
 		.BorderImage(WhiteBrush())
 		.BorderBackgroundColor(Hex(0x06080B, 0.86f))
+		.OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent&) { return FReply::Handled(); })
 		.Padding(FMargin(18.0f, 16.0f, 18.0f, 14.0f))
 		[
 			SNew(SBox).WidthOverride(294.0f)

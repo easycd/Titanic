@@ -1,5 +1,6 @@
 #include "Dashboard/DashOrder.h"
 
+#include "Algo/AnyOf.h"
 #include "Dashboard/DashSettings.h"
 #include "Dashboard/DashTheme.h"
 #include "Dom/JsonObject.h"
@@ -786,6 +787,7 @@ void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Eve
 	SentBody = RequestJson(Factory, Event);
 	Busy = 0;
 	NextSend = 0.0;
+	bWaiting = false;                                      // 앞선 요청의 응답은 버린다 (키가 다르다)
 	Send();
 }
 
@@ -800,10 +802,10 @@ void FDashClient::Send()
 	Request->SetContentAsString(SentBody);
 	Request->SetTimeout(5.0f);
 	const TWeakPtr<FDashClient> Weak = AsShared();
-	Request->OnProcessRequestComplete().BindLambda([Weak](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
+	Request->OnProcessRequestComplete().BindLambda([Weak, Key = IdempotencyKey](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
 	{
 		const TSharedPtr<FDashClient> Self = Weak.Pin();
-		if (!Self.IsValid() || Self->Order.Status != EDashOrder::Sending)
+		if (!Self.IsValid() || Self->IdempotencyKey != Key || Self->Order.Status != EDashOrder::Sending)
 		{
 			return;
 		}
@@ -910,10 +912,10 @@ void FDashClient::Poll()
 	Request->SetVerb(TEXT("GET"));
 	Request->SetTimeout(5.0f);
 	const TWeakPtr<FDashClient> Weak = AsShared();
-	Request->OnProcessRequestComplete().BindLambda([Weak](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
+	Request->OnProcessRequestComplete().BindLambda([Weak, Key = IdempotencyKey](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
 	{
 		const TSharedPtr<FDashClient> Self = Weak.Pin();
-		if (!Self.IsValid())
+		if (!Self.IsValid() || Self->IdempotencyKey != Key)
 		{
 			return;
 		}
@@ -1090,6 +1092,19 @@ void FDashClient::Retry(int32 Level)
 	Request->SetURL(OrderEndpoint(Base, FString::Printf(TEXT("api/orders/%s/jobs/%s/attempts"), *Order.OrderId, *Job.JobId)));
 	Request->SetVerb(TEXT("POST"));
 	Request->SetTimeout(5.0f);
+	const TWeakPtr<FDashClient> Weak = AsShared();
+	Request->OnProcessRequestComplete().BindLambda([Weak, Key = IdempotencyKey, Level](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
+	{
+		const TSharedPtr<FDashClient> Self = Weak.Pin();
+		const int32 Code = bOk && Response.IsValid() ? Response->GetResponseCode() : 0;
+		if (Self.IsValid() && Self->IdempotencyKey == Key && (Code == 0 || Code >= 400))
+		{
+			Self->Order.Jobs[Level].Status = EDashJob::Failed;
+			Self->Order.Jobs[Level].Failure = Code == 0 ? FString(TEXT("서버 연결 안 됨")) : FString::Printf(TEXT("응답 %d"), Code);
+			const bool bLeft = Algo::AnyOf(Self->Order.Jobs, [](const FDashJob& J) { return J.Status == EDashJob::Queued || J.Status == EDashJob::Running; });
+			Self->Order.Status = bLeft ? EDashOrder::Running : EDashOrder::Done;
+		}
+	});
 	Request->ProcessRequest();
 	NextPoll = FPlatformTime::Seconds() + PollInterval;
 }
@@ -1108,8 +1123,9 @@ FDashImpact FDashClient::Impact(const ATwinFactory& Factory, const FDashEventInp
 		Out.Ship = OrderUtf8(ShipId);
 		Out.ToDeparture = Sailing.Ships()[static_cast<size_t>(Next)].Departure - T;
 	}
-	for (int32 I = 0; Flow.IsReady() && I < Flow.NumSources(); ++I)
+	for (int32 I = 1; Flow.IsReady() && I < Flow.NumSources(); ++I)     // EV 공장(0)은 라인과 묶여 있어 늦출 수 없다
 	{
+		Out.bDelayLeft |= Factory.HasSourceDelay(I) && OrderUtf8(Flow.Source(I).Id) == Event.Factory;
 		Out.Factories.Add(OrderUtf8(Flow.Source(I).Id));
 	}
 	const auto OnShip = [&ShipId](const Twin::FVehicleRecord& R) { return !ShipId.empty() && (R.Ship.empty() ? R.PlanShip : R.Ship) == ShipId; };
@@ -1142,15 +1158,23 @@ FDashImpact FDashClient::Impact(const ATwinFactory& Factory, const FDashEventInp
 	}
 	case EDashEvent::AmrFault:
 	{
-		// 고른 AMR 의 인계 구역 (AMR-B17 → B)
-		Out.Hub = Event.Amrs.IsEmpty() ? FString(TEXT("B")) : Event.Amrs[0].Mid(4, 1);
-		Out.HubRobots = Flow.IsReady() ? OrderHubPairs(Flow, Out.Hub) : 0;
-		int32 Down = 0;
-		for (const FString& Amr : Event.Amrs)
+		// 고른 AMR 의 인계 구역 (AMR-B17 → B). 여러 구역이면 모두 더한다
+		for (int32 H = 0; Flow.IsReady() && H < Flow.NumHubs(); ++H)
 		{
-			Down += Amr.Mid(4, 1) == Out.Hub ? 1 : 0;
+			const FString Id = OrderUtf8(Flow.HubId(H));
+			int32 Down = 0;
+			for (const FString& Amr : Event.Amrs)
+			{
+				Down += Amr.StartsWith(TEXT("AMR-") + Id) ? 1 : 0;
+			}
+			if (Down > 0)
+			{
+				const int32 Pairs = OrderHubPairs(Flow, Id);
+				Out.Hub += (Out.Hub.IsEmpty() ? TEXT("") : TEXT(" · ")) + Id;
+				Out.HubRobots += Pairs;
+				Out.HubLeft += FMath::Max(1, Pairs - Down);          // 인계 구역마다 하나는 남긴다
+			}
 		}
-		Out.HubLeft = FMath::Max(0, Out.HubRobots - Down);
 		break;
 	}
 	default:

@@ -191,6 +191,7 @@ TSharedRef<SWidget> Sheet(const TSharedRef<SWidget>& Content, FMargin Pad)
 		.BorderImage(WhiteBrush())
 		.BorderBackgroundColor(SheetFill())
 		.Padding(Pad)
+		.OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent&) { return FReply::Handled(); })      // 뒤의 3D 까지 누르지 않게
 		[
 			Content
 		];
