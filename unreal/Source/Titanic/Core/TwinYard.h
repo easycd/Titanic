@@ -539,6 +539,8 @@ private:
 	double ShipToRoad(FTrack& R, int Ship, double U) const;
 	void PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom, int To, int Ship, int Rank, double P, std::vector<FYardEvent>& Events);
 	void CountWaiting();
+	int LoadingRank() const;
+	bool CutsReserved(int Slot);
 	void MoveCarAt(const FJob& Move, double T, FYardCarState& Out) const;
 	bool RouteOpen(int Ship, double P, int Hub) const;     // 지금 출발하면 경사로가 비어 있을 때 닿는가
 	int PickLane(int Ship) const;                          // 자리가 남은 줄. 없으면 -1

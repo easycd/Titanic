@@ -2118,6 +2118,19 @@ int FYardFlow::StartLoading(const std::vector<FLoadCar>& Cars, double T)
 	return Added;
 }
 
+// 지금 실을 차례. 사용 불가 칸에 갇힌 차는 꺼낼 수 없으므로 건너뛴다. 그 차를 기다리면 뒤의 차례와 다음 배까지 모두 멈춘다
+int FYardFlow::LoadingRank() const
+{
+	for (const FLoadCar& Car : Queue)                       // 차례 순서로 놓여 있다
+	{
+		if (!IsClosed(StayOf(Car.Sequence)->Slot))
+		{
+			return Car.Rank;
+		}
+	}
+	return Queue.front().Rank;
+}
+
 void FYardFlow::CountWaiting()
 {
 	Waiting.assign(Columns.size(), 0);
@@ -2125,13 +2138,14 @@ void FYardFlow::CountWaiting()
 	{
 		Hub.Queued = Hub.Front = 0;
 	}
+	const int Rank = Queue.empty() ? 0 : LoadingRank();
 	for (const FLoadCar& Car : Queue)
 	{
 		const int Column = Access[static_cast<size_t>(StayOf(Car.Sequence)->Slot)].Column;
 		FHub& Hub = Hubs[static_cast<size_t>(Lots[static_cast<size_t>(Columns[static_cast<size_t>(Column)].Lot)].Hub)];
 		++Waiting[static_cast<size_t>(Column)];
 		++Hub.Queued;
-		Hub.Front += Car.Rank == Queue.front().Rank ? 1 : 0;
+		Hub.Front += Car.Rank == Rank ? 1 : 0;
 	}
 }
 
@@ -2181,12 +2195,16 @@ bool FYardFlow::PlanNext(int HubIndex, double P, std::vector<FYardEvent>& Events
 	{
 		return true;
 	}
-	const int Rank = Queue.front().Rank;
+	const int Rank = LoadingRank();
 	int Best = -1, Stuck = -1, StuckCount = 1 << 30, Outer = -1;
 	bool bBestNorth = false, bStuckNorth = false;
 	double BestReady = Never, BestX = Never;
-	for (size_t Q = 0; Q < Queue.size() && Queue[Q].Rank == Rank; ++Q)
+	for (size_t Q = 0; Q < Queue.size() && Queue[Q].Rank <= Rank; ++Q)
 	{
+		if (Queue[Q].Rank != Rank)
+		{
+			continue;                                       // 앞 차례인데 사용 불가 칸에 갇힌 차
+		}
 		const FStay& Stay = *StayOf(Queue[Q].Sequence);
 		if (Stay.TIn > P || IsClosed(Stay.Slot))
 		{
@@ -3777,6 +3795,10 @@ void FYardFlow::SetClosed(const std::vector<int>& SlotIds, bool bClosed)
 			}
 		}
 	}
+	if (!Queue.empty())
+	{
+		CountWaiting();                                     // 지금 실을 차례가 바뀔 수 있다
+	}
 }
 
 void FYardFlow::SetNoPark(const std::vector<int>& SlotIds, bool bOn)
@@ -3842,6 +3864,28 @@ int FYardFlow::QueueRelocations(const std::vector<FYardRelocation>& List, double
 	return Added;
 }
 
+// 그 칸에 차를 세우면, 지금은 닿을 수 있는 같은 열의 잡아 둔 칸에 닿을 수 없게 되는가
+bool FYardFlow::CutsReserved(int Slot)
+{
+	const auto Reachable = [this](int Row) { return Reach(Row, true) || Reach(Row, false); };
+	for (const int Row : Columns[static_cast<size_t>(Access[static_cast<size_t>(Slot)].Column)].Rows)
+	{
+		if (Row == Slot || Reserved[static_cast<size_t>(Row)] == 0 || !Reachable(Row))
+		{
+			continue;
+		}
+		const long long Was = Held[static_cast<size_t>(Slot)];
+		Held[static_cast<size_t>(Slot)] = 0;                // 잠깐 세워 본다 (Free 가 아니면 된다)
+		const bool bCuts = !Reachable(Row);
+		Held[static_cast<size_t>(Slot)] = Was;
+		if (bCuts)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void FYardFlow::PumpRelocations(double T, std::vector<FYardEvent>& Events)
 {
 	const double Lead = 20.0;                               // 로봇이 비기 이만큼 전에 다음 일을 정한다
@@ -3863,8 +3907,9 @@ void FYardFlow::PumpRelocations(double T, std::vector<FYardEvent>& Events)
 		}
 		// 목록 차례대로 보되, 앞이 막혔거나 아직 오는 중인 차는 뒤로 미룬다
 		// 같은 열의 차를 잇따라 맡기면 앞 로봇이 열을 비울 때까지 로봇이 서서 기다린다. 열이 비어 있는 줄을 먼저 맡기고, 없으면 목록에서 가장 앞선 줄을 맡긴다
-		int Pick = -1, Later = -1;
-		bool bPickNorth = false, bLaterNorth = false;
+		// 옮겨 세우면 같은 열의 더 안쪽에 잡아 둔 칸으로 갈 길이 막히는 줄은 안쪽부터 채우도록 미룬다. 그런 줄만 남아 한참 멈추면 그때 맡긴다
+		int Pick = -1, Later = -1, Cut = -1;
+		bool bPickNorth = false, bLaterNorth = false, bCutNorth = false;
 		for (size_t I = 0; I < RelocQueue.size() && Pick < 0; ++I)
 		{
 			FYardRelocation& R = RelocQueue[I];
@@ -3888,6 +3933,12 @@ void FYardFlow::PumpRelocations(double T, std::vector<FYardEvent>& Events)
 			if (bOut && bIn && Held[static_cast<size_t>(R.To)] == Free && !IsClosed(R.From) && !IsClosed(R.To))
 			{
 				const bool bNorth = Reach(R.From, A.bFromNorth) ? A.bFromNorth : !A.bFromNorth;
+				if (CutsReserved(R.To))
+				{
+					bCutNorth = Cut < 0 ? bNorth : bCutNorth;
+					Cut = Cut < 0 ? static_cast<int>(I) : Cut;
+					continue;
+				}
 				const double Busy = std::max(ColumnBusy[static_cast<size_t>(A.Column)], ColumnBusy[static_cast<size_t>(Access[static_cast<size_t>(R.To)].Column)]);
 				if (Busy <= P + ColumnSoon)
 				{
@@ -3905,6 +3956,11 @@ void FYardFlow::PumpRelocations(double T, std::vector<FYardEvent>& Events)
 		{
 			Pick = Later;
 			bPickNorth = bLaterNorth;
+		}
+		if (Pick < 0 && P - RelocProgress > GiveUp / 2)
+		{
+			Pick = Cut;
+			bPickNorth = bCutNorth;
 		}
 		// 더 옮길 수 없는 줄을 지운다
 		const size_t Before = RelocQueue.size();

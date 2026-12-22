@@ -1,0 +1,8 @@
+{
+ "level": "MEDIUM", "base_s": 36000, "measured_until_s": 149200, "finished": false,
+ "moves": 757, "relocated": 671, "skipped": {"left_slot": 5, "target_taken": 0, "other_lot": 0, "stuck": 0, "closed": 81}, "rejected": 2, "last_relocation_s": 58265,
+ "ships": [
+  {"ship": "S1", "departure_s": 127600, "cars": 2289, "loaded": 2137, "left_in_closed": 152, "last_loaded_s": 120758},
+  {"ship": "S2", "departure_s": 275400, "cars": 2378, "loaded": 2303, "left_in_closed": 75, "last_loaded_s": 273185}
+ ]
+}
