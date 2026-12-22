@@ -54,7 +54,7 @@ uvicorn app.main:app --port 8001
 - `exit_wait_avg_s`, `exit_wait_max_s`, `amr_distance_m`은 간이 모형이 셈하지 않아 `null`로 준다(api.md 9efae03). 응답에서 빠지지 않는다
 - 요청의 `yard.layout`(칸 수와 `yard_slots.csv`의 FNV-1a 64 hash)이 `data/yard_slots.csv`와 다르면 400 `LAYOUT_MISMATCH`로 거절한다(backend.md). 지금 값 `54e623adc5deb644`
 - `yard.closed_slots`는 `{zone, columns: [처음, 끝], until_s}` 모양을 받는다(api.md 확정). 예전 칸 이름 글자도 받는다
-- 추천은 기준이 정해지기 전까지 도현의 가짜 계산 서버와 같은 차례로 고른다: 배가 모두 정시인 단계 가운데 `moved`가 가장 적은 것, 없으면 늦는 배가 가장 적은 것, 같으면 선적이 빨리 끝나는 것
+- 추천은 기준이 정해지기 전까지 도현의 가짜 계산 서버와 같은 차례로 고른다: 배가 모두 정시인 단계 가운데 `moved`가 가장 적은 것, 없으면 늦는 배가 가장 적은 것, 같으면 못 싣는 차(`not_loaded`)가 적은 것, 그다음 선적이 빨리 끝나는 것
 - 칸 목록에 없는 칸이 오면 빼고 계산한다
 
 ### `POST /plan` 바뀐 생산계획 (C-10)
@@ -90,7 +90,11 @@ curl -X POST "localhost:8000/plan?format=csv" -H "Content-Type: application/json
 
 ### `data/demo/events.json` 이벤트 본보기
 
-`ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY` 하나씩. 값은 `docs/dashboard/backend.md`의 입력 범위 안이고 api.md 의 예를 따랐다. AMR 고장 기간은 3시간이다(2026-12-18 재원과 정함). 시각은 기본 36000(첫날 10:00)인데 **임시 값이다.** 재원이 시연 시각을 첫날 안으로 정하면 바꾼다. 이 시각의 야적장 상태는 Unreal 이 보내는 것이라 여기서는 만들지 않는다.
+`ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY` 하나씩. 값은 `docs/dashboard/backend.md`의 입력 범위 안이고 api.md 의 예를 따랐다. 최종 시연 이벤트(2026-12-21)다: B1 전체 사용 불가 16:00부터 끝까지, AMR B05·B17·C03 6시간, F2 38대 2시간. 접수 시각은 36000(첫날 10:00)이라 `initial_yard.json`(0초)이 아니라 아래 `yard_1000.json`과 함께 써야 한다. 0초 상태와 섞으면 이벤트가 없어도 S1 이 13시간쯤 늦게 나온다(#19 리뷰).
+
+### `data/demo/yard_1000.json` 첫날 10:00 의 야적장 상태
+
+Unreal 이 시연 데이터로 10:00 까지 돌린 뒤 서버에 보낸 요청(M1)의 `yard`를 그대로 옮겼다(측정, 2026-12-21 로컬 통합 시험). `base_s`는 Unreal 이 실제로 보낸 36002 다. 차 2,848대, S1 에 820대 실림, 로봇 B 40조·C 16조. 단계 비교와 시연 숫자는 이 상태로 낸다. 칸 구조(`layout.json`)가 바뀌면 hash 가 달라져 `LAYOUT_MISMATCH`가 나니 Unreal 에서 다시 받아야 한다.
 
 출고 지연 "F2 38대"는 이벤트가 51,170초(첫날 14:13) 전이어야 한다. 그 뒤로는 계획서에 F2 에서 나올 차가 38대보다 적다. `check_demo.py`가 이 조건을 본다.
 

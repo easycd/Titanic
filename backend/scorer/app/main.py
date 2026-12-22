@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import copy
 import csv
 import hmac
 import io
@@ -23,7 +24,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
-from . import planner
+from . import baseline, planner
+from . import robots as robot_rule
 from .models import (EvaluateRequest, EvaluateResponse, PlanChange, PlanRequest, PlanResponse,
                      RecommendRequest, RecommendResponse)
 from .recommend import recommend as pick_recommendation
@@ -117,9 +119,23 @@ async def health():
 def run(req: EvaluateRequest) -> dict:
     body = req.model_dump(mode="json", exclude_none=True)
     yard = get_yard()
+    plan = get_plan(body["yard"].get("plan_ref", ""))
     moves, assignments = planner.propose(body, yard)
-    summary, _ = simple_model.evaluate(body, get_plan(body["yard"].get("plan_ref", "")), moves, assignments, yard=yard)
-    return dict(summary=summary, moves=moves, assignments=assignments)
+    robots = None
+    if body["level"] == "NONE" and not moves and not assignments:
+        summary, _ = baseline.none_result(body, plan, yard, simple_model.evaluate)   # 다른 단계가 먼저 돌렸으면 그 결과
+        return dict(summary=copy.deepcopy(summary), moves=moves, assignments=assignments, robots=None)
+    if body["level"] != "NONE":
+        # 기본 주차 조 수를 알려고 대응 없이 한 번 돌린다. B1 끝까지 폐쇄에서 약 1초라 주문마다 한 번만 (baseline)
+        _, base_detail = baseline.none_result(body, plan, yard, simple_model.evaluate)
+        rule = getattr(planner, "robots", None)
+        if rule:                                        # 연창의 대응안 생성이 배분을 정하면 그쪽을 쓴다
+            robots = rule(body, yard, moves, base_detail["reserve"])
+        else:
+            robots = robot_rule.propose(body, moves, base_detail["reserve"], yard, simple_model.PARAMS["hub_of_lot"],
+                                        simple_model.PARAMS["t_reloc_dedicated"])
+    summary, _ = simple_model.evaluate(body, plan, moves, assignments, yard=yard, robots_plan=robots)
+    return dict(summary=summary, moves=moves, assignments=assignments, robots=robots)
 
 
 @app.post("/evaluate", response_model=EvaluateResponse)

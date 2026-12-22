@@ -98,11 +98,11 @@ def make_cars(initial, horizon_s, rng, colors):
 
 
 def make_events(base_s):
-    """Unreal 화면이 받는 범위(docs/dashboard/backend.md) 안에서 종류마다 하나씩. 값은 api.md 의 예를 따랐다.
-    api.md 의 AMR 고장 예는 2시간인데 backend.md 의 duration_s 범위(1, 3, 6, 12시간)에 없어서 3시간으로 했다."""
+    """종류마다 하나씩. 재원이 Unreal 에서 잰 시연 이벤트(docs/dashboard/backend.md "가짜 응답으로 잰 값", 2026-12-21)와 같다.
+    야적장 사용 불가는 최종 시연 이벤트: base_s(첫날 10:00)에 알리고 6시간 뒤(16:00)부터 B1 전체를 끝까지(duration_s null) 막는다."""
     return [
-        dict(type="ZONE_CLOSED", target="A4", amount=1, start_s=base_s, duration_s=6 * 3600),
-        dict(type="AMR_FAULT", targets=["AMR-B17", "AMR-B18", "AMR-B19"], start_s=base_s, duration_s=3 * 3600),
+        dict(type="ZONE_CLOSED", target="B1", amount=1, start_s=base_s + 6 * 3600, duration_s=None),
+        dict(type="AMR_FAULT", targets=["AMR-B05", "AMR-B17", "AMR-C03"], start_s=base_s, duration_s=6 * 3600),
         dict(type="DELIVERY_DELAY", target="F2", count=38, delay_s=2 * 3600, start_s=base_s),   # 한 번에 끝나는 종류라 duration_s 를 쓰지 않는다
     ]
 

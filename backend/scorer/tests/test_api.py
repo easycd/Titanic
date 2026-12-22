@@ -85,9 +85,11 @@ def test_recommend(client, m3):
     assert r.json()["level"] in LEVELS and r.json()["reason"]
 
 
-def _result(level, moved, load_time_s, late=None):
+def _result(level, moved, load_time_s, late=None, not_loaded=None):
     summary = dict(relocations=0, out_of_order=0, blocked=0, load_time_s=load_time_s, exit_wait_avg_s=3, exit_wait_max_s=65,
                    departures=0, moved=moved)
+    if not_loaded is not None:
+        summary["not_loaded"] = not_loaded
     if late is not None:
         summary["ships"] = [dict(ship=f"S{i + 1}", planned_s=100, expected_s=100, on_time=i >= late) for i in range(2)]
     return dict(level=level, summary=summary)
@@ -98,6 +100,9 @@ def _result(level, moved, load_time_s, late=None):
     ([_result("NONE", 0, 900, late=1), _result("SMALL", 30, 800, late=0), _result("MEDIUM", 10, 850, late=0)], "MEDIUM"),
     # 정시인 단계가 없으면 늦는 배가 가장 적은 것, 같으면 선적이 빨리 끝나는 것
     ([_result("NONE", 0, 900, late=2), _result("SMALL", 30, 700, late=1), _result("MEDIUM", 10, 650, late=1)], "MEDIUM"),
+    # 늦는 배가 같으면 못 싣는 차가 적은 것. 덜 실어 선적이 빨리 끝나는 무대응을 고르지 않는다 (B1 끝까지 폐쇄)
+    ([_result("NONE", 0, 600, late=1, not_loaded=924), _result("SMALL", 0, 700, late=1, not_loaded=706),
+      _result("MEDIUM", 0, 700, late=1, not_loaded=706)], "SMALL"),
     # 배 정보가 없으면 선적이 가장 빨리 끝나는 것
     ([_result("NONE", 0, 900), _result("SMALL", 30, 700), _result("LARGE", 90, 700)], "SMALL"),
 ])
@@ -127,3 +132,57 @@ def test_closed_slots_old_form(client, m3):
     bad = copy.deepcopy(m3)
     bad["yard"]["closed_slots"] = ["B1-001-1"]
     assert client.post("/evaluate", json=bad).status_code == 200
+
+
+def test_robots(client, m3):
+    """무대응은 robots 를 주지 않는다. AMR 고장의 다른 단계는 주차 조를 고장 난 조 수 × 단계만큼 줄인다 (임시 규칙, app/robots.py)"""
+    events = json.loads((DEMO / "events.json").read_text(encoding="utf-8"))["events"]
+    fault = [e for e in events if e["type"] == "AMR_FAULT"]
+    none = client.post("/evaluate", json=dict(m3, events=fault)).json()
+    assert "robots" not in none
+    parks = []
+    for level in LEVELS[1:]:
+        body = client.post("/evaluate", json=dict(m3, level=level, events=fault)).json()
+        assert set(body["robots"]) == {"B", "C"}
+        parks.append(body["robots"]["B"]["park"])
+    assert parks[0] > parks[1] > parks[2] >= 1
+
+
+def test_none_shared_between_levels(client, m3, monkeypatch):
+    """한 주문의 단계들은 무대응 계산을 한 번만 한다 (baseline). 결과는 따로 계산한 것과 같다."""
+    from app import baseline, main
+    baseline.clear()
+    calls = []
+    real = main.simple_model.evaluate
+
+    def counting(body, *a, **k):
+        if body.get("level") == "NONE" and not k.get("robots_plan") and len(a) <= 1:
+            calls.append(1)
+        return real(body, *a, **k)
+
+    monkeypatch.setattr(main.simple_model, "evaluate", counting)
+    first = client.post("/evaluate", json=dict(m3, level="NONE")).json()
+    for level in ("SMALL", "MEDIUM", "LARGE"):
+        assert client.post("/evaluate", json=dict(m3, level=level, job_id=level)).status_code == 200
+    again = client.post("/evaluate", json=dict(m3, level="NONE", job_id="again")).json()
+    assert len(calls) == 1
+    assert again["summary"] == first["summary"]
+
+
+def test_demo_at_1000(client):
+    """첫날 10:00 상태(yard_1000.json)에 AMR 고장을 넣으면 S1 이 늦는다. Unreal 무대응 실측 +59분 (backend.md 12-21)."""
+    state = json.loads((DEMO / "yard_1000.json").read_text(encoding="utf-8"))
+    events = json.loads((DEMO / "events.json").read_text(encoding="utf-8"))["events"]
+    amr = [e for e in events if e["type"] == "AMR_FAULT"]
+    body = dict(order_id="o-1000", job_id="j-1000", level="NONE", base_s=state["base_s"], yard=state["yard"], events=amr)
+    r = client.post("/evaluate", json=body)
+    assert r.status_code == 200
+    s1 = next(s for s in r.json()["summary"]["ships"] if s["ship"] == "S1")
+    assert 30 * 60 < s1["expected_s"] - s1["planned_s"] < 90 * 60
+
+
+def test_bad_amr_target(client, m3):
+    """AMR 번호가 아닌 값은 계산하지 않고 400 으로 돌려준다 (예전에는 500)."""
+    body = dict(m3, events=[dict(type="AMR_FAULT", targets=["AMR-B05", "6"], start_s=m3["base_s"], duration_s=21600)])
+    r = client.post("/evaluate", json=body)
+    assert r.status_code == 400 and r.json()["code"] == "INVALID_FIELD"

@@ -1,5 +1,6 @@
 """간이 모형(model/simple_model.py)의 규칙을 하나씩 본다."""
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -15,8 +16,10 @@ def yard():
     return M.Yard()
 
 
-def test_fault_only_during_window():
-    """AMR 고장은 기간 동안만 조를 줄인다. 같은 일이라도 고장이 겹치면 늦게 끝난다."""
+def test_fault_only_during_window(monkeypatch):
+    """AMR 고장은 기간 동안만 조를 줄인다. 같은 일이라도 고장이 겹치면 늦게 끝난다.
+    주차 조는 식(reserve)으로: 28조면 8조를 남기고 20조가 싣는다."""
+    monkeypatch.setitem(M.PARAMS, "park_default", {})
     robots = {"B": 28}
     work = 20 * 3600.0                              # 선적 조 20개가 1시간 할 일
     free = M.finish(0, work, "B", robots, [], 0)
@@ -123,3 +126,84 @@ def test_reserved_assignment(yard):
     assert keep["reassigned"] == 0
     assert moved["reassigned"] == 1 and s["blocked"] == 0
     assert refused["reassigned"] == 0 and s2["blocked"] == 1      # 이미 차가 선 칸은 받을 수 없다
+
+
+# ---------------------------------------------------------------- 로봇 배분과 끝까지 막힘 (2026-12-21)
+
+DEMO = ROOT / "data" / "demo"
+
+
+@pytest.fixture(scope="module")
+def demo():
+    state = json.loads((DEMO / "initial_yard.json").read_text(encoding="utf-8"))
+    return state, M.read_csv(DEMO / "production_plan.csv")
+
+
+def b1_moves(yard, state):
+    """B1 의 S1 차와 앞을 막은 차를 B 의 다른 구역으로 옮기는 목록 (시험용. 대응안 생성 C-01 이 아니다)"""
+    y = state["yard"]
+    occ = {s["slot"]: s["vin"] for s in y["slots"] if s.get("state") != "empty"}
+    ship = {v["vin"]: v.get("ship") for v in y["vehicles"]}
+    seq = {v["vin"]: v["seq"] for v in y["vehicles"]}
+    moves = []
+
+    def move(a):
+        b = next(k for k in yard.order if yard.slot[k]["lot"] == "B" and yard.slot[k]["zone"] != "B1"
+                 and k not in occ and all(d in occ for d in yard.deeper(k)))
+        occ[b] = occ.pop(a)
+        moves.append(dict(vin=occ[b], from_slot=a, to_slot=b, order=len(moves) + 1))
+
+    cars = sorted((k for k, s in yard.slot.items() if s["zone"] == "B1" and k in occ and ship[occ[k]] == "S1"), key=lambda k: seq[occ[k]])
+    for k in cars:
+        if k in occ:
+            for n in sorted(yard.nearer(k), key=lambda x: yard.slot[x]["rows"]):
+                if n in occ:
+                    move(n)
+            move(k)
+    return moves
+
+
+B1_FOREVER = [dict(type="ZONE_CLOSED", target="B1", amount=1, start_s=21600, duration_s=None)]   # 6시간 뒤부터 끝까지
+
+
+def test_robot_split_range():
+    """받는 범위(api.md): park + relocate 는 조 수 − 1 이하. 넘으면 relocate 를 조 수 − 2 까지, 이어서 park 를 줄인다"""
+    park, relocate, unknown = M.robot_split({"B": 40, "C": 16}, {"B": {"park": 30, "relocate": 20}, "C": {"relocate": 20}, "X": {"park": 3}})
+    assert relocate == {"B": 20, "C": 14} and park == {"B": 19, "C": None} and unknown == 1
+
+
+def test_trapped_cars_counted(yard, demo):
+    """끝까지 막힌 칸의 차는 싣지 못한 차로 따로 세고, 선적 시간이 끝없이 늘지 않는다. 그 배는 정시가 아니다"""
+    state, plan = demo
+    s, d = M.evaluate(dict(base_s=0, level="NONE", yard=state["yard"], events=B1_FOREVER), plan, yard=yard)
+    assert s["not_loaded"] > 0 and d["not_loaded_by_ship"]["S1"] > 0
+    assert s["load_time_s"] < 400000
+    assert not s["ships"][0]["on_time"] and s["departures"] == 0
+
+
+def test_no_new_cars_into_closing_zone(yard, demo):
+    """무대응이 아닌 단계는 미리 알린 사용 불가 칸에 새 차를 세우지 않는다. 그래서 갇히는 차가 줄어든다"""
+    state, plan = demo
+    none, _ = M.evaluate(dict(base_s=0, level="NONE", yard=state["yard"], events=B1_FOREVER), plan, yard=yard)
+    small, _ = M.evaluate(dict(base_s=0, level="SMALL", yard=state["yard"], events=B1_FOREVER), plan, yard=yard)
+    assert small["not_loaded"] < none["not_loaded"]
+
+
+def test_dedicated_pairs(yard, demo):
+    """전용 조는 한 대 8분씩 나눠 옮긴다. 사용 불가 전에 못 옮긴 차는 blocked. 다 옮기면 선적 조로 돌아간다"""
+    state, plan = demo
+    moves = b1_moves(yard, state)
+    req = dict(base_s=0, level="SMALL", yard=state["yard"], events=B1_FOREVER)
+    few, d_few = M.evaluate(req, plan, moves, yard=yard, robots_plan={"B": {"relocate": 2}})
+    many, d_many = M.evaluate(req, plan, moves, yard=yard, robots_plan={"B": {"relocate": 30}})
+    assert few["moved"] <= 2 * 21600 / 480 and d_few["late_moves"] > 0 and few["blocked"] > 0
+    assert many["moved"] == len(moves) and many["blocked"] == 0
+    assert d_many["reloc_done_s"]["B"] == math.ceil(len(moves) / 30) * 480
+    assert many["not_loaded"] < few["not_loaded"]
+
+
+def test_park_default_from_unreal():
+    """주차에 남기는 기본 조 수는 Unreal 시연 데이터 값(B 15, C 8)을 쓴다. 조가 모자라면 선적에 한 조를 남긴다 (#19 리뷰)."""
+    assert M.reserve(40, 30.0, "B") == 15 and M.reserve(16, 30.0, "C") == 8
+    assert M.reserve(10, 30.0, "B") == 9            # 고장으로 10조뿐이면 9조까지
+    assert M.reserve(28, 0, "A") == 8               # 표에 없는 구역은 식
