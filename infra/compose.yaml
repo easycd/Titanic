@@ -82,7 +82,7 @@ services:
   scorer:
     build:
       context: ../
-      dockerfile: backend/fake-scorer/Dockerfile
+      dockerfile: backend/scorer/Dockerfile
     environment:
       SCORER_TOKEN: ${SCORER_TOKEN:-}
     restart: always
