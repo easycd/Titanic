@@ -133,6 +133,19 @@ def test_reserved_assignment(yard):
     assert refused["reassigned"] == 0 and s2["blocked"] == 1      # 이미 차가 선 칸은 받을 수 없다
 
 
+def test_reserved_not_arrival_again(yard):
+    """오는 중(reserved)인 차가 next_seq 뒤에 있어도 생산계획의 도착 차로 한 번 더 세우지 않는다.
+    공장마다 따로 나와서 생긴다 (yard_1000: seq 3666~3671 가운데 4대). 전에는 한 차가 칸 두 개를 차지했다"""
+    plan = [dict(seq=str(i), factory="F4", vin=f"V{i}", region="미국", ship="S1", plan_off_s=str(i * 600)) for i in range(1, 4)]
+    ships = [dict(ship="S1", departure_s=20000, load_start_s=0, capacity=100, loaded=0)]
+    first = yard.order[0]
+    y = dict(next_seq=1, slots=[dict(slot=first, vin="V3", state="reserved")], robots={"B": 28, "C": 16}, ships=ships,
+             vehicles=[dict(vin="V3", seq=3, region="미국", ship="S1", state="TO_SLOT")])
+    s, d = M.evaluate(dict(base_s=0, level="NONE", yard=y, events=[]), plan, yard=yard)
+    assert d["targets"] == 3                        # V1, V2 와 오는 중인 V3. V3 를 두 번 세지 않는다
+    assert d["incoming"] == 2
+
+
 # ---------------------------------------------------------------- 로봇 배분과 끝까지 막힘 (2026-12-21)
 
 DEMO = ROOT / "data" / "demo"
