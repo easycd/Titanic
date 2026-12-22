@@ -27,15 +27,19 @@ def b1(tmp_path_factory):
 
 
 def test_moves_match_server(b1):
-    """moves.csv 는 서버가 낸 재배치 목록 그대로, 차례대로, seq 가 붙는다 (B1 끝까지 MEDIUM 758대)"""
+    """moves.csv 는 서버가 낸 재배치 목록 그대로, 차례대로, seq 가 붙는다 (B1 끝까지 MEDIUM).
+    대수는 모형이 바뀌면 달라지므로 숫자로 묶지 않고 같은 요청의 서버 결과(main.run)와 맞춘다"""
     out, _ = b1
+    server = Y.main.run(Y.EvaluateRequest(**dict(STATE, level="MEDIUM", events=[B1_END])))
+    want = sorted(server["moves"], key=lambda m: m.get("order", 0))
     moves = rows(out / "MEDIUM" / "moves.csv")
-    assert len(moves) == 758
+    assert moves                                                      # 구역 폐쇄라 옮기는 차가 있다
+    assert [(m["vin"], m["from_slot"], m["to_slot"]) for m in moves] == [(m["vin"], m["from_slot"], m["to_slot"]) for m in want]
     assert [int(m["order"]) for m in moves] == sorted(int(m["order"]) for m in moves)
     assert all(m["seq"] for m in moves)
     assert len({m["to_slot"] for m in moves}) == len(moves)          # 같은 칸에 두 번 옮기지 않는다
     assert rows(out / "NONE" / "moves.csv") == []
-    assert json.loads((out / "MEDIUM" / "expected.json").read_text(encoding="utf-8"))["not_loaded"] == 46
+    assert json.loads((out / "MEDIUM" / "expected.json").read_text(encoding="utf-8")) == json.loads(json.dumps(server["summary"]))
 
 
 def test_closed_slots_and_no_park(b1):
@@ -65,12 +69,14 @@ def test_delay_in_plan(tmp_path):
 
 
 def test_rejects_what_core_rejects(tmp_path):
-    """Core(FSlotAssignment::Parse)가 거절하는 배정표는 미리 막는다: 없는 칸, 같은 칸 두 번"""
+    """Core(FSlotAssignment::Parse)가 거절하는 배정표는 미리 막는다: 없는 칸, 같은 칸 두 번, seq 를 모르는 차"""
     yard = Y.main.get_yard()
     req = Y.EvaluateRequest(**dict(STATE, level="SMALL", events=[F2])).model_dump(mode="json", exclude_none=True)
     slot = next(iter(yard.slot))
     bad = [dict(summary={}, moves=[], assignments=[dict(vin="A", slot="Z9-999-9")]),
-           dict(summary={}, moves=[], assignments=[dict(vin="A", slot=slot), dict(vin="B", slot=slot)])]
+           dict(summary={}, moves=[], assignments=[dict(vin="A", seq=1, slot=slot), dict(vin="B", seq=2, slot=slot)]),
+           dict(summary={}, moves=[], assignments=[dict(vin="없는차", slot=slot)]),               # vin 으로 seq 를 못 찾음
+           dict(summary={}, moves=[dict(order=1, vin="없는차", from_slot=slot, to_slot=slot)], assignments=[])]
     for result in bad:
         with pytest.raises(ValueError):
             Y.export_level(req, result, tmp_path / "x", yard, None)
