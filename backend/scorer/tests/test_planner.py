@@ -1,0 +1,203 @@
+"""대응안 생성(app/planner.py, C-01)이 단계마다 조건을 지키고, 무대응보다 나빠지지 않는 재배치를 내는지 본다."""
+import copy
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "model"))
+import simple_model as M  # noqa: E402
+from app import planner  # noqa: E402
+
+DEMO = ROOT / "data" / "demo"
+LEVELS = ["SMALL", "MEDIUM", "LARGE"]
+# 선적 중에 B1 을 12시간 막는다. 이 동안 실을 차례가 오는 차가 많아 옮길 차가 생긴다
+BUSY = dict(type="ZONE_CLOSED", target="B1", amount=1, start_s=100000, duration_s=43200)
+
+
+@pytest.fixture(scope="module")
+def yard():
+    return M.Yard()
+
+
+@pytest.fixture(scope="module")
+def demo():
+    state = json.loads((DEMO / "initial_yard.json").read_text(encoding="utf-8"))
+    events = json.loads((DEMO / "events.json").read_text(encoding="utf-8"))["events"]
+    return state, {e["type"]: e for e in events}
+
+
+@pytest.fixture(scope="module")
+def plan():
+    return M.read_csv(DEMO / "production_plan.csv")
+
+
+def request(demo, level, event=None, kind="ZONE_CLOSED"):
+    state, events = demo
+    return dict(level=level, base_s=state["base_s"], yard=state["yard"], events=[event or events[kind]])
+
+
+def summary_of(req, yard, plan, moves=None, assignments=None):
+    """계산 서버(main.run)처럼 planner 의 로봇 배분을 넣어 평가한다."""
+    if moves is None:
+        moves, assignments = planner.propose(req, yard)
+    default_park = planner.baseline(req, yard, plan)[1]["reserve"]
+    rb = planner.robots(req, yard, moves, default_park) if req["level"] != "NONE" else None
+    return M.evaluate(copy.deepcopy(req), plan, moves, assignments, yard=yard, robots_plan=rb)[0]
+
+
+def key(summary):
+    """(늦는 배, 못 싣는 차, 선적 시간). planner 가 고르는 차례와 같다"""
+    return planner.score_key(summary, 0)[:3]
+
+
+@pytest.fixture(scope="module")
+def busy(yard, demo):
+    return {lv: planner.propose(request(demo, lv, BUSY), yard) for lv in LEVELS}
+
+
+def test_none_is_empty(yard, demo):
+    assert planner.propose(request(demo, "NONE"), yard) == ([], [])
+
+
+@pytest.mark.parametrize("kind", ["AMR_FAULT", "DELIVERY_DELAY"])
+def test_moves_nothing_without_closure(yard, demo, kind):
+    for level in LEVELS:
+        assert planner.propose(request(demo, level, kind=kind), yard) == ([], [])
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_moves_pass_model_checks(yard, demo, plan, busy, level):
+    """간이 모형이 하나도 건너뛰지 않는다(blocked 0). Unreal 이 건너뛰는 조건과 같다."""
+    moves, assignments = busy[level]
+    summary = summary_of(request(demo, level, BUSY), yard, plan, moves, assignments)
+    assert summary["blocked"] == 0
+    assert summary["moved"] == len(moves)
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_rules(yard, demo, busy, level):
+    moves, _ = busy[level]
+    closed = planner.closed_slots(request(demo, level, BUSY), yard)
+    assert [m["order"] for m in moves] == list(range(1, len(moves) + 1))
+    assert len({m["vin"] for m in moves}) == len(moves)            # 한 차를 두 번 옮기지 않는다
+    for m in moves:
+        assert yard.slot[m["from_slot"]]["lot"] == yard.slot[m["to_slot"]]["lot"]
+        assert m["to_slot"] not in closed
+
+
+def test_busy_closure_has_moves(busy):
+    """선적 중에 막히면 MEDIUM 은 갇힐 차를 옮긴다."""
+    assert busy["MEDIUM"][0]
+
+
+@pytest.mark.parametrize("level", ["MEDIUM", "LARGE"])
+def test_demo_closure_frees_trapped_cars(yard, demo, plan, level):
+    """시연 이벤트(16:00 부터 B1 끝까지 막힘)에서 MEDIUM, LARGE 는 갇힐 차를 옮겨 못 싣는 차를 무대응보다 줄인다."""
+    req = request(demo, level)
+    moves, _ = planner.propose(req, yard)
+    assert moves
+    none = summary_of(request(demo, "NONE"), yard, plan, [], [])
+    assert summary_of(req, yard, plan)["not_loaded"] < none["not_loaded"]
+
+
+@pytest.mark.parametrize("event", [None, BUSY, dict(BUSY, start_s=10800, duration_s=21600),
+                                   dict(BUSY, amount=0.5, start_s=0)], ids=["demo", "busy", "B1-early", "B1-half-now"])
+def test_not_worse_than_no_moves(yard, demo, plan, event):
+    """어느 단계도 같은 단계에서 옮기지 않는 안보다 나쁘지 않다 (v3 의 줄이기).
+    무대응이 아니라 이것과 견준다: 무대응이 아닌 단계는 옮기지 않아도 막힐 칸에 새 차를 세우지 않아 결과가 다르다."""
+    for level in LEVELS:
+        req = request(demo, level, event)
+        assert key(summary_of(req, yard, plan)) <= key(summary_of(req, yard, plan, [], [])), level
+
+
+def test_only_cars_loaded_during_closure(yard, demo, plan, busy):
+    """막힌 구역에서 옮기는 차는 실을 차례가 막히는 동안(앞뒤 여유)에 오는 차, 또는 그 차의 통로 쪽을 막아 같이 옮긴 차뿐이다."""
+    req = request(demo, "MEDIUM", BUSY)
+    _, detail = planner.baseline(req, yard, plan)
+    est = planner.load_estimates(req, plan, detail, planner.first_ship(req))
+    closed = planner.closed_slots(req, yard)
+    lo = BUSY["start_s"] - planner.TRAP_MARGIN_S
+    hi = BUSY["start_s"] + BUSY["duration_s"] + planner.TRAP_MARGIN_S
+    moved = [m for m in busy["MEDIUM"][0] if m["from_slot"] in closed]
+    due = {m["from_slot"] for m in moved if lo <= est.get(m["vin"], -1) < hi}
+    assert due
+    for m in moved:
+        assert m["from_slot"] in due or any(m["from_slot"] in yard.nearer(d) for d in due)
+
+
+def test_no_move_when_closure_ends_before_loading(yard, demo):
+    """막힘이 선적 시작 전에 끝나면 선적 때 그대로 꺼낼 수 있으므로 옮기지도 배정하지도 않는다."""
+    state, _ = demo
+    y = copy.deepcopy(state["yard"])
+    for s in y["ships"]:
+        s["load_start_s"] = max(s["load_start_s"], 100000)
+    ev = dict(type="ZONE_CLOSED", target="B1", amount=1, start_s=36000, duration_s=3600)
+    for level in LEVELS:
+        assert planner.propose(dict(level=level, base_s=state["base_s"], yard=y, events=[ev]), yard) == ([], [])
+
+
+def test_first_ship_skips_departed(demo):
+    """다음에 떠날 배는 선적 마감이 기준 시각 뒤인 배 (우린 리뷰 1)."""
+    state, _ = demo
+    s1 = next(s for s in state["yard"]["ships"] if s["ship"] == "S1")
+    req = dict(level="SMALL", base_s=s1["departure_s"] + 1000, yard=state["yard"], events=[])
+    assert planner.first_ship(req) == "S2"
+    assert planner.first_ship(dict(req, base_s=0)) == "S1"
+
+
+def test_first_ship_without_yard_ships(demo):
+    """yard.ships 가 없으면 운항 계획으로 고른다 (우린 리뷰 1)."""
+    state, _ = demo
+    y = dict(state["yard"])
+    y.pop("ships")
+    assert planner.first_ship(dict(level="SMALL", base_s=0, yard=y, events=[])) == "S1"
+
+
+def test_unassigned_ship_counts_as_next_ship(yard, demo):
+    """배가 정해지지 않은 차(ship 빈 글자)는 다음에 떠날 배의 차로 본다 (우린 리뷰 2)."""
+    state, _ = demo
+    y = copy.deepcopy(state["yard"])
+    req = dict(level="MEDIUM", base_s=state["base_s"], yard=y, events=[BUSY])
+    nxt = planner.first_ship(req)
+    v = next(v for v in y["vehicles"] if v["ship"] == nxt and v["region"] in planner.RANK)
+    assert planner.ship_of(v, nxt) == nxt
+    v["ship"] = ""
+    assert planner.ship_of(v, nxt) == nxt
+    est = planner.load_estimates(req, None, {}, nxt)
+    assert v["vin"] in est                       # 배가 빈 차도 실을 차례를 어림한다 (전에는 빠졌다)
+
+
+def test_closed_slots_range_shape(yard, demo):
+    """api.md 확정 모양 yard.closed_slots {zone, columns: [처음, 끝], until_s} 를 받는다. 지금 막힌 칸의 차는 꺼내지 않는다."""
+    state, _ = demo
+    y = copy.deepcopy(state["yard"])
+    y["closed_slots"] = [{"zone": "B1", "columns": [1, 3], "until_s": 120000}]
+    req = dict(level="MEDIUM", base_s=state["base_s"], yard=y, events=[])
+    locked = planner.closed_now(req, yard)
+    assert locked and all(yard.slot[s]["zone"] == "B1" and yard.slot[s]["column"] <= 3 for s in locked)
+    moves, assignments = planner.propose(req, yard)
+    assert all(m["from_slot"] not in locked and m["to_slot"] not in locked for m in moves)
+    summary, _ = M.evaluate(copy.deepcopy(req), None, moves, assignments, yard=yard)
+    assert summary["blocked"] == 0
+
+
+def test_request_and_yard_not_changed(yard, demo):
+    req = request(demo, "LARGE", BUSY)
+    before = json.dumps(req, sort_keys=True)
+    slots_before = len(yard.slot)
+    planner.propose(req, yard)
+    assert json.dumps(req, sort_keys=True) == before
+    assert len(yard.slot) == slots_before
+
+
+@pytest.mark.parametrize("event", [BUSY, dict(BUSY, start_s=10800, duration_s=21600)], ids=["busy", "B1-early"])
+def test_fast_enough(yard, demo, event):
+    """큰 구역(B1)에서도 한 단계 3초 안 (명세 8절 상한 7.5초)."""
+    for level in LEVELS:
+        started = time.perf_counter()
+        planner.propose(request(demo, level, event), yard)
+        assert time.perf_counter() - started < 3.0, level
