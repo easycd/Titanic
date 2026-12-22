@@ -44,4 +44,11 @@ public class OrderController {
     public OrderResult find(@PathVariable("order_id") UUID orderId) {
         return orders.find(orderId);
     }
+
+    // 200 과 빈 본문. 저장한 뒤 결과를 다시 읽다가 실패하면, 저장됐는데도 오류로 답하게 되므로 본문을 주지 않는다
+    @PostMapping("/{order_id}/actual")
+    public void recordActual(
+            @PathVariable("order_id") UUID orderId, @RequestBody(required = false) byte[] body) {
+        orders.recordActual(orderId, body == null ? new byte[0] : body);
+    }
 }

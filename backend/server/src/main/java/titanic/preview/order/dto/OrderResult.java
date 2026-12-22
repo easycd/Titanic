@@ -18,7 +18,11 @@ public record OrderResult(
         AttemptStatus status,
         List<JobResult> jobs,
         Recommendation recommendation,
-        Object actual) {
+        Actual actual) {
+
+    /** M6 으로 받은 실제값. summary 는 저장된 JSON 글자를 그대로 내보낸다 */
+    public record Actual(Level level, @JsonRawValue String summary) {
+    }
 
     /** DONE 이면 summary, assignments, moves 가, FAILED 면 failure_reason 이 있다. 없는 칸은 빼고 보낸다 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -42,8 +46,9 @@ public record OrderResult(
                 .toList();
         Recommendation recommendation = order.getRecommendedLevel() == null ? null
                 : new Recommendation(order.getRecommendedLevel(), order.getRecommendationReason());
-        // 실제값(M6)을 받는 주소는 아직 없어서 actual 은 늘 null 이다
-        return new OrderResult(order.getOrderId(), order.getBaseS(), statusOf(jobs), jobs, recommendation, null);
+        Actual actual = order.getActualLevel() == null ? null
+                : new Actual(order.getActualLevel(), order.getActualSummary());
+        return new OrderResult(order.getOrderId(), order.getBaseS(), statusOf(jobs), jobs, recommendation, actual);
     }
 
     /** 하나라도 안 끝났으면 RUNNING, 모두 끝났으면 실패가 섞여도 DONE. 실패가 섞인 경우는 명세에 아직 없다 */

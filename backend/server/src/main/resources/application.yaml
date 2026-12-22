@@ -33,5 +33,6 @@ preview:
     queue-max: ${JOB_QUEUE_MAX:100}
   scorer:
     url: ${SCORER_URL:http://localhost:8000}
-    timeout-seconds: ${SCORER_TIMEOUT_S:300}
+    # 계산 서버 담당이 잰 /evaluate 최대가 0.18초라, 10초가 넘으면 고장으로 본다. 2026-12-18 팀에서 정함
+    timeout-seconds: ${SCORER_TIMEOUT_S:10}
     token: ${SCORER_TOKEN:}

@@ -53,7 +53,7 @@ public class Order {
     @Column(name = "recommendation_reason")
     private String recommendationReason;
 
-    // 실제값 (M6). 이번 범위에서는 채우지 않는다
+    // 실제값 (M6). 엔티티로 바꾸지 않고 OrderRepository.saveActual 로만 채운다
     @Enumerated(EnumType.STRING)
     @Column(name = "actual_level")
     private Level actualLevel;

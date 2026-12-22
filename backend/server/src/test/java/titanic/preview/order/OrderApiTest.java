@@ -205,19 +205,6 @@ class OrderApiTest extends IntegrationTest {
         assertError(get("abc"), 400, "INVALID_FIELD", "order_id");
     }
 
-    private JsonNode awaitDone(String id) {
-        return await().pollInterval(Duration.ofMillis(50)).atMost(Duration.ofSeconds(15))
-                .until(() -> result(id), result -> result.get("status").stringValue().equals("DONE"));
-    }
-
-    private void assertError(HttpResponse<String> response, int status, String code, String field) {
-        assertThat(response.statusCode()).isEqualTo(status);
-        JsonNode error = json.readTree(response.body());
-        assertThat(error.get("code").stringValue()).isEqualTo(code);
-        assertThat(error.get("message").stringValue()).isNotBlank();
-        assertThat(error.get("field").isNull() ? null : error.get("field").stringValue()).isEqualTo(field);
-    }
-
     private static List<String> levels(JsonNode body) {
         return body.get("jobs").valueStream().map(job -> job.get("level").stringValue()).toList();
     }

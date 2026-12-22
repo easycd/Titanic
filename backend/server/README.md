@@ -66,6 +66,7 @@ backend/server/
 | `GET /api/orders/{orderId}`                        | 주문과 그 작업들의 상태, 끝난 작업의 결과                | 200. 없으면 404                                                       |
 | `GET /api/orders/{orderId}/jobs`                   | 작업 목록(시도 번호, 상태, 실패 사유, 걸린 시간)         | 200                                                                   |
 | `POST /api/orders/{orderId}/jobs/{jobId}/attempts` | 끝난 작업을 다시 돌린다. 기존 행은 두고 새 시도를 만든다 | 202. 아직 돌고 있으면 409                                             |
+| `POST /api/orders/{orderId}/actual`                | 고른 단계와 Unreal 이 잰 실제값을 한 번만 기록한다       | 200, 빈 본문. 틀리면 400, 없으면 404, 이미 있으면 409                 |
 
 `POST /api/orders` 에는 `Idempotency-Key` 헤더가 꼭 있어야 한다. 없으면 400 이다. 같은 키가 이미 있으면 본문이 같을 때는 처음의 202 와 같은 답을 주고, 다를 때는 409 다.
 
@@ -77,6 +78,13 @@ backend/server/
 - **서버는 한 대다.** 켜질 때 `RUNNING` 인 시도를 모두 `INTERRUPTED` 로 바꾸므로, 여러 대로 늘리려면 누가 가져간 시도인지 적는 칸이 먼저 필요하다.
 - **429** 에는 `Retry-After: 5` 를 붙인다.
 - **계산 서버의 오류 본문에 있는 `code`** 는 표에 저장하지 않고 로그에만 남긴다.
+
+## 만들면서 정한 것 (TTN-31, 실제값)
+
+- **한 번만 저장한다.** `UPDATE ... WHERE actual_level IS NULL` 한 문장으로 확인과 저장을 같이 한다. 바뀐 행이 0이면 요청이 없는지(404), 이미 있는지(409)를 나눠 답한다. 같은 값이 다시 와도 409 다.
+- **작업의 상태를 보지 않는다.** 아직 돌고 있거나 고른 단계가 `FAILED` 여도 받는다. Unreal 이 직접 잰 값이고, Unreal 은 다시 보내지 않아서 거절하면 값을 잃는다.
+- **200 의 본문은 비운다.** 저장한 뒤 다시 읽다가 실패하면, 저장됐는데도 오류로 답하게 되기 때문이다.
+- `summary` 의 여덟 칸은 0 이상의 숫자여야 한다. 빠졌거나 `null` 이면 `MISSING_FIELD`, 그 밖에 틀리면 `INVALID_FIELD`. 제안 칸(`ships`, `amr_work_s`, `amr_distance_m`)은 검사하지 않고 그대로 저장한다.
 
 ## 표 (생각할 것)
 
@@ -123,7 +131,7 @@ preview:
     queue-max: ${JOB_QUEUE_MAX:100}
   scorer:
     url: ${SCORER_URL:http://localhost:8000}
-    timeout-seconds: ${SCORER_TIMEOUT_S:300}
+    timeout-seconds: ${SCORER_TIMEOUT_S:10}
     token: ${SCORER_TOKEN:}
 ```
 
