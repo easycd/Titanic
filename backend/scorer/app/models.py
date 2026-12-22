@@ -163,3 +163,30 @@ class RecommendRequest(Loose):
 class RecommendResponse(BaseModel):
     level: Level
     reason: str
+
+
+# ---------------------------------------------------------------- C-10 바뀐 생산계획 (명세 밖, 2026-12-21 그룹 DM 에서 2번으로 정함)
+
+class PlanRequest(Loose):
+    """M1 의 yard.plan_ref, yard.next_seq 와 events 만 받는다. M1/M3 본문을 그대로 보내도 된다(yard 안에서 찾는다)."""
+    plan_ref: Optional[str] = None
+    next_seq: Optional[int] = Field(default=None, ge=0)
+    yard: Optional[YardState] = None
+    events: list[Event] = Field(default_factory=list)
+
+
+class PlanChange(BaseModel):
+    seq: int
+    vin: str
+    factory: str
+    ship: Optional[str] = None
+    plan_off_s: int
+    new_plan_off_s: int
+    delay_s: int
+
+
+class PlanResponse(BaseModel):
+    plan_ref: str
+    changed: int
+    changes: list[PlanChange]
+    scorer_version: str

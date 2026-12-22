@@ -178,6 +178,41 @@ def finish(start, work, hub, robots, fault_list, every, cap=None):
 
 # ---------------------------------------------------------------- 시간
 
+def planned_off(plan, events, next_seq=0, p=None):
+    """생산계획서에 출고 지연(DELIVERY_DELAY)을 반영한 출고 시각. [(seq, 계획서 줄, 새 출고 시각)], 계획서 순서.
+    next_seq 앞의 차(이미 나온 차)는 뺀다. 공장이 target 인 차 가운데 출고 시각이 start_s 이후인 앞 count 대가 delay_s 만큼 늦는다.
+    뒤따르는 차는 밀리지 않는다(delay_pushes_followers, 2026-12-18 재원). 평가(evaluate)와 바뀐 계획(C-10, /plan)이 같이 쓴다."""
+    p = p or PARAMS
+    delays = [e for e in events if e.get("type") == "DELIVERY_DELAY"]
+    left = [e["count"] for e in delays]             # 요청은 고치지 않는다 (단계마다 같은 요청으로 부른다)
+    push = {}                                       # 공장 -> 뒤따르는 차가 밀리는 초 (delay_pushes_followers)
+    out = []
+    for r in (plan or []):
+        seq = int(r["seq"])
+        if seq < (next_seq or 0):
+            continue
+        off = int(r["plan_off_s"]) + push.get(r["factory"], 0)
+        for i, e in enumerate(delays):
+            if r["factory"] == e["target"] and off >= e["start_s"] and left[i] > 0:
+                off += e["delay_s"]
+                left[i] -= 1
+                if left[i] == 0 and p["delay_pushes_followers"]:
+                    push[r["factory"]] = push.get(r["factory"], 0) + e["delay_s"]
+        out.append((seq, r, off))
+    return out
+
+
+def revised_plan(plan, events, next_seq=0, p=None):
+    """C-10 바뀐 생산계획. 출고 시각이 바뀐 차만, 원래 값과 새 값을 남긴다 (seq 순서)."""
+    changes = []
+    for seq, r, off in planned_off(plan, events, next_seq, p):
+        old = int(r["plan_off_s"])
+        if off != old:
+            changes.append(dict(seq=seq, vin=r["vin"], factory=r["factory"], ship=r.get("ship") or None,
+                                plan_off_s=old, new_plan_off_s=int(off), delay_s=int(off - old)))
+    return changes
+
+
 def job_time(yard, slot, ship, deck_extra, p):
     """로봇 한 조가 칸의 차를 배에 싣고 대기 자리로 돌아오기까지 (MODEL.md 의 t_load 에 돌아오는 길을 더함)."""
     s = yard.slot[slot]
@@ -327,22 +362,8 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
     load_start = min((ship_start(s) for s in ships.values()), default=base)
     # 배별 선적이면 마지막 마감까지 들어오는 차를 세운다. 한 번만 싣는 방식이면 선적 시작까지만
     horizon = max((ship_cutoff(s) for s in ships.values()), default=load_start) if p["rolling_loading"] else load_start
-    delays = [e for e in events if e.get("type") == "DELIVERY_DELAY"]
-    left = [e["count"] for e in delays]             # 요청은 고치지 않는다 (단계마다 같은 요청으로 부른다)
-    push = {}                                       # 공장 -> 뒤따르는 차가 밀리는 초 (delay_pushes_followers)
-    arrivals = []
-    for r in (plan or []):
-        seq = int(r["seq"])
-        if seq < y.get("next_seq", 0):
-            continue
-        off = int(r["plan_off_s"]) + push.get(r["factory"], 0)
-        for i, e in enumerate(delays):
-            if r["factory"] == e["target"] and off >= e["start_s"] and left[i] > 0:
-                off += e["delay_s"]
-                left[i] -= 1
-                if left[i] == 0 and p["delay_pushes_followers"]:
-                    push[r["factory"]] = push.get(r["factory"], 0) + e["delay_s"]
-        arrivals.append((off + p["t_transit"].get(r["factory"], 400), seq, r))
+    arrivals = [(off + p["t_transit"].get(r["factory"], 400), seq, r)
+                for seq, r, off in planned_off(plan, events, y.get("next_seq", 0), p)]
     arrivals.sort(key=lambda a: a[0])
     parked_at = {v: -FOREVER for v in occ.values()}  # 차가 칸에 선 시각. 기준 시각에 이미 선 차는 처음부터
     pointer = 0

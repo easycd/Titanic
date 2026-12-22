@@ -44,7 +44,7 @@ cd backend/scorer
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest                                   :: 테스트 23개 (API 16, 간이 모형 7)
+pytest                                   :: 테스트 30개
 uvicorn app.main:app --port 8001
 ```
 
@@ -55,6 +55,21 @@ uvicorn app.main:app --port 8001
 - `yard.closed_slots`는 `{zone, columns: [처음, 끝], until_s}` 모양을 받는다(api.md 확정). 예전 칸 이름 글자도 받는다
 - 추천은 기준이 정해지기 전까지 도현의 가짜 계산 서버와 같은 차례로 고른다: 배가 모두 정시인 단계 가운데 `moved`가 가장 적은 것, 없으면 늦는 배가 가장 적은 것, 같으면 선적이 빨리 끝나는 것
 - 칸 목록에 없는 칸이 오면 빼고 계산한다
+
+### `POST /plan` 바뀐 생산계획 (C-10)
+
+명세 밖의 주소다. 결과를 어디로 낼지는 2026-12-21 그룹 DM 에서 "계산 서버에 따로 주소"(2번)로 먼저 하기로 했다(재원 확인). 대시보드에 보여 줄지는 나중에 정한다. 서버와 Unreal 은 바뀌지 않는다.
+
+- 받는 것: `{plan_ref, next_seq, events}`. M1·M3 본문을 그대로 보내도 된다(`yard.plan_ref`, `yard.next_seq`에서 찾는다)
+- 내는 것: 출고 시각이 바뀐 차만 `{plan_ref, changed, changes: [{seq, vin, factory, ship, plan_off_s, new_plan_off_s, delay_s}]}`. `?format=csv`면 같은 칸의 CSV 를 내려받는다
+- 규칙은 `/evaluate`와 같은 `simple_model.planned_off()`다: `DELIVERY_DELAY`의 공장에서 `start_s` 이후에 나올 앞 `count`대가 `delay_s`만큼 늦고, 뒤따르는 차는 밀리지 않는다(2026-12-18 재원). `next_seq` 앞의 차는 이미 나왔으므로 뺀다
+- 구역 폐쇄와 AMR 고장은 생산계획을 바꾸지 않아 빈 목록이다. 품질 보류는 이벤트 종류에 없어 다루지 않는다
+- 운항계획은 바꾸지 않는다. 늦어진 차가 배에 못 타는지는 `/evaluate`의 `ships`, `not_loaded`로 본다
+
+```
+curl -X POST "localhost:8000/plan?format=csv" -H "Content-Type: application/json" ^
+  -d "{\"plan_ref\": \"production_plan.csv\", \"events\": [{\"type\": \"DELIVERY_DELAY\", \"target\": \"F2\", \"count\": 38, \"delay_s\": 7200, \"start_s\": 36000}]}"
+```
 
 ## 만드는 것
 
