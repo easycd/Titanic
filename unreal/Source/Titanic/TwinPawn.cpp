@@ -8,6 +8,7 @@
 #include "TwinData.h"
 #include "TwinFactory.h"
 #include "TwinHUD.h"
+#include "Dashboard/DashModel.h"
 #include "Dashboard/TwinDashboard.h"
 
 namespace
@@ -110,7 +111,16 @@ void ATwinPawn::ReleaseMouse()
 	{
 		return;
 	}
+	const FString Amr = PickAmrAt(PressAt);
+	if (STwinDashboard* Panels = Dashboard())
+	{
+		Panels->SelectAmr(Amr);
+	}
 	int64 Sequence = 0;
+	if (!Amr.IsEmpty())
+	{
+		return;
+	}
 	if (PickAt(PressAt, Sequence))
 	{
 		Follow(Sequence);
@@ -140,6 +150,64 @@ bool ATwinPawn::PickAt(const FVector2D& Screen, int64& OutSequence) const
 	return Factory->PickVehicle(Origin, Direction, Reach, OutSequence);
 }
 
+FString ATwinPawn::PickAmrAt(const FVector2D& Screen) const
+{
+	const APlayerController* Player = Cast<APlayerController>(GetController());
+	const STwinDashboard* Panels = Dashboard();
+	FVector Origin, Direction;
+	if (!Player || !Panels || Panels->GetMode() != EDashMode::Play || !Player->DeprojectScreenPositionToWorld(Screen.X, Screen.Y, Origin, Direction))
+	{
+		return FString();
+	}
+	double Reach = 600000.0;
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TwinPickAmr), false, this);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Direction * Reach, ECC_Visibility, Params))
+	{
+		Reach = Hit.Distance + 300.0;
+	}
+	int64 Sequence = 0;
+	const bool bCar = PickAt(Screen, Sequence);
+	FString Best;
+	double Nearest = 1.0;
+	for (const FDashRobot& R : Panels->Snap().Robots)
+	{
+		const FVector At = TwinData::ToPoint(R.Pos.X, R.Pos.Y, R.Z);
+		const double Along = FVector::DotProduct(At - Origin, Direction);
+		if (Along <= 0.0 || Along > Reach + 300.0)
+		{
+			continue;                                       // 카메라 뒤이거나 다른 물체에 가렸다
+		}
+		// 바닥에서 2.6 m 안, 또는 화면에서 12 px 안. 차를 싣고 있으면 차를 먼저 고른다
+		const double Drop = FMath::Abs(Direction.Z) > 1e-3 ? (At.Z - Origin.Z) / Direction.Z : -1.0;
+		const double Ground = Drop > 0.0 ? FVector::Dist2D(Origin + Direction * Drop, At) / 260.0 : 2.0;
+		FVector2D Spot;
+		const double Pixels = Player->ProjectWorldLocationToScreen(At, Spot, false) ? FVector2D::Distance(Spot, Screen) / 12.0 : 2.0;
+		const double Away = R.State == EDashRobot::Fault ? FMath::Min(Ground, Pixels) : bCar ? 2.0 : FMath::Min(Ground, Pixels);
+		if (Away < Nearest)
+		{
+			Nearest = Away;
+			Best = R.Id;
+		}
+	}
+	return Best;
+}
+
+STwinDashboard* ATwinPawn::Dashboard() const
+{
+	const APlayerController* Player = Cast<APlayerController>(GetController());
+	const ATwinHUD* Hud = Player ? Cast<ATwinHUD>(Player->GetHUD()) : nullptr;
+	return Hud ? Hud->GetDashboard() : nullptr;
+}
+
+void ATwinPawn::CloseAmrCard()
+{
+	if (STwinDashboard* Panels = Dashboard())
+	{
+		Panels->SelectAmr(FString());
+	}
+}
+
 void ATwinPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
@@ -160,6 +228,7 @@ void ATwinPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 	PlayerInputComponent->BindKey(EKeys::Four, IE_Pressed, this, &ATwinPawn::GoPier);
 	PlayerInputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ATwinPawn::TogglePanels);
 	PlayerInputComponent->BindKey(EKeys::M, IE_Pressed, this, &ATwinPawn::ToggleMap);
+	PlayerInputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &ATwinPawn::CloseAmrCard);
 }
 
 void ATwinPawn::SetCameraSpeed(float MetersPerSecond)
@@ -245,28 +314,24 @@ void ATwinPawn::ToggleDigital()
 
 void ATwinPawn::TogglePanels()
 {
-	const APlayerController* Player = Cast<APlayerController>(GetController());
-	const ATwinHUD* Hud = Player ? Cast<ATwinHUD>(Player->GetHUD()) : nullptr;
-	if (STwinDashboard* Dashboard = Hud ? Hud->GetDashboard() : nullptr)
+	if (STwinDashboard* Panels = Dashboard())
 	{
-		if (Dashboard->GetMode() == EDashMode::Map)
+		if (Panels->GetMode() == EDashMode::Map)
 		{
-			Dashboard->SetMode(EDashMode::Play);           // 지도 화면에서는 Tab 도 지도를 닫는다
+			Panels->CloseMap();                            // 지도 화면에서는 Tab 도 지도를 닫는다
 		}
 		else
 		{
-			Dashboard->TogglePanels();
+			Panels->TogglePanels();
 		}
 	}
 }
 
 void ATwinPawn::ToggleMap()
 {
-	const APlayerController* Player = Cast<APlayerController>(GetController());
-	const ATwinHUD* Hud = Player ? Cast<ATwinHUD>(Player->GetHUD()) : nullptr;
-	if (STwinDashboard* Dashboard = Hud ? Hud->GetDashboard() : nullptr)
+	if (STwinDashboard* Panels = Dashboard())
 	{
-		Dashboard->ToggleMap();
+		Panels->ToggleMap();
 	}
 }
 

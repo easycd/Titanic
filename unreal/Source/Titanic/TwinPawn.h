@@ -16,7 +16,7 @@ enum class ETwinPlace : uint8
 
 // 공장 안팎을 날아다니며 둘러보는 카메라.
 // WASD 이동, 마우스 버튼을 누른 채 끌면 시점, 휠과 [ ] 로 카메라 속도, 1~4 로 장소 이동, G 디지털 보기, P 일시정지, - = 배속,
-// Tab 패널 숨기기, M 2D 지도.
+// Tab 패널 숨기기, M 2D 지도. AMR 을 누르면 그 AMR 의 카드, Esc 로 닫는다.
 // VIN 이 있는 차를 누르면 그 차 뒤에 붙어 따라간다. 끌어서 둘러보고 휠로 거리를 바꾼다. 다른 곳을 누르면 풀린다.
 UCLASS()
 class TITANIC_API ATwinPawn : public ASpectatorPawn
@@ -37,6 +37,8 @@ public:
 
 	// 화면의 그 자리 (픽셀) 에 보이는 VIN 차량. 벽이나 다른 물체에 가린 차는 고르지 않는다.
 	bool PickAt(const FVector2D& Screen, int64& OutSequence) const;
+	// 그 자리의 AMR 이름. 없으면 빈 글
+	FString PickAmrAt(const FVector2D& Screen) const;
 
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	void GoToPlace(ETwinPlace Place);
@@ -69,6 +71,8 @@ private:
 	void GoPier() { GoToPlace(ETwinPlace::Pier); }
 	void TogglePanels();
 	void ToggleMap();
+	void CloseAmrCard();
+	class STwinDashboard* Dashboard() const;
 
 	bool bFollowing = false;
 	int64 FollowSequence = 0;

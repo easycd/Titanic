@@ -25,7 +25,8 @@ struct FDashEventInput
 // 단계: NONE, SMALL, MEDIUM, LARGE 차례
 constexpr int32 DashLevels = 4;
 const TCHAR* LevelCode(int32 Level);                       // NONE
-const TCHAR* LevelName(int32 Level);                       // 무대응
+const TCHAR* LevelName(int32 Level);                       // 2단계 · 부분 재배치
+const TCHAR* LevelShort(int32 Level);                      // 2단계
 int32 LevelOf(const FString& Code);                        // 모르면 INDEX_NONE
 
 struct FDashShipEta

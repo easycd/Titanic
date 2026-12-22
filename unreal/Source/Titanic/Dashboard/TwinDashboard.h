@@ -36,6 +36,7 @@ public:
 	void SetPanelsHidden(bool bOn) { bHidden = bOn; }
 	void TogglePanels() { bHidden = !bHidden; }
 	void ToggleMap();
+	void CloseMap() { SetMode(BeforeMap); }                // 지도를 열기 전 화면으로
 
 	ATwinFactory* Factory() const;
 	ATwinPawn* Pawn() const;
@@ -78,7 +79,12 @@ public:
 	// 지금 구역에서 VIN 끝자리가 Tail 인 차를 찾아 고르고 격자를 그 칸으로 옮긴다
 	bool FindVin(const FString& Tail);
 
-	bool bAmrExpanded = false;                             // AMR 목록을 모두 보인다
+	// 누른 AMR 의 카드. 빈 이름이면 닫는다
+	void SelectAmr(const FString& Id);
+	const FString& GetAmr() const { return Amr; }
+	const struct FDashRobot* AmrRobot() const;             // 고른 AMR. 없으면 nullptr
+	FBox2f AmrCardBox() const;
+	void LookAtAmr();                                      // 카메라를 고른 AMR 로
 
 	// 지도 확대 화면의 표시 설정
 	bool bTail6 = false;                                   // VIN 뒤 6자리 (아니면 4자리)
@@ -97,6 +103,7 @@ private:
 	TWeakObjectPtr<ATwinHUD> Hud;
 	TSharedPtr<FDashModel> Model;
 	EDashMode Mode = EDashMode::Play;
+	EDashMode BeforeMap = EDashMode::Play;
 	bool bHidden = false;
 	int32 MapZone = INDEX_NONE;
 	int32 MapSlot = INDEX_NONE;
@@ -108,4 +115,8 @@ private:
 	int32 EventKind = 0;
 	TSharedPtr<FDashRun> Run;
 	void ResetRun();
+	FString Amr;
+	FVector2f AmrCardAt = FVector2f(500.0f, 206.0f);       // 카드의 왼쪽 위
+	bool bPlaceAmrCard = false;                            // 다음 프레임에 카드 자리를 다시 정한다
+	void PlaceAmrCard(const FGeometry& Geometry);
 };

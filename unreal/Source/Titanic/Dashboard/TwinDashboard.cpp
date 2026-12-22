@@ -108,9 +108,26 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 		.Visibility(EVisibility::SelfHitTestInvisible)
 		+ SOverlay::Slot()[BuildEdges()]
 		+ SOverlay::Slot()[BuildPlayPanels()]
+		// 야적장 지도는 대응안 비교 화면에도 있다
+		+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(20.0f, 70.0f, 0.0f, 0.0f)
+		[
+			SNew(SBox)
+			.Visibility_Lambda([Weak]()
+			{
+				const TSharedPtr<STwinDashboard> D = Weak.Pin();
+				return D.IsValid() && (D->GetMode() == EDashMode::Compare || (D->GetMode() == EDashMode::Play && !D->ArePanelsHidden())) ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+			})
+			[
+				DashPanels::Minimap(Weak)
+			]
+		]
 		+ SOverlay::Slot()
 		[
 			SNew(SBox).Visibility(ModeIs({EDashMode::Map}))[DashMap::Build(Weak)]
+		]
+		+ SOverlay::Slot()
+		[
+			SNew(SBox).Visibility(ModeIs({EDashMode::Play, EDashMode::Map}))[DashPanels::AmrCard(Weak)]
 		]
 		+ SOverlay::Slot()
 		[
@@ -170,6 +187,8 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 		PreviewLevel = Order.Recommended != INDEX_NONE ? Order.Recommended : 0;
 	}
 
+	PlaceAmrCard(Geometry);
+
 	// 적용한 대응안의 측정. 처음으로 돌아가면 (기록 번호가 바뀌면) 측정과 이벤트 목록을 버린다
 	if (Run->bActive)
 	{
@@ -184,9 +203,14 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 					SetMode(EDashMode::Play);
 				}
 			}
-			else if (DashResult::Tick(*F, *Run))
+			else
 			{
-				FinishRun(false);
+				const bool bPlan = Run->Level >= 0 && Run->Level < DashLevels;
+				Model->SetReloc(DashResult::NumMoved(*F, *Run), bPlan ? Run->Order.Jobs[Run->Level].Moves.Num() + Run->Order.Jobs[Run->Level].Assignments.Num() : 0);
+				if (DashResult::Tick(*F, *Run))
+				{
+					FinishRun(false);
+				}
 			}
 		}
 	}
@@ -194,6 +218,7 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 
 void STwinDashboard::ResetRun()
 {
+	Model->SetReloc(0, 0);
 	Run = MakeShared<FDashRun>();                          // 보내는 중인 요청은 옛것을 붙잡고 끝난다
 }
 
@@ -278,6 +303,10 @@ void STwinDashboard::Refresh()
 
 void STwinDashboard::SetMode(EDashMode InMode)
 {
+	if (InMode == EDashMode::Map && Mode != EDashMode::Map)
+	{
+		BeforeMap = Mode == EDashMode::Compare ? EDashMode::Compare : EDashMode::Play;
+	}
 	Mode = InMode;
 	if (Mode == EDashMode::Map && !Snap().Zones.IsValidIndex(MapZone))
 	{
@@ -290,7 +319,7 @@ void STwinDashboard::SetMode(EDashMode InMode)
 
 void STwinDashboard::ToggleMap()
 {
-	SetMode(Mode == EDashMode::Map ? EDashMode::Play : EDashMode::Map);
+	SetMode(Mode == EDashMode::Map ? BeforeMap : EDashMode::Map);
 }
 
 void STwinDashboard::OpenMap(int32 Zone)
@@ -408,17 +437,16 @@ void STwinDashboard::Apply(int32 Level)
 	switch (E.Kind)
 	{
 	case EDashEvent::ZoneClosed:
-		Event.Target = E.Amount >= 1.0f ? FString::Printf(TEXT("%s 구역 전체"), *E.Zone) : FString::Printf(TEXT("%s 구역 %d%%"), *E.Zone, FMath::RoundToInt32(E.Amount * 100.0f));
+		Event.Target = FString::Printf(TEXT("%s 구역 %s면"), *E.Zone, *Num(Factory() ? FDashClient::ClosedSlots(*Factory(), E).Num() : 0));
 		break;
 	case EDashEvent::AmrFault:
 		Event.Target = E.Amrs.Num() > 1 ? FString::Printf(TEXT("%s 외 %d대"), *E.Amrs[0], E.Amrs.Num() - 1) : E.Amrs.Num() == 1 ? E.Amrs[0] : FString();
 		break;
 	default:
-		Event.Target = FString::Printf(TEXT("%s %d대 · %s 지연"), *E.Factory, E.Count, *Duration(E.DelayS));
+		Event.Target = FString::Printf(TEXT("%s %d대 · %s"), *E.Factory, E.Count, *Duration(E.DelayS));
 		Event.Count = E.Count;
 		break;
 	}
-	Event.Target += FString::Printf(TEXT(" · %s 적용"), LevelName(Level));
 	Model->AddEvent(Event);
 	if (ATwinFactory* F = Factory())
 	{
@@ -469,6 +497,66 @@ void STwinDashboard::LookAt(const FVector2f& At, double Z)
 	}
 }
 
+const FDashRobot* STwinDashboard::AmrRobot() const
+{
+	return Amr.IsEmpty() ? nullptr : Snap().Robots.FindByPredicate([this](const FDashRobot& R) { return R.Id == Amr; });
+}
+
+FBox2f STwinDashboard::AmrCardBox() const
+{
+	const FDashRobot* R = AmrRobot();
+	return FBox2f(AmrCardAt, AmrCardAt + FVector2f(330.0f, R && R->Since >= 0.0 ? 222.0f : 191.0f));      // 정지 시각 줄이 있으면 더 길다
+}
+
+void STwinDashboard::SelectAmr(const FString& Id)
+{
+	Amr = Id;
+	bPlaceAmrCard = true;
+}
+
+void STwinDashboard::LookAtAmr()
+{
+	if (const FDashRobot* R = AmrRobot())
+	{
+		SetMode(EDashMode::Play);
+		LookAt(R->Pos, R->Z);
+		bPlaceAmrCard = true;
+	}
+}
+
+void STwinDashboard::PlaceAmrCard(const FGeometry& Geometry)
+{
+	const FDashRobot* R = AmrRobot();
+	if (!R || Mode != EDashMode::Play)
+	{
+		return;
+	}
+	const float W = AmrCardBox().GetSize().X, H = AmrCardBox().GetSize().Y;
+	const FVector2f Size(Geometry.GetLocalSize());
+	FVector2f At;
+	const bool bSeen = Project(FVector(R->Pos.X, R->Pos.Y, R->Z), Geometry, At) && At.X > 0.0f && At.Y > 0.0f && At.X < Size.X && At.Y < Size.Y;
+	const FBox2f Card(AmrCardAt - FVector2f(24.0f), AmrCardAt + FVector2f(W + 24.0f, H + 24.0f));
+	if (!bPlaceAmrCard && (!bSeen || !Card.IsInside(At)))
+	{
+		return;                                                // 버튼을 누르기 쉽게 AMR 이 카드에 가릴 때만 옮긴다
+	}
+	bPlaceAmrCard = false;
+	AmrCardAt = FVector2f(500.0f, 206.0f);
+	if (bSeen)
+	{
+		const float Left = 492.0f, Right = FMath::Max(Left, Size.X - 440.0f - W);     // 왼쪽과 오른쪽 패널 사이
+		AmrCardAt.X = FMath::Clamp(At.X - 306.0f, Left, Right);
+		AmrCardAt.Y = At.Y - 118.0f - H;
+		if (AmrCardAt.Y < 70.0f)
+		{
+			// 위에 자리가 없으면 옆에
+			AmrCardAt.Y = FMath::Clamp(At.Y - H * 0.5f, 70.0f, FMath::Max(70.0f, Size.Y - 236.0f - H));
+			AmrCardAt.X = At.X + 80.0f <= Right ? FMath::Max(Left, At.X + 80.0f) : FMath::Clamp(At.X - 80.0f - W, Left, Right);
+		}
+		AmrCardAt.Y = FMath::Min(AmrCardAt.Y, FMath::Max(70.0f, Size.Y - 236.0f - H));
+	}
+}
+
 TSharedRef<SWidget> STwinDashboard::BuildPlayPanels()
 {
 	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
@@ -484,11 +572,10 @@ TSharedRef<SWidget> STwinDashboard::BuildPlayPanels()
 		[
 			SNew(SConstraintCanvas)
 			.Visibility(EVisibility::SelfHitTestInvisible)
-			+ DASH_CORNER(0.0f, 0.0f, 14.0f, 66.0f)[DashPanels::Events(Weak)]
-			+ DASH_CORNER(1.0f, 0.0f, -14.0f, 66.0f)[DashPanels::Amr(Weak)]
-			+ DASH_CORNER(0.0f, 1.0f, 14.0f, -14.0f)[DashPanels::Minimap(Weak)]
-			+ DASH_CORNER(0.0f, 1.0f, 602.0f, -14.0f)[DashPanels::YardStatus(Weak)]
-			+ DASH_CORNER(1.0f, 1.0f, -14.0f, -14.0f)[DashPanels::Vehicle(Weak)]
+			+ DASH_CORNER(0.0f, 0.0f, 20.0f, 350.0f)[DashPanels::Events(Weak)]
+			+ DASH_CORNER(1.0f, 0.0f, -20.0f, 70.0f)[DashPanels::YardStatus(Weak)]
+			+ DASH_CORNER(0.0f, 1.0f, 20.0f, -18.0f)[DashPanels::Effect(Weak)]
+			+ DASH_CORNER(1.0f, 1.0f, -20.0f, -18.0f)[DashPanels::Vehicle(Weak)]
 		];
 #undef DASH_CORNER
 }
@@ -676,7 +763,7 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 							{
 								if (D->GetMode() == EDashMode::Map)
 								{
-									D->SetMode(EDashMode::Play);
+									D->CloseMap();
 								}
 								else
 								{
@@ -802,7 +889,7 @@ struct FDashScript
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 	TEXT("Titanic.Dashboard"),
-	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | dump | finish | summary | export | rerun | new | play | run <명령; wait 초; shot 이름; quit>"),
+	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | dump | finish | summary | export | rerun | new | play | amr | run <명령; wait 초; shot 이름; quit>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
@@ -941,6 +1028,18 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 		else if (Verb == TEXT("new"))
 		{
 			Dashboard->NewScenario();
+		}
+		else if (Verb == TEXT("amr"))
+		{
+			// amr AMR-B17 이면 그 AMR 의 카드, 이름이 없으면 닫는다. amr go 는 카메라 이동
+			if (Args.Num() > 1 && Args[1].ToLower() == TEXT("go"))
+			{
+				Dashboard->LookAtAmr();
+			}
+			else
+			{
+				Dashboard->SelectAmr(Args.Num() > 1 ? Args[1].ToUpper() : FString());
+			}
 		}
 		else if (Verb == TEXT("play"))
 		{

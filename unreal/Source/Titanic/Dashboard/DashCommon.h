@@ -119,11 +119,42 @@ inline bool InsideConvex(const TArray<FVector2f>& Poly, const FVector2f& At)
 	return Poly.Num() >= 3;
 }
 
+// 야적장 그림: 바다, 배, 구역, 이송 경로, 인계 구역
+struct FYardMapStyle
+{
+	int32 Focus = INDEX_NONE;                              // 노란 테두리를 두를 구역
+	const TArray<int32>* Closing = nullptr;                // 사용 불가로 고른 칸
+	bool bPaths = true;                                    // 이송 경로와 인계 구역
+	bool bNames = true;                                    // 구역 이름. 아니면 Focus 만
+};
+void DrawYard(const FDashPainter& P, const FDashSnapshot& S, FMapView& View, const FYardMapStyle& Style);
+
+// 큰 숫자와 작은 단위로 쓰는 시간: 2시간 24분. 값이 없으면 -
+TSharedRef<SWidget> BigTime(TFunction<TOptional<double>()> Seconds, float Px, float UnitPx, const TAttribute<FSlateColor>& Color, TFunction<FString()> Suffix = nullptr);
+// 큰 숫자 하나와 단위
+TSharedRef<SWidget> BigNumber(const TAttribute<FText>& Value, const TAttribute<FText>& Unit, float Px, float UnitPx, const TAttribute<FSlateColor>& Color);
+
+// 세로선
+inline TSharedRef<SWidget> VRule(const FLinearColor& Color = Rule())
+{
+	return SNew(SBox).WidthOverride(1.0f)[SNew(SDashCanvas).OnPaint([Color](const FDashPainter& P) { P.Box(FVector2f::ZeroVector, P.Size(), Color); })];
+}
+
 // 위젯 줄 사이 가로선과 함께 쓰는 줄 하나
 inline TSharedRef<SWidget> Ruled(const TSharedRef<SWidget>& Content, FMargin Pad)
 {
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[HRule()]
 		+ SVerticalBox::Slot().AutoHeight().Padding(Pad)[Content];
+}
+
+// 가로선 아래 왼쪽 이름, 오른쪽 값
+inline TSharedRef<SWidget> Kv(const TSharedRef<SWidget>& Left, const TSharedRef<SWidget>& Right, float Pad = 7.0f)
+{
+	return Ruled(
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[Left]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Right],
+		FMargin(0.0f, Pad));
 }
 }

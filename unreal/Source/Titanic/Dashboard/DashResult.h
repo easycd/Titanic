@@ -40,6 +40,7 @@ namespace DashResult
 void Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Level, FDashRun& Run);
 // 측정. 잰 배의 출항 시각이 지났고 그 배에 실을 차를 다 실었거나, 출항 6시간 뒤가 지나면 끝낸다. 끝난 순간 true
 bool Tick(const ATwinFactory& Factory, FDashRun& Run);
+int32 NumMoved(const ATwinFactory& Factory, const FDashRun& Run);      // 적용한 뒤로 옮긴 차와 칸 배정대로 온 차
 void Measure(const ATwinFactory& Factory, FDashRun& Run);  // 지금까지로 실제값을 채운다
 // 실제값을 서버에 보낸다 (가짜 응답이었거나 끝까지 돌리지 않았으면 보내지 않는다)
 void Send(const TSharedRef<FDashRun>& Run);

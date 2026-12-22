@@ -91,7 +91,13 @@ const TCHAR* LevelCode(int32 Level)
 
 const TCHAR* LevelName(int32 Level)
 {
-	static const TCHAR* Names[] = {TEXT("무대응"), TEXT("덜 바꿈"), TEXT("중간"), TEXT("많이 바꿈")};
+	static const TCHAR* Names[] = {TEXT("미대응"), TEXT("1단계 · 최소 이동"), TEXT("2단계 · 부분 재배치"), TEXT("3단계 · 전면 재배치")};
+	return Level >= 0 && Level < DashLevels ? Names[Level] : TEXT("");
+}
+
+const TCHAR* LevelShort(int32 Level)
+{
+	static const TCHAR* Names[] = {TEXT("미대응"), TEXT("1단계"), TEXT("2단계"), TEXT("3단계")};
 	return Level >= 0 && Level < DashLevels ? Names[Level] : TEXT("");
 }
 

@@ -272,6 +272,12 @@ bool DashResult::Tick(const ATwinFactory& Factory, FDashRun& Run)
 	return false;
 }
 
+int32 DashResult::NumMoved(const ATwinFactory& Factory, const FDashRun& Run)
+{
+	const int32 Misses = Factory.GetOverrideMisses() - Run.Misses0;
+	return (Factory.GetYardFlow().NumRelocated() - Run.Relocated0) + FMath::Max(0, Run.Assigned - Misses - Factory.GetOverridesPending());
+}
+
 void DashResult::Measure(const ATwinFactory& Factory, FDashRun& Run)
 {
 	const Twin::FYardFlow& Flow = Factory.GetYardFlow();
@@ -293,7 +299,7 @@ void DashResult::Measure(const ATwinFactory& Factory, FDashRun& Run)
 		Run.Note = Run.Note.IsEmpty() ? Line : Run.Note + TEXT("\n") + Line;
 		UE_LOG(LogTitanic, Display, TEXT("%s"), *Line);
 	}
-	S.Moved = (Flow.NumRelocated() - Run.Relocated0) + FMath::Max(0, Run.Assigned - Misses - Factory.GetOverridesPending());
+	S.Moved = NumMoved(Factory, Run);
 	S.ExitWaitAvgS = FMath::RoundToDouble(Totals.ExitWaitAvgS);
 	S.ExitWaitMaxS = FMath::RoundToDouble(Totals.ExitWaitMaxS);
 	S.AmrWorkS = FMath::RoundToDouble(Totals.RelocWorkS);
