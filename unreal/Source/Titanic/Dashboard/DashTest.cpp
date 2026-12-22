@@ -240,6 +240,14 @@ void Run(const TArray<FString>& Args, UWorld* World)
 			App.ProcessKeyCharEvent(FCharacterEvent(C, FModifierKeysState(), 0, false));
 		}
 	}
+	else if (Verb == TEXT("turn") && Args.Num() > 1)
+	{
+		// 시점을 옆으로 돌린다 (도)
+		if (APlayerController* Player = World->GetFirstPlayerController())
+		{
+			Player->SetControlRotation(Player->GetControlRotation() + FRotator(0.0, FCString::Atod(*Args[1]), 0.0));
+		}
+	}
 	else if (Verb == TEXT("focus"))
 	{
 		App.SetAllUserFocusToGameViewport();
@@ -302,7 +310,7 @@ void Run(const TArray<FString>& Args, UWorld* World)
 }
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDashTest(TEXT("Titanic.DashTest"),
-	TEXT("대시보드 점검. press <단추 글> [#n] | click X Y | drag X1 Y1 X2 Y2 | wheel X Y 칸 | key 이름 | type 글자 | focus | state | buttons | audit"),
+	TEXT("대시보드 점검. press <단추 글> [#n] | click X Y | drag X1 Y1 X2 Y2 | wheel X Y 칸 | key 이름 | type 글자 | turn 도 | focus | state | buttons | audit"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Run));
 }
 

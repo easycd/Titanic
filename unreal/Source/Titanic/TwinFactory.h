@@ -117,6 +117,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Twin|View")
 	bool IsDigitalView() const;
 
+	// 바뀌는 중이면 true. 그동안은 SetDigitalView 를 받지 않는다
+	UFUNCTION(BlueprintPure, Category = "Twin|View")
+	bool IsDigitalChanging() const;
+
 	FTwinDigitalView* GetDigitalView() const { return Digital.Get(); }
 
 	// 생산 속도: 차 한 대가 라인을 나오는 간격 (초). 60 에서 240 사이로 맞춘다. 라인 위의 모습은 그대로 두고 빠르기만 바뀐다.

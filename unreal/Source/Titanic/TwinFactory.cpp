@@ -300,7 +300,7 @@ void ATwinFactory::BeginPlay()
 	StartVehicleLog();
 	Digital = MakeShared<FTwinDigitalView>();
 	const Twin::JValue& SlotSize = Scene.Layout()["yard"]["slot"];
-	if (!Digital->Init(GetWorld(), VehicleLog, Flow, SlotSize["width"].AsNum(), SlotSize["pitch"].AsNum()))
+	if (!Digital->Init(GetWorld(), VehicleLog, Flow, SlotSize["width"].AsNum(), SlotSize["pitch"].AsNum(), FVector2D(Scene.SizeX(), Scene.SizeY())))
 	{
 		Digital.Reset();
 	}
@@ -2051,6 +2051,11 @@ void ATwinFactory::SetDigitalView(bool bOn, bool bInstant)
 bool ATwinFactory::IsDigitalView() const
 {
 	return Digital.IsValid() && Digital->IsOn();
+}
+
+bool ATwinFactory::IsDigitalChanging() const
+{
+	return Digital.IsValid() && Digital->IsChanging();
 }
 
 void ATwinFactory::SetProductionTakt(double Seconds)

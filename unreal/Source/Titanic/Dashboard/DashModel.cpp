@@ -285,6 +285,7 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 	S.bPaused = Factory.bPaused;
 	S.TimeScale = Factory.TimeScale;
 	S.bDigital = Factory.IsDigitalView();
+	S.bDigitalChanging = Factory.IsDigitalChanging();
 	S.Place = Pawn ? Pawn->GetLastPlace() : INDEX_NONE;
 
 	// 야적 현황
