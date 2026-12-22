@@ -70,11 +70,13 @@ public class FakeScorer implements AutoCloseable {
 
     /** M4 */
     public static String evaluation(String level) {
+        String robots = "NONE".equals(level) ? "" : "\"robots\": {\"B\": {\"park\": 8, \"relocate\": 6}},";
         return """
                 {"level": "%s", "summary": {"moved": 2, "load_time_s": 93600}, "assignments": [],
                  "moves": [{"vin": "V1", "from_slot": "A4-012-3", "to_slot": "A5-031-1", "order": 1}],
+                 %s
                  "scorer_version": "fake@1", "elapsed_ms": 850}
-                """.formatted(level);
+                """.formatted(level, robots);
     }
 
     private JsonNode read(HttpExchange exchange, List<JsonNode> requests) throws IOException {

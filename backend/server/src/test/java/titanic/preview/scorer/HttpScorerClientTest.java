@@ -48,7 +48,7 @@ class HttpScorerClientTest {
         assertThat(scorer.tokens).containsExactly("secret");
         assertThat(result.scorerVersion()).isEqualTo("fake@1");
         assertThat(result.elapsedMs()).isEqualTo(850);
-        assertThat(result.body()).contains("summary", "assignments", "moves").doesNotContain("scorer_version");
+        assertThat(result.body()).contains("summary", "assignments", "moves", "robots").doesNotContain("scorer_version");
     }
 
     @Test

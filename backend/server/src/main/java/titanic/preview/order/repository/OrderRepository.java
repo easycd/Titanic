@@ -54,7 +54,8 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
                    j.id AS job_id, j.level AS level, a.status AS status, a.failure_reason AS failure_reason,
                    CAST(a.result_body -> 'summary' AS text) AS summary,
                    CAST(a.result_body -> 'assignments' AS text) AS assignments,
-                   CAST(a.result_body -> 'moves' AS text) AS moves
+                   CAST(a.result_body -> 'moves' AS text) AS moves,
+                   CAST(a.result_body -> 'robots' AS text) AS robots
             FROM orders o
             JOIN jobs j ON j.order_id = o.id
             JOIN attempts a ON a.job_id = j.id

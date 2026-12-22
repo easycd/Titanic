@@ -50,7 +50,7 @@ public class HttpScorerClient implements ScorerClient {
             throw new ScorerException(FailureReason.SCORER_ERROR, "/evaluate 의 답이 명세(M4)와 다릅니다", null);
         }
         ObjectNode body = json.createObjectNode();
-        for (String name : new String[] {"summary", "assignments", "moves"}) {
+        for (String name : new String[] {"summary", "assignments", "moves", "robots"}) {
             if (answer.hasNonNull(name)) {
                 body.set(name, answer.get(name));
             }

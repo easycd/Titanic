@@ -24,7 +24,7 @@ public record OrderResult(
     public record Actual(Level level, @JsonRawValue String summary) {
     }
 
-    /** DONE 이면 summary, assignments, moves 가, FAILED 면 failure_reason 이 있다. 없는 칸은 빼고 보낸다 */
+    /** DONE 이면 summary, assignments, moves, robots 가, FAILED 면 failure_reason 이 있다. 없는 칸은 빼고 보낸다 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record JobResult(
             @JsonProperty("job_id") UUID jobId,
@@ -33,6 +33,7 @@ public record OrderResult(
             @JsonRawValue String summary,
             @JsonRawValue String assignments,
             @JsonRawValue String moves,
+            @JsonRawValue String robots,
             @JsonProperty("failure_reason") FailureReason failureReason) {
     }
 
@@ -42,7 +43,7 @@ public record OrderResult(
         List<JobResult> jobs = rows.stream()
                 .sorted(Comparator.comparing(OrderRow::getLevel))
                 .map(row -> new JobResult(row.getJobId(), row.getLevel(), row.getStatus(),
-                        row.getSummary(), row.getAssignments(), row.getMoves(), row.getFailureReason()))
+                        row.getSummary(), row.getAssignments(), row.getMoves(), row.getRobots(), row.getFailureReason()))
                 .toList();
         Recommendation recommendation = order.getRecommendedLevel() == null ? null
                 : new Recommendation(order.getRecommendedLevel(), order.getRecommendationReason());

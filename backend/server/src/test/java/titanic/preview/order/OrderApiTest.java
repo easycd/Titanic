@@ -161,10 +161,13 @@ class OrderApiTest extends IntegrationTest {
         assertThat(job.get("summary").get("load_time_s").intValue()).isEqualTo(93600);
         assertThat(job.get("assignments").isArray()).isTrue();
         assertThat(job.get("moves").get(0).get("to_slot").stringValue()).isEqualTo("A5-031-1");
+        assertThat(job.has("robots")).isFalse();
         assertThat(job.has("failure_reason")).isFalse();
         assertThat(done.get("recommendation")).isEqualTo(json.readTree(FakeScorer.RECOMMENDATION));
         assertThat(done.has("actual")).isTrue();
         assertThat(done.get("actual").isNull()).isTrue();
+        JsonNode medium = done.get("jobs").get(2);
+        assertThat(medium.get("robots").get("B").get("relocate").intValue()).isEqualTo(6);
     }
 
     @Test
