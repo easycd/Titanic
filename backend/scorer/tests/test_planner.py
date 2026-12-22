@@ -201,3 +201,19 @@ def test_fast_enough(yard, demo, event):
         started = time.perf_counter()
         planner.propose(request(demo, level, event), yard)
         assert time.perf_counter() - started < 3.0, level
+
+
+def test_arrivals_match_model(demo, plan):
+    """배정 흉내가 세우는 차는 간이 모형이 세우는 차와 같다: 출고 지연을 planned_off 로 셈하고,
+    이미 칸에 있거나 오는 중(reserved)인 차는 빼고 (yard_1000: next_seq 뒤인데 reserved 인 차 4대, #28)."""
+    state = json.loads((DEMO / "yard_1000.json").read_text(encoding="utf-8"))
+    _, events = demo
+    req = dict(level="MEDIUM", base_s=state["base_s"], yard=state["yard"], events=[events["DELIVERY_DELAY"]])
+    got = planner.arrivals(req, plan)
+    y = req["yard"]
+    parked = {s["vin"] for s in y["slots"] if s.get("state") != "empty"}
+    want = sorted((off + M.PARAMS["t_transit"].get(r["factory"], 400), seq, r["vin"])
+                  for seq, r, off in M.planned_off(plan, req["events"], y["next_seq"]) if r["vin"] not in parked)
+    assert sorted((t, seq, r["vin"]) for t, seq, r in got) == want
+    late = [r["vin"] for r in plan if int(r["seq"]) >= y["next_seq"] and r["vin"] in parked]
+    assert len(late) == 4 and not {r["vin"] for _, _, r in got} & set(late)

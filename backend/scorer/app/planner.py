@@ -281,24 +281,14 @@ def load_rank(vehicle: dict) -> tuple:
 
 
 def arrivals(req: dict, plan) -> list[tuple[float, int, dict]]:
-    """앞으로 나올 차 [(칸에 서는 시각, seq, 계획서 줄)]. 간이 모형의 4단계와 같은 계산 (출고 지연 포함)."""
+    """앞으로 나올 차 [(칸에 서는 시각, seq, 계획서 줄)]. 간이 모형의 4단계와 같은 계산.
+    출고 시각은 simple_model.planned_off(출고 지연 포함)를 그대로 쓰고, 모형처럼 이미 칸에 있거나
+    오는 중(reserved)인 차는 뺀다(#28). 따로 셈하면 지연 규칙이 바뀔 때 모형과 어긋난다(#12 리뷰, 우린)."""
     y = req["yard"]
-    delays = [e for e in req.get("events", []) if e.get("type") == "DELIVERY_DELAY"]
-    left = [e["count"] for e in delays]
-    push: dict[str, float] = {}
-    out = []
-    for r in plan or []:
-        seq = int(r["seq"])
-        if seq < y.get("next_seq", 0):
-            continue
-        off = int(r["plan_off_s"]) + push.get(r["factory"], 0)
-        for i, e in enumerate(delays):
-            if r["factory"] == e["target"] and off >= e["start_s"] and left[i] > 0:
-                off += e["delay_s"]
-                left[i] -= 1
-                if left[i] == 0 and P["delay_pushes_followers"]:
-                    push[r["factory"]] = push.get(r["factory"], 0) + e["delay_s"]
-        out.append((off + P["t_transit"].get(r["factory"], 400), seq, r))
+    parked = {s["vin"] for s in y.get("slots", []) if s.get("state") != "empty" and s.get("vin")}
+    out = [(off + P["t_transit"].get(r["factory"], 400), seq, r)
+           for seq, r, off in simple_model.planned_off(plan, req.get("events", []), y.get("next_seq", 0), P)
+           if r["vin"] not in parked]
     out.sort(key=lambda a: a[0])
     return out
 
