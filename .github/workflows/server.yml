@@ -75,6 +75,9 @@ jobs:
   deploy:
     needs: test-and-build
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    concurrency:
+      group: deploy-ec2
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -91,7 +94,7 @@ jobs:
 
       - name: compose 파일 올리기
         run: |
-          scp -r -i ~/.ssh/deploy_key infra/compose.prod.yaml infra/prometheus ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:~/titanic/
+          scp -r -i ~/.ssh/deploy_key infra/compose.prod.yaml infra/prometheus infra/grafana ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:~/titanic/
 
       - name: 새 이미지로 다시 띄우기
         run: |

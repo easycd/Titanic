@@ -14,6 +14,8 @@ import titanic.preview.scorer.dto.EvaluateResult;
 import titanic.preview.scorer.dto.RecommendRequest;
 import titanic.preview.scorer.dto.RecommendRequest.LevelSummary;
 import titanic.preview.scorer.dto.Recommendation;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 
 /** 시도 하나를 처음부터 끝까지 돌린다: 계산 → (마지막이면) 추천 → 저장 */
 @Slf4j
@@ -23,15 +25,19 @@ public class JobProcessor {
 
     private final JobService jobs;
     private final ScorerClient scorer;
+    private final MeterRegistry registry;
 
     public void process(JobWork work) {
         log.info("계산 시작. order={} job={} level={}", work.getOrderId(), work.getJobId(), work.getLevel());
 
         EvaluateResult result;
+        Timer.Sample sample = Timer.start(registry);
+        String outcome = "success";
         try {
             result = scorer.evaluate(
                     new EvaluateRequest(work.getLevel(), work.getBaseS(), work.getYard(), work.getEvents()));
         } catch (ScorerException e) {
+            outcome = e.getReason().name();
             if (leaveForRestart(work, e)) {
                 return;
             }
@@ -39,6 +45,10 @@ public class JobProcessor {
                     work.getOrderId(), work.getJobId(), work.getLevel(), e.getReason(), e.getMessage());
             jobs.fail(work, e.getReason(), Instant.now());
             return;
+        } finally {
+            sample.stop(registry.timer("preview.scorer.evaluate",
+                    "level", work.getLevel().name(),
+                    "outcome", outcome));
         }
 
         Instant finishedAt = Instant.now();
