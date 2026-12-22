@@ -140,8 +140,11 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `ships[]` | **제안.** 배마다 `ship`, `planned_s`, `expected_s`, `on_time` | 선박 출항, 정시·지연 |
 | `amr_work_s` | **제안.** 재배치에 로봇이 쓴 시간의 합 | AMR 작업 시간 |
 | `amr_distance_m` | **제안.** 모든 로봇이 `base_s` 부터 움직인 거리의 합 | AMR 이동 거리 |
+| `not_loaded` | **제안, M4 와 M5 에만(M6 에는 없음).** 끝까지 막힌 칸에 갇혀 배에 싣지 못하는 대상 차 | 못 싣는 차 |
 
-계산 서버가 셈하지 못하면 `exit_wait_avg_s`, `exit_wait_max_s`, `amr_distance_m` 은 `null` 로 줘도 된다. Unreal 은 결과 요약 표와 CSV 에 `-` 로 적고, 그 값이 들어간 오차도 `-` 로 적는다. 다른 칸은 숫자여야 한다. M6 실제값은 Unreal 이 재므로 늘 숫자다.
+계산 서버가 셈하지 못하면 `exit_wait_avg_s`, `exit_wait_max_s`, `amr_distance_m` 은 `null` 로 줘도 된다. Unreal 은 결과 요약 표와 CSV 에 `-` 로 적고, 그 값이 들어간 오차도 `-` 로 적는다. `not_loaded` 는 칸이 없어도 된다. 다른 칸은 숫자여야 한다. M6 실제값은 Unreal 이 재므로 늘 숫자다.
+
+`not_loaded` 는 계산 서버의 예측에만 있다. 서버는 M4 의 `summary` 를 M5 의 `jobs[].summary` 로 그대로 넘긴다(`robots` 와 같다). `0` 은 못 싣는 차가 없다는 뜻이고, 칸이 없거나 `null` 이면 계산하지 않은 것이다(가짜 계산 서버는 이 칸을 주지 않는다). 끝까지 막힌 칸의 차만 세므로 사용 불가가 끝나는 이벤트(`duration_s` 가 있음)에서는 0 이다. M6 실제값에는 넣지 않아도 되고 서버도 검사하지 않는다(Unreal 은 측정 끝까지 실리지 않은 차로 셀 수 있지만 지금은 받지 않는다). 구역 폐쇄를 끝까지 두면 무대응은 갇힌 차를 못 싣고 일찍 끝나서 `load_time_s` 가 대응안보다 짧게 나온다. 그래서 카드에서 단축 시간만 보면 무대응이 나아 보일 수 있어 이 숫자를 같이 보인다(시연 이벤트 B1 끝까지, 계산: 무대응 924대, 중간 46대). 추천도 늦는 배 다음으로 이 숫자를 본다.
 
 단축 시간은 `NONE` 의 `load_time_s` 에서 그 단계의 `load_time_s` 를 뺀 값으로 Unreal 이 계산한다(명세의 제안과 같다).
 
@@ -156,6 +159,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | 대응안 비교 | 카드 제목 | `jobs[].level` (무대응, 덜 바꿈, 중간, 많이 바꿈) |
 | 대응안 비교 | 단축 시간, 재배치 차량, AMR 작업 시간 | `summary` 의 `load_time_s`(차이), `moved`, `amr_work_s` |
 | 대응안 비교 | 선박별 정시, 지연 | `summary.ships[]` |
+| 대응안 비교 | 못 싣는 차 | `summary.not_loaded` (`0` 은 없음, 칸이 없거나 `null` 이면 계산하지 않음) |
 | 대응안 비교 | 로봇 배분 | `jobs[].robots` (`B 주차 8 전용 6`, 없으면 `기본`) |
 | 대응안 비교 | 추천 표시와 이유 | `recommendation` |
 | 재배치 미리 보기 | 3D 이동 경로, 차량 목록 | `moves`, `assignments` |
@@ -187,5 +191,5 @@ Unreal 시뮬레이션의 주차 규칙이다. 지키지 않은 항목은 Unreal
 | 이벤트 종류 | `PRODUCTION_DELAY`, `QUALITY_HOLD`, `SHIP_DELAY`, `ROBOT_DOWN` | `ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY` | 명세에 세 종류를 넣자고 제안 |
 | 이벤트 대상 | `target` 글자 하나와 `amount` 수 하나 | AMR 고장은 `targets` 목록, 출고 지연은 `count` 와 `delay_s` 를 더 쓴다 | 명세에 제안 |
 | 운항 계획, 사용 불가 칸, 칸 구조 판 | 없음 | `yard.ships`, `yard.closed_slots`, `yard.layout` | 명세에 넣을 것 (확정) |
-| 요약 숫자 | 6.4 의 여덟 가지 | `ships`, `amr_work_s`, `amr_distance_m` 을 더 쓴다 | 명세에 제안 |
+| 요약 숫자 | 6.4 의 여덟 가지 | `ships`, `amr_work_s`, `amr_distance_m`, `not_loaded`(M4 와 M5 에만) 를 더 쓴다 | 명세에 제안 |
 | 로봇 배분 | 없음 | 단계 결과의 `robots` (선택). M4 와 M5 의 `jobs[]` 에만 있고 M6 에는 없다 | 명세에 제안 |
