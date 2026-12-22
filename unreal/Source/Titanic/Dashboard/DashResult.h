@@ -1,5 +1,5 @@
 // 고른 대응안을 시뮬레이션에 적용하고 이어서 돌리며 실제값을 잰다. 다 재면 서버에 보내고(M6, docs/dashboard/api.md)
-// 결과 요약 화면을 보인다 (docs/dashboard/screens/4_summary.png).
+// 결과 요약 화면을 보인다 (docs/dashboard/screens/5_summary.png).
 #pragma once
 
 #include "CoreMinimal.h"
@@ -17,7 +17,7 @@ struct FDashRun
 	bool bDone = false;                                    // 다 쟀다
 	bool bPartial = false;                                 // 끝까지 돌리기 전에 멈추고 쟀다 (Titanic.Dashboard finish)
 	int32 Level = INDEX_NONE;
-	FDashOrder Order;                                      // 적용한 응답. 무대응과 예측값 열
+	FDashOrder Order;                                      // 적용한 응답. 미대응과 예측값 열
 	double T0 = 0.0, TEnd = 0.0;
 	int32 Stamp = 0;                                       // 공장 기록 번호. 처음으로 돌아가면 바뀌고 측정을 버린다
 	int32 Ship = INDEX_NONE;                               // 잰 배 (운항 계획 번호). T0 뒤 첫 출항

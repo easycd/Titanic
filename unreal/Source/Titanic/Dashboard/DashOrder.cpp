@@ -599,7 +599,7 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 	const int32 Capacity = First >= 0 ? Sailing.Ships()[static_cast<size_t>(First)].Capacity : 0;
 	const int32 Aboard = FirstIndex >= 0 ? Flow.NumAboardShip(FirstIndex, T) : 0;
 	double BaseLoad = FMath::Max(3600.0, FMath::Max(0, Capacity - Aboard) * OrderLoadS / Pairs);
-	double Extra = 0.0;                                    // 이벤트 때문에 늘어나는 선적 시간 (무대응)
+	double Extra = 0.0;                                    // 이벤트 때문에 늘어나는 선적 시간 (미대응)
 	const int32 Affected = Parked.Num() + Incoming.Num();
 	if (Event.Kind == EDashEvent::ZoneClosed)
 	{
@@ -708,7 +708,7 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 		// 주차 조를 줄여 선적 조를 늘리면 늘어난 시간의 대부분을 되찾는다 (고장 58분 지연이 정시로, 지연 31분 지연이 정시로 줄었다)
 		const double Relief = Event.Kind != EDashEvent::ZoneClosed && !Job.Robots.IsEmpty() ? 0.2 : 1.0;
 		S.LoadTimeS = FMath::RoundToDouble(BaseLoad + Extra * Relief * (1.0 - Cover) - Bonus + (Job.Robots.IsEmpty() ? S.Moved * OrderMoveS / Pairs * 0.15 : 0.0));
-		// 옮겨 세움과 순서 위반은 지금부터 늘어날 수 (실제값도 적용한 때부터 잰다)
+		// 재이동과 순서 위반은 지금부터 늘어날 수 (실제값도 적용한 때부터 잰다)
 		S.Relocations = FMath::Max(0, FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.8) - (L == 3 ? (Pick[3].Num() - Pick[2].Num()) / 2 : 0));
 		S.OutOfOrder = FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.02);
 		S.Blocked = 0;
