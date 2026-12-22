@@ -1,4 +1,4 @@
-// 이벤트 입력 창 (docs/dashboard/screens/2_event_input.png) 과 대응안 비교·재배치 미리 보기 (3_compare_preview.png)
+// 이벤트 입력 창 (docs/dashboard/screens/3_event_input.png) 과 대응안 비교·재배치 미리 보기 (4_compare.png)
 #pragma once
 
 #include "CoreMinimal.h"

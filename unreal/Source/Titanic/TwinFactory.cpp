@@ -304,6 +304,10 @@ void ATwinFactory::BeginPlay()
 	{
 		Digital.Reset();
 	}
+	if (GetDefault<UTwinDashboardSettings>()->bSimulation)
+	{
+		SetSimulation(true);
+	}
 	UE_LOG(LogTitanic, Log, TEXT("공장 준비 완료: 묶음 %d개, 슬롯 %d개"), Units.Num(), Views.Num());
 }
 
@@ -1769,6 +1773,19 @@ bool ATwinFactory::DelaySource(int32 Source, int32 Count, double DelayS, double 
 	Delay.DelayS = DelayS;
 	UE_LOG(LogTitanic, Display, TEXT("출고 지연: %s 의 다음 %d대가 %.0f 초 늦게 나옵니다."), UTF8_TO_TCHAR(Flow.Source(Source).Id.c_str()), Count, DelayS);
 	return true;
+}
+
+bool ATwinFactory::HasSourceDelay(int32 Source) const
+{
+	return (SourceDelays.IsValidIndex(Source) && SourceDelays[Source].Next < SourceDelays[Source].To)
+		|| Ops.ContainsByPredicate([Source](const FOps& Op) { return Op.Kind == 4 && Op.Ship == Source; });
+}
+
+bool ATwinFactory::IsDelayed(int64 Sequence) const
+{
+	const int32 Source = Sequence > 0 ? static_cast<int32>(Sequence / SourceStride) : 0;
+	const int64 Nth = Sequence % SourceStride;
+	return Source > 0 && SourceDelays.IsValidIndex(Source) && Nth >= SourceDelays[Source].From && Nth < SourceDelays[Source].To;
 }
 
 int32 ATwinFactory::QueueRelocations(const std::vector<Twin::FYardRelocation>& List)

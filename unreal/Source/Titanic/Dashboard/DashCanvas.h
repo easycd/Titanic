@@ -3,6 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "Fonts/SlateFontInfo.h"
+#include "Rendering/DrawElements.h"
 #include "Widgets/SLeafWidget.h"
 
 class FSlateWindowElementList;
@@ -13,7 +14,11 @@ struct FDashPainter
 	const FGeometry& Geometry;
 	FSlateWindowElementList& Out;
 	int32 Layer = 0;
+	FSlateRect Clip;                                       // 화면에 보이는 자리 (절대 좌표)
+	ESlateDrawEffect Effect = ESlateDrawEffect::None;      // 쓸 수 없는 위젯이면 흐리게
 
+	// 위젯 안의 가로줄 [Y, Y + Height] 가 보이는가
+	bool SeenRow(float Y, float Height) const;
 	FVector2f Size() const { return FVector2f(Geometry.GetLocalSize()); }
 	void Box(const FVector2f& At, const FVector2f& Extent, const FLinearColor& Color, int32 Up = 0) const;
 	void Frame(const FVector2f& At, const FVector2f& Extent, const FLinearColor& Color, float Thickness = 1.0f, int32 Up = 0) const;

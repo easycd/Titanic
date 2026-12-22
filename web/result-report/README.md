@@ -15,7 +15,7 @@ Jira TTN-32, GitHub #9. 명세 `docs/specs/03-screens.md`의 **결과 보고서(
 | 입력의 모양 | `docs/specs/02-interface.md`(PR #4, e84707b)의 M5 결과 조회 응답, M6 실제값, 6.4 요약 숫자. 표기는 2절 "공통 규칙"(칸 이름은 소문자와 밑줄, 시각은 초, 단계 `NONE`·`SMALL`·`MEDIUM`·`LARGE`) |
 | 실제값의 자리 | 지우 님 안내: `GET /api/orders/{order_id}` 응답에 `actual` 칸(`level`, `summary`, 기록 전에는 `null`)이 더해진다 |
 | 재배치와 칸 배정 CSV | develop의 `docs/dashboard/api.md` "재배치 `moves[]`와 칸 배정 `assignments[]`" |
-| 화면 문구와 표 구성 | `docs/dashboard/html/f4_summary.html`(결과 요약). 그림에 남은 옛 말은 `docs/dashboard/README.md`의 "화면 문구"로 바꿨다 (미대응 → 무대응, 재이동 횟수 → 옮겨 세움, 2단계 부분 재배치 → 중간) |
+| 화면 문구와 표 구성 | `docs/dashboard/html/5_summary.html`(결과 요약, 만들 때는 `f4_summary.html`). 그림에 남은 옛 말은 `docs/dashboard/README.md`의 "화면 문구"로 바꿨다 (미대응 → 무대응, 재이동 횟수 → 옮겨 세움, 2단계 부분 재배치 → 중간) |
 | 예시 | `docs/dashboard/examples/order_result.json`, `actual.json` (develop). `docs/specs/examples/M5-order-result.json`, `M6-actual.json` (PR #4, 이 브랜치에 복사하지 않았다) |
 
 ## 띄우기
@@ -46,7 +46,7 @@ npm run serve          # 8000번부터 비어 있는 포트로. 포트를 정하
 
 ## 화면
 
-배치와 디자인은 결과 보고서 시안(`result-report-redesign.html`, 2026-12-18 받음, 저장소에 두지 않음)을 따른다. 시안의 숫자는 그림일 뿐이고, 화면의 값은 모두 받은 데이터로 계산한다. 숫자와 표의 줄은 `f4_summary.html`과 같다.
+배치와 디자인은 결과 보고서 시안(`result-report-redesign.html`, 2026-12-18 받음, 저장소에 두지 않음)을 따른다. 시안의 숫자는 그림일 뿐이고, 화면의 값은 모두 받은 데이터로 계산한다. 숫자와 표의 줄은 예전 그림 `f4_summary.html`과 같다.
 
 1. **머리**: `결과 보고서`, 부제(`중간 대응안 실행 결과와 예측값 비교`, 고른 단계에 따라 바뀐다). 오른쪽에 기준 시각(`base_s`), 선택한 대응안(`actual.level`), 추천 대응안(`recommendation.level`), 요청 ID(`order_id`)
 2. **큰 숫자** (녹색 띠)

@@ -66,19 +66,57 @@ h3,.brand{letter-spacing:1.5px;font-weight:700;color:#FFB300}
 .sl b{position:absolute;top:-6px;width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid #FFB300;margin-left:-8px}
 .ok{color:#7fd6a4} .bad{color:#ff8a87}
 .panel{background:rgba(6,8,11,.86) !important;border-left:0 !important;border-top:3px solid #FFB300 !important}
-.grid .panel{position:relative}</style></head><body>
+.grid .panel{position:relative}
+@font-face{font-family:Pretendard;src:url(Pretendard-Regular.otf);font-weight:400}
+@font-face{font-family:Pretendard;src:url(Pretendard-Medium.otf);font-weight:500}
+@font-face{font-family:Pretendard;src:url(Pretendard-SemiBold.otf);font-weight:600}
+@font-face{font-family:Pretendard;src:url(Pretendard-Bold.otf);font-weight:700}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1920px;height:1080px;background:#000 url(bg.png) center/cover no-repeat;color:#E6EBF2;font-family:P,sans-serif;font-size:14px;
+ overflow:hidden;font-feature-settings:"tnum";text-shadow:0 1px 3px rgba(0,0,0,.9);position:relative}
+body:before{content:"";position:absolute;inset:0;background:
+ linear-gradient(90deg,rgba(0,0,0,.84),rgba(0,0,0,0) 36%,rgba(0,0,0,0) 74%,rgba(0,0,0,.72)),
+ linear-gradient(180deg,rgba(0,0,0,.62),rgba(0,0,0,0) 13%,rgba(0,0,0,0) 66%,rgba(0,0,0,.86))}
+.abs{position:absolute;z-index:2}
+.mut{color:#B9C0CA}
+.h{font-size:14px;font-weight:600;color:#fff}
+.hr{border-top:1px solid rgba(255,255,255,.2)}
+.top{position:absolute;z-index:2;left:0;right:0;top:0;height:52px;display:flex;align-items:center;gap:18px;padding:0 20px;border-bottom:1px solid rgba(255,255,255,.22)}
+.bt{height:28px;padding:0 11px;border:1px solid rgba(255,255,255,.4);border-radius:2px;font-size:12.5px;display:flex;align-items:center;justify-content:center;white-space:nowrap}
+.bt.on{border-color:#FFB300;background:rgba(255,179,0,.25)}
+.grp{display:flex;gap:4px;align-items:center}
+.key{font-size:10.5px;font-weight:600;padding:1px 5px;border:1px solid rgba(255,255,255,.4);border-radius:2px;margin-left:7px;color:#cfd5dd}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
+.sw{display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
+.tag{position:absolute;z-index:2;transform:translate(-50%,-100%);font-size:13.5px;font-weight:600;padding:2px 4px;border-bottom:2px solid #FFB300;white-space:nowrap}
+.tag:after{content:"";position:absolute;left:50%;top:100%;width:2px;height:26px;background:#FFB300;margin-top:2px}
+.tag.red{border-color:#EF5350;color:#ffd0ce}.tag.red:after{background:#EF5350}
+.kv{display:flex;justify-content:space-between;padding:7px 0;font-size:13px}
+.bar{height:8px;background:rgba(255,255,255,.2)}
+
+body{font-family:Pretendard,sans-serif}
+.panel{border:0 !important;box-shadow:none !important}
+h3{color:#fff !important;letter-spacing:0 !important;font-size:14.5px !important;font-weight:600 !important}
+.top{background:none !important;position:relative !important}
+</style></head><body>
 
 <div class="top">
-  <div class="brand" style="font-size:15.5px">야적장 주차 최적화 시뮬레이션</div>
-  <div class="pill" style="font-size:12.5px">시나리오 <b>SC-03 복합 이벤트</b></div>
-  <div class="clock" style="font-size:19px">D+1 14:32:10</div>
-  <div class="ctrl"><span>⏮</span><span class="on">❚❚</span><span>⏭</span></div>
-  <div class="ctrl speed"><span>1×</span><span>4×</span><span class="on">16×</span><span>60×</span></div>
-  <div class="scrub"><div class="bar"></div><div class="fill" style="width:53%"></div><div class="mk" style="left:17%;background:#EF5350"></div><div class="mk" style="left:41%;background:#DB7A26"></div><div class="mk" style="left:44%;background:#EF5350"></div><div class="mk" style="left:52%;background:#FFD54A"></div>
-    <div style="position:absolute;left:53%;top:7px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:#fff;border:3px solid #4F8EF7"></div><div class="tk" style="left:0.0%">06:00</div><div class="tk" style="left:12.5%">08:00</div><div class="tk" style="left:25.0%">10:00</div><div class="tk" style="left:37.5%">12:00</div><div class="tk" style="left:50.0%">14:00</div><div class="tk" style="left:62.5%">16:00</div><div class="tk" style="left:75.0%">18:00</div><div class="tk" style="left:87.5%">20:00</div><div class="tk" style="left:100.0%">22:00</div></div>
-  <div style="display:flex;gap:4px;align-items:center"><span class="mut" style="font-size:12px;margin-right:2px">카메라</span><span class="pill" style="padding:4px 9px;font-size:12px">공장 내부</span><span class="pill" style="padding:4px 9px;font-size:12px">완성차 출구</span><span class="pill" style="padding:4px 9px;font-size:12px;background:rgba(255,179,0,.25);border-color:#4F8EF7">야적장</span><span class="pill" style="padding:4px 9px;font-size:12px">선적부두</span></div>
-  <div class="pill" style="padding:4px 9px;font-size:12px">디지털 보기</div>
-  <div class="pill" style="padding:4px 9px;font-size:12px">지도 닫기<span class='key'>M</span></div>
+ <div style="font-size:15.5px;font-weight:700;color:#fff">야적장 주차 최적화 시뮬레이션</div>
+ <div class="mut" style="font-size:12.5px">SC-03 복합 이벤트</div>
+ <div style="font-size:19px;font-weight:700;margin-left:6px">D+1 14:32:10</div>
+ <div class="grp">
+  <span class="bt" style="width:32px;padding:0"><i style="width:2px;height:10px;background:#fff"></i><i style="border:5px solid transparent;border-right:7px solid #fff;margin-left:-3px"></i></span>
+  <span class="bt" style="width:32px;padding:0;gap:4px"><i style="width:3px;height:11px;background:#fff"></i><i style="width:3px;height:11px;background:#fff"></i></span>
+  <span class="bt" style="width:32px;padding:0"><i style="border:5px solid transparent;border-left:7px solid #fff;margin-right:-3px"></i><i style="width:2px;height:10px;background:#fff"></i></span>
+ </div>
+ <div class="grp"><span class="bt">1×</span><span class="bt">4×</span><span class="bt on">16×</span><span class="bt">60×</span></div>
+ <div style="flex:1;position:relative;height:30px">
+  <div style="position:absolute;left:0;right:0;top:11px;height:3px;background:rgba(255,255,255,.28)"></div>
+  <div style="position:absolute;left:0;width:53%;top:11px;height:3px;background:#FFB300"></div><i style="position:absolute;top:4px;left:17%;width:2px;height:16px;background:#EF5350"></i><i style="position:absolute;top:4px;left:41%;width:2px;height:16px;background:#DB7A26"></i><i style="position:absolute;top:4px;left:44%;width:2px;height:16px;background:#EF5350"></i>
+  <div style="position:absolute;left:53%;top:6px;width:13px;height:13px;margin-left:-6px;border-radius:50%;background:#fff"></div><span style="position:absolute;top:22px;left:0.0%;transform:translateX(-50%);font-size:10px;color:#9aa3af">06:00</span><span style="position:absolute;top:22px;left:12.5%;transform:translateX(-50%);font-size:10px;color:#9aa3af">08:00</span><span style="position:absolute;top:22px;left:25.0%;transform:translateX(-50%);font-size:10px;color:#9aa3af">10:00</span><span style="position:absolute;top:22px;left:37.5%;transform:translateX(-50%);font-size:10px;color:#9aa3af">12:00</span><span style="position:absolute;top:22px;left:50.0%;transform:translateX(-50%);font-size:10px;color:#9aa3af">14:00</span><span style="position:absolute;top:22px;left:62.5%;transform:translateX(-50%);font-size:10px;color:#9aa3af">16:00</span><span style="position:absolute;top:22px;left:75.0%;transform:translateX(-50%);font-size:10px;color:#9aa3af">18:00</span><span style="position:absolute;top:22px;left:87.5%;transform:translateX(-50%);font-size:10px;color:#9aa3af">20:00</span><span style="position:absolute;top:22px;left:100.0%;transform:translateX(-50%);font-size:10px;color:#9aa3af">22:00</span>
+ </div>
+ <div class="grp"><span class="mut" style="font-size:12px;margin-right:4px">카메라</span><span class="bt">공장 내부</span><span class="bt">완성차 출구</span><span class="bt on">야적장</span><span class="bt">선적부두</span></div>
+ <span class="bt">디지털 전환</span><span class="bt">지도 닫기<span class="key">M</span></span>
 </div><div class="grid">
  <div class="panel">
   <div class="ph"><h3>구역 선택</h3><span class="meta">18구역</span></div>
@@ -117,15 +155,15 @@ h3,.brand{letter-spacing:1.5px;font-weight:700;color:#FFB300}
   </div>
  </div>
  <div class="panel">
-  <div class="ph"><h3><span class="num">1</span>B3 구역 주차면 <span class="mut" style="font-weight:500;font-size:13px"></span></h3>
+  <div class="ph"><h3>B3 구역 주차면 <span class="mut" style="font-weight:500;font-size:13px"></span></h3>
    <div style="display:flex;gap:6px;align-items:center">
-    <span class="pill" style="width:220px;color:#6e7b8f">🔍 VIN 뒷번호 검색</span>
-    <span class="pill" style="background:rgba(255,179,0,.25);border-color:#4F8EF7">뒷 4자리</span><span class="pill">뒷 6자리</span></div></div>
+    <span class="pill" style="width:220px;color:#6e7b8f">VIN 뒷번호 검색</span>
+    <span class="pill">뒷 6자리</span></div></div>
   <div style="display:flex;gap:6px;margin-bottom:12px;font-size:12.5px;align-items:center">
    <span class="mut" style="margin-right:4px">수출국</span>
-   <span class="pill" style="padding:4px 10px"><span class="sw" style="background:#4F8EF7"></span>미국 ✓</span>
-   <span class="pill" style="padding:4px 10px"><span class="sw" style="background:#22A77A"></span>유럽 ✓</span>
-   <span class="pill" style="padding:4px 10px"><span class="sw" style="background:#DB7A26"></span>중동 ✓</span>
+   <span class="pill" style="padding:4px 10px"><span class="sw" style="background:#4F8EF7"></span>미국</span>
+   <span class="pill" style="padding:4px 10px"><span class="sw" style="background:#22A77A"></span>유럽</span>
+   <span class="pill" style="padding:4px 10px"><span class="sw" style="background:#DB7A26"></span>중동</span>
    <span class="mut" style="margin:0 4px 0 14px">표시</span>
    <span class="pill" style="padding:4px 10px;background:rgba(255,179,0,.25);border-color:#4F8EF7">재배치 차량</span>
    <span class="pill" style="padding:4px 10px">차종</span><span class="pill" style="padding:4px 10px">선적 순서</span>
@@ -1274,12 +1312,12 @@ h3,.brand{letter-spacing:1.5px;font-weight:700;color:#FFB300}
     <span><span class="sw" style="border:1.5px dashed #DB7A26;background:#2a1d10"></span>지연 차량 배정</span>
     <span><span class="sw" style="border:1px solid #263241"></span>빈칸</span>
     <span><span class="dot" style="background:#FFD54A"></span>R 재배치 차량</span>
-    <span class="mut" style="margin-left:auto">VIN 뒷 4자리</span></div>
+    </div>
   </div>
  </div>
  <div style="display:flex;flex-direction:column;gap:12px">
   <div class="panel">
-   <div class="ph"><h3>선택한 차량</h3><span class="btn ghost" style="padding:4px 10px;font-size:12px">3D에서 보기</span></div>
+   <div class="ph"><h3>선택한 차량</h3><span class="btn ghost" style="padding:4px 10px;font-size:12px">이동</span></div>
    <div style="display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid #1e2733;font-size:13px"><span class="mut">VIN</span><span>KMTGV9EA7TU<b style='color:#FFD54A'>004821</b></span></div><div style="display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid #1e2733;font-size:13px"><span class="mut">차종</span><span>GV90 · EV 공장</span></div><div style="display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid #1e2733;font-size:13px"><span class="mut">수출국</span><span><span class="sw" style="background:#4F8EF7"></span>미국 US</span></div><div style="display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid #1e2733;font-size:13px"><span class="mut">선적 배</span><span>S1</span></div><div style="display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid #1e2733;font-size:13px"><span class="mut">주차 위치</span><span>B3-117-5</span></div><div style="display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid #1e2733;font-size:13px"><span class="mut">출차 시 앞 차량</span><span>3대</span></div>
    <div style="margin-top:12px" class="ph"><h3 style="font-size:13.5px">이력</h3></div>
    <div style="display:flex;gap:10px;position:relative;padding-bottom:10px">
@@ -1305,11 +1343,7 @@ h3,.brand{letter-spacing:1.5px;font-weight:700;color:#FFB300}
 <div style="font-size:12.5px;color:#b8c2d0">B3-117-5 주차</div></div></div>
   </div>
   <div class="panel" style="flex:1">
-   <div class="ph"><h3><span class="num">2</span>B3 구역 AMR</h3><span class="meta">3대</span></div>
-   <div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #1e2733;font-size:12.5px"><span class="dot" style="background:#9B7BF0"></span><b style="width:66px">AMR-B08</b><span style="flex:1;color:#b8c2d0">재배치 A4-012-3 → B3-117-5</span><span>59%</span></div><div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #1e2733;font-size:12.5px"><span class="dot" style="background:#EF5350"></span><b style="width:66px">AMR-B17</b><span style="flex:1;color:#b8c2d0">통로 9 정지</span><span>12%</span></div><div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #1e2733;font-size:12.5px"><span class="dot" style="background:#9B7BF0"></span><b style="width:66px">AMR-B03</b><span style="flex:1;color:#b8c2d0">복귀 중</span><span>78%</span></div>
-   <div style="margin-top:10px;background:#2a1416;border:1px solid #5a2a2e;border-radius:8px;padding:10px 12px;font-size:12.5px;color:#ffb3b1">
-    통로 9 서쪽 차단 · 열 108~116 동쪽 진입</div>
-   <div class="ph" style="margin-top:18px"><h3>재배치 목록</h3><span class="meta">완료 66 · 남음 21</span></div>
+   <div class="ph"><h3>재배치 목록</h3><span class="meta">완료 66 · 남음 21</span></div>
    <div style="display:flex;gap:8px;padding:7px 0;border-top:1px solid #1e2733;font-size:12.5px"><b style="width:44px">4821</b><span class="sw" style="background:#4F8EF7;margin-top:3px"></span><span style="flex:1;color:#b8c2d0">A4-012-3 → B3-117-5</span><span class="mut">완료</span></div><div style="display:flex;gap:8px;padding:7px 0;border-top:1px solid #1e2733;font-size:12.5px"><b style="width:44px">1133</b><span class="sw" style="background:#22A77A;margin-top:3px"></span><span style="flex:1;color:#b8c2d0">A4-012-4 → B3-117-6</span><span class="mut">완료</span></div><div style="display:flex;gap:8px;padding:7px 0;border-top:1px solid #1e2733;font-size:12.5px"><b style="width:44px">2299</b><span class="sw" style="background:#4F8EF7;margin-top:3px"></span><span style="flex:1;color:#b8c2d0">A4-013-1 → B3-118-6</span><span class="mut">완료</span></div><div style="display:flex;gap:8px;padding:7px 0;border-top:1px solid #1e2733;font-size:12.5px"><b style="width:44px">0728</b><span class="sw" style="background:#4F8EF7;margin-top:3px"></span><span style="flex:1;color:#b8c2d0">A4-013-2 → B3-119-7</span><span class="mut">완료</span></div><div style="display:flex;gap:8px;padding:7px 0;border-top:1px solid #1e2733;font-size:12.5px"><b style="width:44px">5530</b><span class="sw" style="background:#DB7A26;margin-top:3px"></span><span style="flex:1;color:#b8c2d0">A4-014-1 → B3-120-7</span><span class="mut">이동 중</span></div><div style="display:flex;gap:8px;padding:7px 0;border-top:1px solid #1e2733;font-size:12.5px"><b style="width:44px">9042</b><span class="sw" style="background:#4F8EF7;margin-top:3px"></span><span style="flex:1;color:#b8c2d0">A4-014-2 → B3-123-6</span><span class="mut">대기</span></div><div style="display:flex;gap:8px;padding:7px 0;border-top:1px solid #1e2733;font-size:12.5px"><b style="width:44px">3317</b><span class="sw" style="background:#22A77A;margin-top:3px"></span><span style="flex:1;color:#b8c2d0">A4-015-1 → B3-124-5</span><span class="mut">대기</span></div>
   </div>
  </div>

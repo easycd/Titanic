@@ -74,12 +74,27 @@ public:
 		const float ToLocal = Geometry.Scale > 0.0f ? 1.0f / Geometry.Scale : 1.0f;      // 화면 픽셀을 위젯 단위로
 		const float Pad = 4.0f, Bar = 4.0f, Space = 8.0f;
 		const auto Box = [&](const FVector2f& At, const FVector2f& Size) { return Geometry.ToPaintGeometry(Size, FSlateLayoutTransform(At)); };
-		for (const FTwinDrawnLabel& Label : Owner->GetDrawnLabels())
+		const STwinDashboard* Panels = Owner->GetDashboard();
+		if (Panels && Panels->GetMode() != EDashMode::Play)
+		{
+			return Layer;                                  // 비교, 입력, 요약, 지도 화면의 글과 겹친다
+		}
+		const FVector2f View(Geometry.GetLocalSize());
+		const bool bPanels = Panels && !Panels->ArePanelsHidden();
+		TArray<FSlateRect> Placed;
+		for (const FTwinDrawnLabel& Label : Owner->GetDrawnLabels())       // 가까운 것부터. 겹치는 먼 것은 그리지 않는다
 		{
 			const FVector2f VinSize(Measure->Measure(Label.Vin, Font));
 			const FVector2f RegionSize(Measure->Measure(Label.Region, Font));
 			const FVector2f Size(Bar + Pad + VinSize.X + Space + RegionSize.X + Pad, FMath::Max(VinSize.Y, RegionSize.Y) + Pad);
 			const FVector2f At(FMath::RoundToFloat(Label.Screen.X * ToLocal - Size.X * 0.5f), FMath::RoundToFloat(Label.Screen.Y * ToLocal - Size.Y));
+			const FSlateRect Rect(At.X - 2.0f, At.Y - 2.0f, At.X + Size.X + 2.0f, At.Y + Size.Y + 2.0f);
+			if (Rect.Top < 54.0f || (bPanels && (Rect.Left < 480.0f || Rect.Right > View.X - 428.0f || Rect.Bottom > View.Y - 222.0f))
+				|| Placed.ContainsByPredicate([&Rect](const FSlateRect& Other) { return FSlateRect::DoRectanglesIntersect(Rect, Other); }))
+			{
+				continue;
+			}
+			Placed.Add(Rect);
 			const FLinearColor Tint = HudRegionColor(Label.Region);
 			const float A = Label.Alpha;
 			FSlateDrawElement::MakeBox(Out, Layer, Box(At, Size), White, ESlateDrawEffect::None, FLinearColor(0.02f, 0.03f, 0.05f, 0.8f * A));
@@ -154,7 +169,7 @@ void ATwinHUD::DrawHUD()
 	Player->GetPlayerViewPoint(Eye, Rotation);
 	Factory->CollectLabels(Eye, LabelRange * 100.0f, MaxLabels, Labels);
 	// 화면 위치만 구해 둔다. 글자는 화면 버튼과 같은 글꼴로 STwinLabels 가 그린다 (한글이 나오는 글꼴이 그쪽에 있다).
-	for (int32 I = Labels.Num() - 1; I >= 0; --I)            // 먼 것부터 넣어서 가까운 표시가 위에 온다
+	for (int32 I = 0; I < Labels.Num(); ++I)               // 가까운 것부터
 	{
 		const FVector Screen = Canvas->Project(Labels[I].World);
 		if (Screen.Z <= 0.0 || Screen.X < -200.0 || Screen.Y < -50.0 || Screen.X > Canvas->SizeX + 200.0 || Screen.Y > Canvas->SizeY + 50.0)

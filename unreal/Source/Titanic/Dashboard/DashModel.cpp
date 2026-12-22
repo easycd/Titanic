@@ -219,6 +219,57 @@ void FDashModel::BuildMap(const ATwinFactory& Factory)
 		S.Bays.Add(V2(Flow.Bay(B).X, Flow.Bay(B).Y));
 		S.MapBounds += S.Bays.Last();
 	}
+	// 지도 배경: 인계 구역, 부두로 가는 길, 해안선
+	const Twin::JValue& Yard = Factory.GetLayout()["yard"];
+	const auto Line = [](const Twin::JValue& J)
+	{
+		TArray<FVector2f> Out;
+		for (size_t I = 0; I < J.Size(); ++I)
+		{
+			Out.Add(V2(J[I][size_t{0}].AsNum(), J[I][1].AsNum()));
+		}
+		return Out;
+	};
+	const auto Middle = [](const TArray<FVector2f>& Points)
+	{
+		FVector2f Sum = FVector2f::ZeroVector;
+		for (const FVector2f& P : Points)
+		{
+			Sum += P;
+		}
+		return Sum / FMath::Max(Points.Num(), 1);
+	};
+	S.Hubs.Reset();
+	const Twin::JValue& Hubs = Yard["flow"]["hubs"];
+	for (size_t I = 0; I < Hubs.Size(); ++I)
+	{
+		S.Hubs.Add(Middle(Line(Hubs[I]["bays"])));
+	}
+	S.Links.Reset();
+	for (const char* Kind : {"links", "ships"})
+	{
+		const Twin::JValue& Roads = Yard["flow"]["load"][Kind];
+		for (size_t I = 0; I < Roads.Size(); ++I)
+		{
+			S.Links.Add(Line(Roads[I]["line"]));
+		}
+	}
+	S.Coast.Reset();
+	const Twin::JValue& Lots = Yard["zones"];
+	for (size_t I = 0; I < Lots.Size(); ++I)
+	{
+		if (Lots[I]["id"].AsStr() == "C")
+		{
+			FBox2f Lot(ForceInit);
+			for (const FVector2f& P : Line(Lots[I]["polygon"]))
+			{
+				Lot += P;
+			}
+			S.Coast.Add(FVector2f(Lot.Min.X - 1000.0f, Lot.Min.Y));
+			S.Coast.Add(FVector2f(Lot.Max.X, Lot.Min.Y));
+		}
+	}
+	S.Coast.Append(Line(Yard["quay"]["line"]));
 }
 
 void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
@@ -343,12 +394,7 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 		}
 	}
 
-	// 다음 출항
 	const Twin::FSailingPlan& Sailing = Factory.GetSailingPlan();
-	const int32 Next = Sailing.Next(S.T);
-	S.NextShip = Next >= 0 ? Dash::Utf8(Sailing.Ships()[static_cast<size_t>(Next)].Ship) : FString();
-	S.NextDeparture = Next >= 0 ? Sailing.Ships()[static_cast<size_t>(Next)].Departure : -1.0;
-
 	S.TimelineStart = Factory.StartTime;
 	S.TimelineEnd = FMath::Max(Sailing.IsEmpty() ? S.TimelineStart + 48.0 * 3600.0 : Sailing.End() + 2.0 * 3600.0, S.T + 600.0);
 
@@ -360,34 +406,20 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 		Ship.Aboard = Index >= 0 ? Flow.NumAboardShip(Index, S.T) : 0;
 		const int32 Plan = Sailing.Find(TCHAR_TO_UTF8(*Ship.Id));
 		Ship.Capacity = Plan >= 0 ? Sailing.Ships()[static_cast<size_t>(Plan)].Capacity : 0;
-	}
-
-	S.Rehandles = Flow.NumRehandles();
-	S.OutOfOrder = Flow.NumOutOfOrder();
-	// 선적 소요: 선적을 시작한 마지막 배의 선적 시작(출항 LoadLeadHours 전)부터 마지막 차를 실은 때까지
-	S.LoadTimeS = -1.0;
-	for (int32 I = static_cast<int32>(Sailing.Ships().size()) - 1; I >= 0; --I)
-	{
-		int32 Queued = 0, Loaded = 0;
-		double Last = -1.0;
-		Factory.ShipProgress(I, Queued, Loaded, Last);
-		if (Loaded > 0 && Last <= S.T)
+		Ship.Departure = Plan >= 0 ? Sailing.Ships()[static_cast<size_t>(Plan)].Departure : -1.0;
+		Ship.Left = 0;
+		if (Plan >= 0 && Ship.Departure <= S.T)
 		{
-			const double Start = Factory.ShipLoadStart(I);
-			S.LoadTimeS = FMath::Max(0.0, Last - Start);
-			break;
+			int32 Queued = 0, Loaded = 0;
+			double Last = 0.0;
+			Factory.ShipProgress(Plan, Queued, Loaded, Last);
+			Ship.Left = Queued - Loaded;
 		}
-	}
-	S.DistanceM = 0.0;
-	if (Flow.IsReady())
-	{
-		Twin::FYardTotals Totals;
-		Flow.Totals(Factory.StartTime, S.T, Totals);
-		S.DistanceM = Totals.RobotDistanceM;
 	}
 
 	ReadRobots(Factory);
 	ReadVehicle(Factory, Pawn);
+	ReadMoves(Factory);
 	ReadView(Factory);
 
 	// 카메라 위치와 보고 있는 구역 (시선이 바닥에 닿는 곳)
@@ -406,7 +438,7 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 		}
 	}
 
-	// 3D 꼬리표: 운반선, 보고 있는 구역, 이상 AMR
+	// 3D 꼬리표: 운반선, 보고 있는 구역, 사용 불가 구역
 	S.Tags.Reset();
 	for (const FDashShip& Ship : S.Ships)
 	{
@@ -415,22 +447,22 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 		Tag.Text = Ship.Capacity > 0 ? FString::Printf(TEXT("%s · %s / %s"), *Ship.Id, *Dash::Num(Ship.Aboard), *Dash::Num(Ship.Capacity))
 			: FString::Printf(TEXT("%s · %s"), *Ship.Id, *Dash::Num(Ship.Aboard));
 	}
-	if (S.Zones.IsValidIndex(S.FocusZone))
+	if (S.Zones.IsValidIndex(S.FocusZone) && !S.Zones[S.FocusZone].bClosed)
 	{
 		const FDashZone& Zone = S.Zones[S.FocusZone];
 		FDashTag& Tag = S.Tags.AddDefaulted_GetRef();
 		Tag.World = FVector(Zone.Center.X, Zone.Center.Y, Zone.Z + 6.0);
-		Tag.Text = FString::Printf(TEXT("%s · %d%%"), *Zone.Id, FMath::RoundToInt32(100.0 * Zone.Parked / FMath::Max(Zone.Slots, 1)));
-		Tag.Style = EDashTag::Mark;
+		const bool bMoving = S.Robots.ContainsByPredicate([&S](const FDashRobot& R) { return R.Zone == S.FocusZone && R.Job.StartsWith(TEXT("재배치")); });
+		Tag.Text = FString::Printf(TEXT("%s · %d%%%s"), *Zone.Id, FMath::RoundToInt32(100.0 * Zone.Parked / FMath::Max(Zone.Slots, 1)), bMoving ? TEXT(" · 재배치 중") : TEXT(""));
 	}
-	for (const FDashRobot& Robot : S.Robots)
+	for (const FDashZone& Zone : S.Zones)
 	{
-		if (Robot.State == EDashRobot::Fault)
+		if (Zone.bClosed)
 		{
 			FDashTag& Tag = S.Tags.AddDefaulted_GetRef();
-			Tag.World = FVector(Robot.Pos.X, Robot.Pos.Y, Robot.Z + 3.0);
-			Tag.Text = FString::Printf(TEXT("%s %s · 배터리 %d%%"), *Robot.Id, *Robot.Job, FMath::RoundToInt32(Robot.Battery));
-			Tag.Style = EDashTag::Alert;
+			Tag.World = FVector(Zone.Center.X, Zone.Center.Y, Zone.Z + 6.0);
+			Tag.Text = Zone.Id + TEXT(" 사용 불가");
+			Tag.bAlert = true;
 		}
 	}
 }
@@ -441,21 +473,19 @@ void FDashModel::ReadRobots(const ATwinFactory& Factory)
 	const Twin::FYardFlow& Flow = Factory.GetYardFlow();
 	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
 	S.Robots.Reset();
-	FMemory::Memzero(S.RobotCount);
-	S.HubCounts.Reset();
 	if (!Flow.IsReady())
 	{
 		return;
 	}
 	const auto SlotId = [&Log](int Slot) { return Slot >= 0 && Slot < static_cast<int>(Log.Slots().size()) ? Log.Slots()[static_cast<size_t>(Slot)].Id : std::string(); };
-	TMap<FString, int32> PerHub;
+	const double LastT = RobotsRead;
+	RobotsRead = S.T;
 	std::vector<std::pair<double, double>> Spans;
 	for (int32 P = 0; P < Flow.NumPairs(); ++P)
 	{
 		FDashRobot& R = S.Robots.AddDefaulted_GetRef();
 		R.Id = TEXT("AMR-") + Dash::Utf8(Flow.PairName(P));
 		R.Hub = Dash::Utf8(Flow.PairHubId(P));
-		++PerHub.FindOrAdd(R.Hub);
 		Twin::FPairWork Work;
 		Flow.PairWork(P, S.T, Work);
 		R.Pos = V2(Work.X, Work.Y);
@@ -481,7 +511,7 @@ void FDashModel::ReadRobots(const ATwinFactory& Factory)
 			const int Target = Work.Slot >= 0 ? Work.Slot : Work.From;
 			if (Work.Phase == 2)
 			{
-				R.Place = Target >= 0 ? ColumnOf(SlotId(Target)) : R.Hub + TEXT(" 대기소");
+				R.Place = Work.Kind == Twin::EPairWork::Load ? FString(TEXT("선적 도로")) : Target >= 0 ? ColumnOf(SlotId(Target)) : R.Hub + TEXT(" 대기소");
 				R.Job = TEXT("복귀");
 			}
 			else if (Work.Kind == Twin::EPairWork::Load)
@@ -491,7 +521,7 @@ void FDashModel::ReadRobots(const ATwinFactory& Factory)
 			}
 			else
 			{
-				const TCHAR* Verb = Work.Kind == Twin::EPairWork::Park ? TEXT("이송") : Work.Kind == Twin::EPairWork::Rehandle ? TEXT("옮겨 세움") : TEXT("재배치");
+				const TCHAR* Verb = Work.Kind == Twin::EPairWork::Park ? TEXT("이송") : Work.Kind == Twin::EPairWork::Rehandle ? TEXT("재이동") : TEXT("재배치");
 				R.Place = Work.Phase == 0 && Work.Kind == Twin::EPairWork::Park ? R.Hub + TEXT(" 인계 구역")
 					: ColumnOf(SlotId(Work.Phase == 0 && Work.From >= 0 ? Work.From : Work.Slot));
 				R.Job = FString::Printf(TEXT("%s → %s"), Verb, *Dash::Utf8(SlotId(Work.Slot)));
@@ -502,12 +532,22 @@ void FDashModel::ReadRobots(const ATwinFactory& Factory)
 			R.State = EDashRobot::Fault;                    // 맡은 일을 마친 뒤로 고장
 			R.Place = R.Hub + TEXT(" 대기소");
 			R.Job = TEXT("고장");
+			if (!FaultSince.Contains(R.Id))
+			{
+				// 고장이 시작된 때나, 그 뒤 하던 일을 마친 때
+				double Begin = S.T;
+				for (const FDashEvent& E : Applied)
+				{
+					Begin = E.Kind == EDashEvent::AmrFault && E.T <= S.T ? E.T : Begin;
+				}
+				FaultSince.Add(R.Id, LastT >= 0.0 && LastT <= S.T ? FMath::Max(Begin, LastT) : Begin);
+			}
+			R.Since = FaultSince[R.Id];
 		}
-		++S.RobotCount[static_cast<int32>(R.State)];
-	}
-	for (const TPair<FString, int32>& Hub : PerHub)
-	{
-		S.HubCounts.Add(FString::Printf(TEXT("%s 구역 %d"), *Hub.Key, Hub.Value));
+		else
+		{
+			FaultSince.Remove(R.Id);
+		}
 	}
 	// 이상, 작업 중, 충전 중, 대기 차례. 같으면 번호 차례
 	static const int32 Rank[] = {1, 3, 2, 0};
@@ -543,8 +583,9 @@ void FDashModel::ReadVehicle(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 			}
 		}
 	}
+	const bool bPicked = ViewZone != INDEX_NONE && ViewSlot >= 0;        // 빈칸을 골랐으면 따라가던 차를 대신 보이지 않는다
 	const Twin::FVehicleRecord* Record = Index >= 0 ? &Log.Vehicles()[static_cast<size_t>(Index)]
-		: Pawn && Pawn->IsFollowing() ? Factory.GetRecord(Pawn->GetFollowSequence()) : nullptr;
+		: !bPicked && Pawn && Pawn->IsFollowing() ? Factory.GetRecord(Pawn->GetFollowSequence()) : nullptr;
 	if (!Record)
 	{
 		HistoryVehicle = -1;
@@ -591,6 +632,57 @@ void FDashModel::ReadVehicle(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 	case Twin::EVehicleState::Parked: V.Status = TEXT("주차 완료 ") + Dash::TimeOfDay(Record->TParked); break;
 	case Twin::EVehicleState::Loading: V.Status = TEXT("선적 중"); break;
 	case Twin::EVehicleState::Loaded: V.Status = TEXT("선적 완료 ") + Dash::TimeOfDay(Record->TLoaded); break;
+	}
+	// 재배치로 옮겨 온 차
+	const FDashMoveRow* Move = Snap.Moves.FindByPredicate([&V](const FDashMoveRow& M) { return M.State == EDashMove::Done && !M.From.IsEmpty() && M.Vin == V.Vin && M.To == V.Slot; });
+	if (Move)
+	{
+		V.PrevSlot = Move->From;
+		if (Record->State == Twin::EVehicleState::Parked)
+		{
+			V.Status = TEXT("재배치 완료 ") + Dash::TimeOfDay(Record->TParked);
+		}
+	}
+}
+
+void FDashModel::ReadMoves(const ATwinFactory& Factory)
+{
+	const Twin::FVehicleLog& Log = Factory.GetVehicleLog();
+	for (FDashMoveRow& M : Snap.Moves)
+	{
+		if (M.Vehicle < 0)
+		{
+			M.Vehicle = Log.FindVehicle(TCHAR_TO_UTF8(*M.Vin));
+			M.FromSlot = M.From.IsEmpty() ? -1 : Log.FindSlot(TCHAR_TO_UTF8(*M.From));
+			M.ToSlot = Log.FindSlot(TCHAR_TO_UTF8(*M.To));
+			M.FromZone = SlotZone.IsValidIndex(M.FromSlot) ? SlotZone[M.FromSlot] : INDEX_NONE;
+			M.ToZone = SlotZone.IsValidIndex(M.ToSlot) ? SlotZone[M.ToSlot] : INDEX_NONE;
+			if (M.Vehicle >= 0)
+			{
+				M.Region = RegionIndex(Log.Vehicles()[static_cast<size_t>(M.Vehicle)].Region);
+			}
+		}
+		if (M.Vehicle < 0 || M.State == EDashMove::Done)
+		{
+			continue;
+		}
+		const Twin::FVehicleRecord& R = Log.Vehicles()[static_cast<size_t>(M.Vehicle)];
+		if (M.ToSlot >= 0 && (R.Slot == M.ToSlot || (R.Slot < 0 && R.LastSlot == M.ToSlot)))
+		{
+			M.State = EDashMove::Done;
+		}
+		else if (R.Slot >= 0)
+		{
+			M.State = R.Slot == M.FromSlot ? EDashMove::Waiting : EDashMove::Skipped;
+		}
+		else if (R.State == Twin::EVehicleState::InTransit)
+		{
+			M.State = EDashMove::Moving;
+		}
+		else
+		{
+			M.State = R.State == Twin::EVehicleState::Loading || R.State == Twin::EVehicleState::Loaded ? EDashMove::Skipped : EDashMove::Waiting;
+		}
 	}
 }
 
@@ -639,6 +731,14 @@ void FDashModel::ReadView(const ATwinFactory& Factory)
 			}
 		}
 	}
+	for (const FDashMoveRow& M : S.Moves)
+	{
+		FDashCell* Cell = M.State == EDashMove::Done ? View.Cells.Find(M.ToSlot) : nullptr;
+		if (Cell && Log.Slots()[static_cast<size_t>(M.ToSlot)].Vehicle == M.Vehicle)
+		{
+			Cell->bRelocated = true;
+		}
+	}
 	for (const Twin::FYardTarget& Target : Factory.GetYardFrame().Targets)
 	{
 		if (Target.Slot < 0 || Target.Slot >= SlotZone.Num() || SlotZone[Target.Slot] != ViewZone || View.Cells.Contains(Target.Slot))
@@ -652,6 +752,8 @@ void FDashModel::ReadView(const ATwinFactory& Factory)
 		{
 			Fill(Cell, *Record);
 		}
+		Cell.bDelayed = Factory.IsDelayed(Target.Sequence);
+		View.Delayed += Cell.bDelayed ? 1 : 0;
 		++View.Incoming;
 	}
 	View.Empty = View.Slots - View.Parked - View.Incoming;

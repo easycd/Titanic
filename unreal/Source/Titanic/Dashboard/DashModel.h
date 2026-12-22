@@ -54,12 +54,15 @@ struct FDashRobot
 	double Z = 0.0;
 	int32 Slot = INDEX_NONE;                               // 지금 일의 대상 칸 (없으면 INDEX_NONE)
 	int32 Zone = INDEX_NONE;                               // 그 칸의 구역
+	double Since = -1.0;                                   // 고장으로 멈춘 시각. 고장이 아니면 음수
 };
 
 struct FDashShip
 {
 	FString Id;
 	int32 Aboard = 0, Capacity = 0;
+	double Departure = -1.0;                               // 출항 계획. 없으면 음수
+	int32 Left = 0;                                        // 출항 계획이 지났는데 아직 싣지 못한 차
 	FVector Pos = FVector::ZeroVector;                     // 공장 좌표 (m)
 	TArray<FVector2f> Outline;                             // 지도에 그릴 선체 네 모서리
 };
@@ -101,6 +104,20 @@ struct FDashCell
 	EDashCell State = EDashCell::Empty;
 	FString Vin, Model, Ship;
 	int32 Region = INDEX_NONE;
+	bool bDelayed = false;                                 // 출고 지연으로 늦게 나온 차에 배정한 칸
+	bool bRelocated = false;                               // 재배치로 옮겨 온 차
+};
+
+// 적용한 대응안의 재배치 한 줄 (이미 주차한 차와 입고 예정 차)
+enum class EDashMove : uint8 { Waiting, Moving, Done, Skipped };
+
+struct FDashMoveRow
+{
+	FString Vin, From, To;                                 // From 이 비어 있으면 입고 예정 차
+	int32 Region = INDEX_NONE;
+	EDashMove State = EDashMove::Waiting;
+	int32 Vehicle = -1, FromSlot = -1, ToSlot = -1;        // 기록과 칸의 번호
+	int32 FromZone = INDEX_NONE, ToZone = INDEX_NONE;
 };
 
 // 지도 확대 화면에서 보는 구역. Zone 이 없으면 비어 있다
@@ -108,20 +125,18 @@ struct FDashZoneView
 {
 	int32 Zone = INDEX_NONE;
 	int32 FirstColumn = 0, LastColumn = 0;
-	int32 Slots = 0, Parked = 0, Incoming = 0, Empty = 0;
+	int32 Slots = 0, Parked = 0, Incoming = 0, Delayed = 0, Empty = 0;
 	int32 Region[DashRegions] = {0, 0, 0};
 	TMap<int32, FDashCell> Cells;                          // 빈칸이 아닌 칸만
 	TArray<int32> Robots;                                  // 이 구역에서 일하는 AMR (Robots 의 번호)
 };
 
 // 3D 화면 위의 꼬리표. World 는 공장 좌표 (m)
-enum class EDashTag : uint8 { Normal, Mark, Alert };
-
 struct FDashTag
 {
 	FVector World = FVector::ZeroVector;
 	FString Text;
-	EDashTag Style = EDashTag::Normal;
+	bool bAlert = false;                                   // 사용 불가 구역. 빨간색
 };
 
 // 발생한 이벤트 (패널의 목록)
@@ -150,29 +165,21 @@ struct FDashSnapshot
 	TArray<FDashLot> Lots;
 	TArray<FDashZone> Zones;
 
-	// 다음 출항
-	FString NextShip;
-	double NextDeparture = -1.0;
-
 	// 타임라인
 	double TimelineStart = 0.0, TimelineEnd = 1.0;
 	TArray<FDashMarker> Markers;
 
 	TArray<FDashRobot> Robots;                             // 이상, 작업 중, 충전 중, 대기 차례
-	int32 RobotCount[4] = {0, 0, 0, 0};                    // EDashRobot 차례
-	TArray<FString> HubCounts;                             // "B 구역 28"
 	TArray<FDashShip> Ships;
 	TArray<FVector2f> Bays;                                // 인계 자리
+	TArray<FVector2f> Hubs;                                // 인계 구역 가운데 (지도)
+	TArray<TArray<FVector2f>> Links;                       // 야적장에서 부두로 가는 이송 경로
+	TArray<FVector2f> Coast;                               // 해안선. 서쪽부터, 이 선의 남쪽이 바다
 	FBox2f MapBounds = FBox2f(ForceInit);
-
-	// 최적화 효과 (이번 실행)
-	int32 Rehandles = 0, OutOfOrder = 0;
-	double LoadTimeS = -1.0;                               // 지난 출항 배의 선적 시작부터 출항까지. 아직 없으면 음수
-	double DistanceM = 0.0;                                // 이번 실행 AMR 이동 거리 (열쇠 경로)
 
 	// 재배치 진행. Total 이 0 이면 진행 중인 재배치가 없다
 	int32 RelocDone = 0, RelocTotal = 0;
-	double RelocReceived = -1.0;                           // 서버 결과를 받은 시각
+	TArray<FDashMoveRow> Moves;
 
 	FDashVehicle Vehicle;
 	TArray<TArray<FDashBand>> ZoneBands;                   // 구역마다 띠와 열. 한 번만 만든다
@@ -199,6 +206,9 @@ public:
 	// 적용한 이벤트 (이벤트 패널과 타임라인)
 	void AddEvent(const FDashEvent& Event) { Applied.Add(Event); }
 	void ClearEvents() { Applied.Reset(); }
+	void SetReloc(int32 Done, int32 Total) { Snap.RelocDone = Done; Snap.RelocTotal = Total; }
+
+	void SetMoves(TArray<FDashMoveRow>&& Rows) { Snap.Moves = MoveTemp(Rows); }
 
 	static constexpr double Interval = 0.25;
 
@@ -207,6 +217,7 @@ private:
 	void BuildMap(const ATwinFactory& Factory);            // 구역 모양처럼 바뀌지 않는 것. 한 번만 만든다
 	void ReadRobots(const ATwinFactory& Factory);
 	void ReadVehicle(const ATwinFactory& Factory, const ATwinPawn* Pawn);
+	void ReadMoves(const ATwinFactory& Factory);
 	void ReadView(const ATwinFactory& Factory);
 
 	FDashSnapshot Snap;
@@ -218,4 +229,6 @@ private:
 	TArray<FDashEvent> Applied;
 	int32 HistoryVehicle = -1;                             // History 를 만든 차와 그때의 이벤트 수
 	size_t HistoryEvents = 0;
+	TMap<FString, double> FaultSince;                      // 고장 난 AMR 이 멈춘 시각
+	double RobotsRead = -1.0;                              // 로봇을 지난번에 읽은 시뮬레이션 시각
 };

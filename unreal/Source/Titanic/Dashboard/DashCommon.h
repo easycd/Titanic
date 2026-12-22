@@ -39,28 +39,19 @@ inline TAttribute<EVisibility> ShowIf(const FOwner& Owner, TFunction<bool(const 
 	});
 }
 
-inline FSlateFontInfo TitleFont(float Px)
+// 패널 제목
+inline TSharedRef<SWidget> Title(const TAttribute<FText>& Value, float Px = 14.0f)
 {
-	FSlateFontInfo F = Font(Px, true);
-	F.LetterSpacing = 100;
-	return F;
+	return Text(Value, Px, FSlateColor(FLinearColor::White), true);
 }
 
-// 패널 제목 줄. Number 는 지도·AMR·야적 현황 앞의 작은 번호, bAccent 면 강조색 제목
-inline TSharedRef<SWidget> Header(const FString& Number, const FText& Title, bool bAccent, const TAttribute<FText>& Meta, const TSharedPtr<SWidget>& Right = nullptr)
+// 패널 제목 줄. 왼쪽 제목, 오른쪽 덧붙임 글과 위젯
+inline TSharedRef<SWidget> Header(const TAttribute<FText>& Name, const TAttribute<FText>& Meta, const TSharedPtr<SWidget>& Right = nullptr)
 {
-	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
-	if (!Number.IsEmpty())
-	{
-		Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)[Text(Number, 11.0f, Sub(), true)];
-	}
-	Row->AddSlot().AutoWidth().VAlign(VAlign_Center)
-		[
-			SNew(STextBlock).Text(Title).Font(bAccent ? TitleFont(15.0f) : Font(14.5f, true)).ColorAndOpacity(bAccent ? Accent() : Ink())
-			.ShadowOffset(FVector2D(0.0, 1.0)).ShadowColorAndOpacity(Black(0.9f))
-		];
-	Row->AddSlot().FillWidth(1.0f);
-	Row->AddSlot().AutoWidth().VAlign(VAlign_Center)[Text(Meta, 12.0f, FSlateColor(Sub()))];
+	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Title(Name)]
+		+ SHorizontalBox::Slot().FillWidth(1.0f)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Text(Meta, 12.0f, FSlateColor(Sub()))];
 	if (Right.IsValid())
 	{
 		Row->AddSlot().AutoWidth().VAlign(VAlign_Center)[Right.ToSharedRef()];
@@ -84,7 +75,7 @@ inline const TCHAR* EventName(EDashEvent Kind)
 	switch (Kind)
 	{
 	case EDashEvent::ZoneClosed: return TEXT("야적장 사용 불가");
-	case EDashEvent::AmrFault: return TEXT("AMR 이상");
+	case EDashEvent::AmrFault: return TEXT("AMR 고장");
 	default: return TEXT("출고 지연");
 	}
 }
@@ -128,11 +119,49 @@ inline bool InsideConvex(const TArray<FVector2f>& Poly, const FVector2f& At)
 	return Poly.Num() >= 3;
 }
 
+// 야적장 그림: 바다, 배, 구역, 이송 경로, 인계 구역
+struct FYardMapStyle
+{
+	int32 Focus = INDEX_NONE;                              // 노란 테두리를 두를 구역
+	const TArray<int32>* Closing = nullptr;                // 사용 불가로 고른 칸
+	bool bPaths = true;                                    // 이송 경로와 인계 구역
+	bool bNames = true;                                    // 구역 이름. 아니면 Focus 만
+};
+void DrawYard(const FDashPainter& P, const FDashSnapshot& S, FMapView& View, const FYardMapStyle& Style);
+
+// 큰 숫자와 작은 단위로 쓰는 시간: 2시간 24분. 값이 없으면 -
+TSharedRef<SWidget> BigTime(TFunction<TOptional<double>()> Seconds, float Px, float UnitPx, const TAttribute<FSlateColor>& Color, TFunction<FString()> Suffix = nullptr);
+// 큰 숫자 하나와 단위
+TSharedRef<SWidget> BigNumber(const TAttribute<FText>& Value, const TAttribute<FText>& Unit, float Px, float UnitPx, const TAttribute<FSlateColor>& Color);
+
+// Base 와 같은 날이면 20:00, 다른 날이면 D+2 06:00
+inline FString DayClock(double T, double Base)
+{
+	const FString Full = Clock(T, false);
+	return Full.Left(Full.Find(TEXT(" "))) == Clock(Base, false).Left(Clock(Base, false).Find(TEXT(" "))) ? TimeOfDay(T) : Full;
+}
+
+// 세로선
+inline TSharedRef<SWidget> VRule(const FLinearColor& Color = Rule())
+{
+	return SNew(SBox).WidthOverride(1.0f)[SNew(SDashCanvas).OnPaint([Color](const FDashPainter& P) { P.Box(FVector2f::ZeroVector, P.Size(), Color); })];
+}
+
 // 위젯 줄 사이 가로선과 함께 쓰는 줄 하나
 inline TSharedRef<SWidget> Ruled(const TSharedRef<SWidget>& Content, FMargin Pad)
 {
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[HRule()]
 		+ SVerticalBox::Slot().AutoHeight().Padding(Pad)[Content];
+}
+
+// 가로선 아래 왼쪽 이름, 오른쪽 값
+inline TSharedRef<SWidget> Kv(const TSharedRef<SWidget>& Left, const TSharedRef<SWidget>& Right, float Pad = 7.0f)
+{
+	return Ruled(
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[Left]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Right],
+		FMargin(0.0f, Pad));
 }
 }

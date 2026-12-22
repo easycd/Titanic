@@ -168,6 +168,8 @@ public:
 	void CloseSlots(const TArray<int32>& Slots, double From, double Until);  // 사용 불가 칸. 새로 세우지도 꺼내지도 못한다. Until 이 음수면 끝까지
 	void SetAmrDown(const TArray<int32>& Pairs, double From, double Until); // 고장 난 로봇 조. 인계 구역마다 한 조는 남긴다
 	bool DelaySource(int32 Source, int32 Count, double DelayS, double From); // From 뒤 그 공장에서 나오는 첫 Count 대가 DelayS 초 늦게 나온다. EV 공장(0)은 안 된다
+	bool HasSourceDelay(int32 Source) const;               // 그 공장에 아직 끝나지 않았거나 예약한 출고 지연이 있다
+	bool IsDelayed(int64 Sequence) const;                  // 출고 지연으로 늦게 나온 차
 	int32 QueueRelocations(const std::vector<Twin::FYardRelocation>& List);
 	// 로봇 배분 (대응안). 그 인계 구역(B, C)에서 선적하는 동안 주차를 맡는 조 수(음수면 기본 규칙)와 재배치 전용 조 수. 모르는 구역이면 false
 	bool SetRobotSplit(const FString& Hub, int32 Park, int32 Reloc);
@@ -177,6 +179,7 @@ public:
 	int32 AddSlotOverrides(const TMap<FString, int32>& ByVin);
 	int32 GetOverrideMisses() const { return OverrideMisses; }      // 정해 준 칸에 세울 수 없어 기본 규칙으로 넘긴 차
 	int32 GetOverridesPending() const { return Overrides.Num(); }   // 아직 공장을 나오지 않아 쓰지 않은 칸 배정
+	void SyncLog() { if (bReady) { UpdateVehicleLog(); } }          // 시각을 옮긴 뒤 다음 프레임을 기다리지 않고 기록을 맞춘다
 	int32 GetRecordingStamp() const { return RecordingStamp; }      // 기록을 새로 시작할 때마다 바뀐다
 	// 운항 계획대로 선적: 배마다 출항 LoadLeadHours 시간 전부터 그 배에 실을 차를 싣는다.
 	// Ship 은 운항 계획의 번호. 선적 줄에 넣은 대수, 그 가운데 실린 대수, 마지막으로 실린 시각
