@@ -505,11 +505,9 @@ struct FSim
 		{
 			return;
 		}
-		for (const FLoadCar& Car : List)
-		{
-			Mine.insert(Car.Sequence);
-		}
-		Flow.StartLoading(List, T);
+		std::vector<long long> Taken;
+		Flow.StartLoading(List, T, &Taken);
+		Mine.insert(Taken.begin(), Taken.end());
 	}
 
 	bool RunOps(double T)

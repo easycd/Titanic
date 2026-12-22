@@ -267,7 +267,7 @@ public:
 	bool Preload(long long Sequence, int Slot, double T);
 
 	// 선적. 지금 칸에 서 있는 차들을 Rank 순서로 싣기 시작한다. 받아들인 대수를 돌려준다.
-	int StartLoading(const std::vector<FLoadCar>& Cars, double T);
+	int StartLoading(const std::vector<FLoadCar>& Cars, double T, std::vector<long long>* Taken = nullptr);   // Taken: 줄에 들어간 차. 옮겨 세우는 중인 차는 들어가지 않는다
 	// T 까지 정할 수 있는 선적 작업을 정한다. 시각 순서대로 불러야 한다.
 	void PumpLoading(double T, std::vector<FYardEvent>& Events);
 	bool CanLoad() const { return bReady && !LoadShips.empty(); }

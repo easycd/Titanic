@@ -3,6 +3,6 @@
  "moves": 0, "relocated": 0, "skipped": {"left_slot": 0, "target_taken": 0, "other_lot": 0, "stuck": 0, "closed": 0}, "rejected": 0, "last_relocation_s": null,
  "ships": [
   {"ship": "S1", "departure_s": 127600, "cars": 2289, "loaded": 2289, "left_in_closed": 0, "last_loaded_s": 128177},
-  {"ship": "S2", "departure_s": 275400, "cars": 2378, "loaded": 2376, "left_in_closed": 0, "last_loaded_s": 271745}
+  {"ship": "S2", "departure_s": 275400, "cars": 2378, "loaded": 2378, "left_in_closed": 0, "last_loaded_s": 270622}
  ]
 }

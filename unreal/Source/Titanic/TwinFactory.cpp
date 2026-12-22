@@ -1351,11 +1351,12 @@ int32 ATwinFactory::StartLoadingShip(int32 Ship, double T)
 	{
 		return 0;
 	}
-	for (const Twin::FLoadCar& Car : List)
+	std::vector<long long> Taken;
+	const int32 Added = Flow.StartLoading(List, T, &Taken);
+	for (const long long Sequence : Taken)
 	{
-		Mine.Add(Car.Sequence);
+		Mine.Add(Sequence);                                 // 옮겨 세우는 중이라 줄에 못 들어간 차는 다음 차례에 다시 넣는다
 	}
-	const int32 Added = Flow.StartLoading(List, T);
 	UE_LOG(LogTitanic, Display, TEXT("운항 계획 선적 %s (시각 %.0f s, 출항 %.0f s): %d대를 선적 줄에 넣었습니다 (이 배 %d대)."),
 		UTF8_TO_TCHAR(ShipPlan.Ship.c_str()), T, ShipPlan.Departure, Added, Mine.Num());
 	return Added;

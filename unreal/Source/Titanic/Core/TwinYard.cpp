@@ -2092,7 +2092,7 @@ int FYardFlow::NumFreeSlots() const
 	return N;
 }
 
-int FYardFlow::StartLoading(const std::vector<FLoadCar>& Cars, double T)
+int FYardFlow::StartLoading(const std::vector<FLoadCar>& Cars, double T, std::vector<long long>* Taken)
 {
 	if (!CanLoad())
 	{
@@ -2113,6 +2113,10 @@ int FYardFlow::StartLoading(const std::vector<FLoadCar>& Cars, double T)
 		}
 		Queue.push_back(Car);
 		QueuedAt[Car.Sequence] = T;
+		if (Taken)
+		{
+			Taken->push_back(Car.Sequence);
+		}
 		++Added;
 	}
 	std::stable_sort(Queue.begin(), Queue.end(), [](const FLoadCar& A, const FLoadCar& B) { return A.Rank < B.Rank; });
