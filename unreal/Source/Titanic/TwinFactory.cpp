@@ -62,6 +62,12 @@ double PoseError(const Twin::FMat4& A, const Twin::FMat4& B)
 const double SkipPerMeter = 0.0004;
 const double SkipMax = 0.01;
 
+// 화면 밖이거나 멀리 있는 묶음은 여러 프레임에 한 번씩 나눠 옮긴다 (공장 묶음 약 500개, 부품 약 4천 개).
+TAutoConsoleVariable<int32> CVarFarEvery(TEXT("Titanic.FarEvery"), 8, TEXT("화면 밖의 공장 묶음을 몇 프레임에 한 번 옮길지. 1 이면 늘 옮긴다"));
+const double NearAlways = 3000.0;                          // 이 거리 안은 그림자와 반사에 보일 수 있어 늘 옮긴다 (cm)
+const double FarAlways = 50000.0;                          // 이보다 멀면 화면 안이라도 나눠 옮긴다 (cm)
+const double UnitRadius = 800.0;                           // 묶음 하나가 차지하는 반지름 (cm)
+
 // GV90 의 유광 외장색 13종. 색 이름은 제네시스 발표를 따르고, 색 값은 이름과 사진을 보고 맞춘 것이다.
 // 라인에 들어오는 순서대로 돌아가며 쓴다. 옆 차와 대비되도록 밝은 색과 어두운 색을 번갈아 둔다.
 struct FCarColor
@@ -219,6 +225,7 @@ int32 MissedHulls(UStaticMeshComponent* Component, const std::vector<Twin::FHull
 
 // 한 프레임에 이만큼(m) 넘게 움직이면 순간이동으로 본다 (라인을 한 바퀴 돈 차량이 처음으로 돌아갈 때)
 const double JumpDistance = 2.0;
+const double WrapDistance = 20.0;                          // 60배속으로도 한 프레임에 못 가는 거리 (m)
 
 ETwinUnitKind ToUnitKind(Twin::EGroupKind Kind)
 {
@@ -425,13 +432,18 @@ void ATwinFactory::Tick(float DeltaSeconds)
 void ATwinFactory::Apply(bool bExact)
 {
 	const std::vector<Twin::FGroup>& Groups = Scene.Groups();
-	FVector Eye = FVector::ZeroVector;
+	FVector Eye = FVector::ZeroVector, Look = FVector::ForwardVector;
+	double Cone = 0.0;                                     // 화면 모서리까지 담는 원뿔의 반각
+	const int32 Every = FMath::Max(CVarFarEvery.GetValueOnGameThread(), 1);
+	++ApplyCount;
 	if (!bExact)
 	{
 		const APlayerController* Player = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
 		if (Player && Player->PlayerCameraManager)
 		{
 			Eye = Player->PlayerCameraManager->GetCameraLocation();
+			Look = Player->PlayerCameraManager->GetCameraRotation().Vector();
+			Cone = FMath::DegreesToRadians(Player->PlayerCameraManager->GetFOVAngle() * 0.5 * 1.15 + 5.0);
 		}
 		else
 		{
@@ -447,9 +459,21 @@ void ATwinFactory::Apply(bool bExact)
 		}
 		const Twin::FGroup& Group = Groups[static_cast<size_t>(G)];
 		const Twin::FMat4& Root = Frame.Roots[static_cast<size_t>(G)];
+		if (!bExact && Every > 1 && (ApplyCount + static_cast<uint32>(G)) % static_cast<uint32>(Every) != 0)
+		{
+			// 이번 프레임에 새로 화면에 들어온 것은 여기서 걸리지 않으므로 바로 제자리로 간다
+			const FVector To = TwinData::ToPoint(Root.M[0][3], Root.M[1][3], Root.M[2][3]) - Eye;
+			const double Away = To.Size();
+			if (Away > NearAlways && (Away > FarAlways
+				|| FMath::Acos(FMath::Clamp(FVector::DotProduct(To, Look) / Away, -1.0, 1.0)) > Cone + FMath::Asin(FMath::Min(UnitRadius / Away, 1.0))))
+			{
+				continue;
+			}
+		}
 		// 루트와 파트를 한 번에 옮긴다. 묶지 않으면 루트가 움직일 때 한 번, 파트를 놓을 때 또 한 번 갱신된다.
 		FScopedMovementUpdate Batch(Unit->GetRootComponent());
 		ETeleportType Teleport = ETeleportType::None;
+		bool bWrapped = false;
 		const double Slack = bExact ? 0.0
 			: FMath::Min(SkipMax, FVector::Dist(Eye, Unit->GetActorLocation()) * 0.01 * SkipPerMeter);
 		if (Slack > 0.0 ? PoseError(Root, Roots[G]) > Slack : !SameMatrix(Root, Roots[G]))
@@ -460,6 +484,7 @@ void ATwinFactory::Apply(bool bExact)
 			if (DX * DX + DY * DY + DZ * DZ > JumpDistance * JumpDistance)
 			{
 				Teleport = ETeleportType::TeleportPhysics;
+				bWrapped = DX * DX + DY * DY + DZ * DZ > WrapDistance * WrapDistance;
 			}
 			Unit->SetActorTransform(TwinData::ToTransform(Root), false, nullptr, Teleport);
 			Roots[G] = Root;
@@ -498,6 +523,10 @@ void ATwinFactory::Apply(bool bExact)
 				View.Local = Local;
 				View.ScaleZ = State.ScaleZ;
 				View.bPlaced = true;
+			}
+			if (bWrapped)
+			{
+				Component->ResetSceneVelocity();            // 라인 끝에서 처음으로 돌아간 차가 화면을 가로지르는 줄로 번지지 않게
 			}
 		}
 	}
@@ -687,6 +716,10 @@ void ATwinFactory::BeginRecording(int32 Warm)
 {
 	VehicleLog.Clear();
 	KindCache.Reset();
+	if (YardView.IsValid())
+	{
+		YardView->ForgetParked();
+	}
 	Flow.Reset();
 	YardEvents.Reset();
 	YardHead = 0;

@@ -25,6 +25,7 @@ public:
 		Twin::FMat4 Root = Twin::FMat4::Identity();
 		TArray<Twin::FMat4> Local;
 		bool bVisible = true, bPlaced = false;
+		bool bJumped = false;                                  // 다른 차를 맡아 자리가 튄다. 그 프레임의 속도 벡터를 버린다
 		int64 Sequence = MIN_int64;
 		int32 Kind = 0;                                        // 차종 (Kinds 의 번호)
 		FVector HalfSize = FVector::ZeroVector;                // 충돌 상자의 반 크기 (cm), 중심 높이는 HalfSize.Z
@@ -49,6 +50,7 @@ public:
 	void Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flow, const Twin::FYardFrame& Frame, double Clock, FColorOf ColorOf, FKindOf KindOf);
 	int32 KindOfModel(const FString& Model) const;         // 차종 이름으로 찾는 번호. 모르는 이름은 0 (GV90)
 	void Destroy();
+	void ForgetParked() { bRepaint = true; ParkedStamp = -1; }     // 처음부터 다시 시작하면 같은 순번이라도 색과 차종이 달라질 수 있다
 
 	// 지금 보이는 움직이는 것들 (검사용)
 	void Bodies(TArray<const FBody*>& Out) const;
@@ -70,6 +72,16 @@ private:
 	TArray<FCarKind> Kinds;                                // 0 번은 GV90
 	TMap<FString, int32> KindByModel;
 	TMap<uint64, TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>> ParkedByColor;       // 차종과 색이 같은 차끼리 한 묶음
+	// 화면에 놓아 둔 차. 달라진 차만 넣고 뺀다. 전부 지우고 다시 놓으면 그 프레임에 야적장이 통째로 빈다
+	struct FParkedCar
+	{
+		uint64 Group = 0;
+		FVector4 Spot = FVector4::Zero();                      // 놓은 자리 (x, y, z, 방향)
+		int32 Pass = 0;
+	};
+	TMap<TPair<int64, int32>, FParkedCar> ParkedCars;       // (순번, 칸 또는 -1 - 배)
+	int32 ParkedPass = 0;
+	bool bRepaint = false;
 	int32 ParkedStamp = -1, ParkedCount = 0, MovingCars = 0;
 	TWeakObjectPtr<UStaticMesh> CarMesh;
 	// 갈 칸의 표시. 차가 오는 중이면 빨간 차, 로봇이 들고 가는 중이면 초록 차와 거기까지의 유도선이다. 물체가 아니라서 충돌은 없다
@@ -77,6 +89,6 @@ private:
 	TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent> Marks[2];      // 0 빨강, 1 초록
 	TWeakObjectPtr<UProceduralMeshComponent> Guide;
 	TStrongObjectPtr<UMaterialInstanceDynamic> MarkMaterial[2];
-	TArray<int32> MarkSlots[2];
+	TMap<int32, FVector> MarkSlots[2];                      // 칸 -> 놓은 자리 (cm)
 	bool bGuide = false;
 };

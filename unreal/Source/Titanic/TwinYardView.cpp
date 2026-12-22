@@ -28,6 +28,25 @@ bool Same(const Twin::FMat4& A, const Twin::FMat4& B)
 	}
 	return true;
 }
+
+// 그 자리에 놓인 인스턴스를 뺀다. 번호는 뺄 때마다 바뀌므로 자리로 찾는다 (묶음 하나에 많아야 백여 대)
+void RemoveAt(UHierarchicalInstancedStaticMeshComponent& Component, const TArray<FVector>& Places)
+{
+	TArray<int32> Found;
+	for (int32 I = Component.GetInstanceCount() - 1; I >= 0; --I)
+	{
+		FTransform At;
+		if (Component.GetInstanceTransform(I, At, true) && Places.ContainsByPredicate([&At](const FVector& P) { return P.Equals(At.GetLocation(), 1.0); }))
+		{
+			Found.Add(I);
+		}
+	}
+	if (Found.Num() != Places.Num())
+	{
+		UE_LOG(LogTitanic, Warning, TEXT("야적장: 뺄 차 %d대 가운데 %d대만 찾았습니다"), Places.Num(), Found.Num());
+	}
+	Component.RemoveInstances(Found, true);
+}
 }
 
 FTwinYardView::FBody FTwinYardView::Spawn(const FString& Id, int32 Asset, const Twin::FScene& Scene)
@@ -228,6 +247,7 @@ void FTwinYardView::Destroy()
 	}
 	bGuide = false;
 	ParkedByColor.Reset();
+	ParkedCars.Reset();
 	ParkedStamp = -1;
 }
 
@@ -262,6 +282,17 @@ void FTwinYardView::Place(FBody& Body, const Twin::FMat4& Root, const Twin::FMat
 		const ETeleportType Teleport = !Body.bPlaced || DX * DX + DY * DY > 4.0 ? ETeleportType::TeleportPhysics : ETeleportType::None;
 		Unit->SetActorTransform(TwinData::ToTransform(Root), false, nullptr, Teleport);
 		Body.Root = Root;
+		if (Body.bJumped)
+		{
+			for (const TWeakObjectPtr<UStaticMeshComponent>& Part : Body.Parts)
+			{
+				if (UStaticMeshComponent* Component = Part.Get())
+				{
+					Component->ResetSceneVelocity();
+				}
+			}
+			Body.bJumped = false;
+		}
 	}
 	const Twin::FMat4 Inverse = Twin::RigidInverse(Root);
 	for (int32 I = 0; I < Body.Parts.Num(); ++I)
@@ -342,6 +373,7 @@ void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flo
 			}
 			Used[B] = true;
 			Cars[B].Sequence = Car.Sequence;
+			Cars[B].bJumped = true;
 			if (UStaticMeshComponent* Component = Cars[B].Parts.Num() ? Cars[B].Parts[0].Get() : nullptr)
 			{
 				const int32 Kind = FMath::Clamp(KindOf(Car.Sequence), 0, Kinds.Num() - 1);
@@ -468,23 +500,28 @@ void FTwinYardView::UpdateMarks(const Twin::FYardFlow& Flow, const Twin::FYardFr
 	for (int32 I = 0; I < 2; ++I)
 	{
 		UHierarchicalInstancedStaticMeshComponent* Component = Marks[I].Get();
-		Wanted[I].Sort();
-		if (!Component || Wanted[I] == MarkSlots[I])
+		if (!Component)
 		{
 			continue;
 		}
-		TArray<FTransform> SlotPlaces;
+		for (TMap<int32, FVector>::TIterator It(MarkSlots[I]); It; ++It)
+		{
+			if (!Wanted[I].Contains(It.Key()))
+			{
+				RemoveAt(*Component, TArray<FVector>{It.Value()});
+				It.RemoveCurrent();
+			}
+		}
 		for (int32 Slot : Wanted[I])
 		{
-			const Twin::FYardSlot& S = Slots[static_cast<size_t>(Slot)];
-			SlotPlaces.Add(TwinData::ToTransform(Twin::Pose(S.X, S.Y, Flow.Height(S.X, S.Y), S.Yaw)));
+			if (!MarkSlots[I].Contains(Slot))
+			{
+				const Twin::FYardSlot& S = Slots[static_cast<size_t>(Slot)];
+				const FTransform At = TwinData::ToTransform(Twin::Pose(S.X, S.Y, Flow.Height(S.X, S.Y), S.Yaw));
+				Component->AddInstance(At, true);
+				MarkSlots[I].Add(Slot, At.GetLocation());
+			}
 		}
-		Component->ClearInstances();
-		if (SlotPlaces.Num() > 0)
-		{
-			Component->AddInstances(SlotPlaces, false, true);
-		}
-		MarkSlots[I] = MoveTemp(Wanted[I]);
 	}
 
 	// 유도선: 로봇이 든 차에서 갈 칸까지 남은 길을 바닥 위의 띠로 긋는다
@@ -538,21 +575,51 @@ void FTwinYardView::RebuildParked(const Twin::FYardFlow& Flow, double T, FColorO
 	}
 	std::vector<Twin::FYardParked> List;
 	Flow.Parked(T, List);
-	TMap<uint64, TArray<FTransform>> ByColor;
+	++ParkedPass;
+	TMap<uint64, TArray<FVector>> Gone;                     // 묶음 -> 뺄 자리
+	TMap<uint64, TArray<TPair<int64, int32>>> Come;
 	for (const Twin::FYardParked& P : List)
 	{
-		const FColor Color = ColorOf(P.Sequence).ToFColor(true);
-		const uint64 Kind = static_cast<uint64>(FMath::Clamp(KindOf(P.Sequence), 0, Kinds.Num() - 1));
-		ByColor.FindOrAdd((Kind << 32) | Color.ToPackedRGBA()).Add(TwinData::ToTransform(Twin::Pose(P.X, P.Y, P.Z, P.Yaw)));
-	}
-	for (TPair<uint64, TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>>& Pair : ParkedByColor)
-	{
-		if (UHierarchicalInstancedStaticMeshComponent* Component = Pair.Value.Get())
+		const TPair<int64, int32> Key(P.Sequence, P.Ship < 0 ? P.Slot : -1 - P.Ship);
+		const FVector4 Spot(P.X, P.Y, P.Z, P.Yaw);
+		FParkedCar* Car = ParkedCars.Find(Key);
+		if (Car && !bRepaint && Car->Spot.Equals(Spot, 1e-4))
 		{
-			Component->ClearInstances();
+			Car->Pass = ParkedPass;
+			continue;
+		}
+		if (Car)
+		{
+			Gone.FindOrAdd(Car->Group).Add(TwinData::ToPoint(Car->Spot.X, Car->Spot.Y, Car->Spot.Z));
+		}
+		else
+		{
+			Car = &ParkedCars.Add(Key);
+		}
+		const uint64 Kind = static_cast<uint64>(FMath::Clamp(KindOf(P.Sequence), 0, Kinds.Num() - 1));
+		Car->Group = (Kind << 32) | ColorOf(P.Sequence).ToFColor(true).ToPackedRGBA();
+		Car->Spot = Spot;
+		Car->Pass = ParkedPass;
+		Come.FindOrAdd(Car->Group).Add(Key);
+	}
+	bRepaint = false;
+	for (TMap<TPair<int64, int32>, FParkedCar>::TIterator It(ParkedCars); It; ++It)
+	{
+		if (It.Value().Pass != ParkedPass)
+		{
+			const FVector4& Spot = It.Value().Spot;
+			Gone.FindOrAdd(It.Value().Group).Add(TwinData::ToPoint(Spot.X, Spot.Y, Spot.Z));
+			It.RemoveCurrent();
 		}
 	}
-	for (TPair<uint64, TArray<FTransform>>& Pair : ByColor)
+	for (const TPair<uint64, TArray<FVector>>& Pair : Gone)
+	{
+		if (UHierarchicalInstancedStaticMeshComponent* Component = ParkedByColor.FindRef(Pair.Key).Get())
+		{
+			RemoveAt(*Component, Pair.Value);
+		}
+	}
+	for (const TPair<uint64, TArray<TPair<int64, int32>>>& Pair : Come)
 	{
 		UHierarchicalInstancedStaticMeshComponent* Component = ParkedByColor.FindRef(Pair.Key).Get();
 		if (!Component)
@@ -569,7 +636,13 @@ void FTwinYardView::RebuildParked(const Twin::FYardFlow& Flow, double T, FColorO
 			Component->SetCustomPrimitiveDataVector4(0, FVector4(Color.R, Color.G, Color.B, 1.0));
 			ParkedByColor.Add(Pair.Key, Component);
 		}
-		Component->AddInstances(Pair.Value, false, true);
+		TArray<FTransform> Spots;
+		for (const TPair<int64, int32>& Key : Pair.Value)
+		{
+			const FVector4& Spot = ParkedCars[Key].Spot;
+			Spots.Add(TwinData::ToTransform(Twin::Pose(Spot.X, Spot.Y, Spot.Z, Spot.W)));
+		}
+		Component->AddInstances(Spots, false, true, false);
 	}
 	ParkedCount = static_cast<int32>(std::count_if(List.begin(), List.end(), [](const Twin::FYardParked& P) { return P.Ship < 0; }));       // 배에 세운 차는 뺀다
 }

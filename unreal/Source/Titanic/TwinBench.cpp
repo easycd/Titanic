@@ -1,0 +1,274 @@
+// 최적화 전후를 같은 조건으로 재는 명령.
+//   Titanic.Bench <이름> [시점 이름의 일부] [quit]   시점마다 6초를 두고 10초를 잰다. 결과는 Saved/Bench/<이름>/
+//   Titanic.Frames <이름> <장소> <시각> <배속> [장 수] [회전 도/초] [디지털] [quit]   시간을 1/30초로 고정하고 이어지는 화면을 그대로 남긴다. 결과는 Saved/Screenshots/Frames/<이름>/
+#include "Containers/Ticker.h"
+#include "DynamicRHI.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "ProfilingDebugging/CsvProfiler.h"
+#include "RenderTimer.h"
+#include "Titanic.h"
+#include "TwinDigitalView.h"
+#include "TwinFactory.h"
+#include "TwinPawn.h"
+#include "UnrealClient.h"
+
+#if !UE_BUILD_SHIPPING
+
+namespace TwinBenchDetail
+{
+struct FScenario
+{
+	const TCHAR* Name;
+	const TCHAR* Place;
+	double Time;                                           // 시뮬레이션 시각 (초)
+	float TimeScale;
+	bool bDigital = false;
+	bool bFollow = false;                                  // 움직이는 차를 따라간다
+};
+
+const double Early = 3600.0, Busy = 90000.0;               // 야적장이 비어 갈 때와 차가 많이 쌓였을 때
+
+const FScenario Scenarios[] = {
+	{TEXT("factory_x1"), TEXT("factory"), Early, 1.0f},
+	{TEXT("factory_x60"), TEXT("factory"), Early, 60.0f},
+	{TEXT("factory_digital"), TEXT("factory"), Early, 1.0f, true},
+	{TEXT("door_x1"), TEXT("door"), Early, 1.0f},
+	{TEXT("yard_x1"), TEXT("yard"), Early, 1.0f},
+	{TEXT("yard_x60"), TEXT("yard"), Early, 60.0f},
+	{TEXT("follow_x1"), TEXT("yard"), Early, 1.0f, false, true},
+	{TEXT("yard_busy_x1"), TEXT("yard"), Busy, 1.0f},
+	{TEXT("yard_busy_x16"), TEXT("yard"), Busy, 16.0f},
+	{TEXT("yard_busy_x60"), TEXT("yard"), Busy, 60.0f},
+	{TEXT("yard_busy_digital"), TEXT("yard"), Busy, 1.0f, true},
+	{TEXT("pier_busy_x1"), TEXT("pier"), Busy, 1.0f},
+	{TEXT("pier_busy_x60"), TEXT("pier"), Busy, 60.0f},
+};
+
+ATwinPawn* PawnOf(UWorld* World)
+{
+	const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+	return Player ? Cast<ATwinPawn>(Player->GetPawnOrSpectator()) : nullptr;
+}
+
+bool Setup(UWorld* World, const FString& Place, double Time, float TimeScale, bool bDigital)
+{
+	ATwinFactory* Factory = ATwinFactory::Find(World);
+	ATwinPawn* Pawn = PawnOf(World);
+	if (!Factory || !Pawn || Factory->GetVehicleLog().Vehicles().empty())
+	{
+		return false;                                       // 공장이 준비될 때까지 기다린다
+	}
+	Factory->bPaused = false;
+	Factory->TimeScale = TimeScale;
+	if (Factory->GetSimTime() < Time)
+	{
+		Factory->SetSimTime(Time);
+	}
+	Pawn->GoToPlace(Place == TEXT("door") ? ETwinPlace::LineOff : Place == TEXT("yard") ? ETwinPlace::Yard
+		: Place == TEXT("pier") ? ETwinPlace::Pier : ETwinPlace::Factory);
+	if (FTwinDigitalView* Digital = Factory->GetDigitalView())
+	{
+		Digital->Set(bDigital, true);
+	}
+	return true;
+}
+
+struct FBench
+{
+	TWeakObjectPtr<UWorld> World;
+	FString Label, Filter;
+	bool bQuit = false, bStarted = false, bMeasuring = false;
+	int32 Index = 0;
+	float Elapsed = 0.0f;
+	double Evaluate = 0.0, Apply = 0.0, MaxTick = 0.0;
+	TArray<float> Times;
+	double Game = 0.0, Render = 0.0, Rhi = 0.0, Gpu = 0.0, Draws = 0.0, Prims = 0.0;
+	FString Table = TEXT("scenario,sim_s,parked,fps,low1_fps,ms,max_ms,game_ms,render_ms,rhi_ms,gpu_ms,evaluate_ms,apply_ms,draws,prims\n");
+
+	FString Folder() const { return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Bench"), Label)); }
+
+	bool Next()
+	{
+		while (Index < UE_ARRAY_COUNT(Scenarios) && !Filter.IsEmpty() && !FString(Scenarios[Index].Name).Contains(Filter))
+		{
+			++Index;
+		}
+		if (Index < UE_ARRAY_COUNT(Scenarios))
+		{
+			return true;
+		}
+		FFileHelper::SaveStringToFile(Table, *FPaths::Combine(Folder(), TEXT("bench.csv")));
+		UE_LOG(LogTitanic, Display, TEXT("[벤치] 끝: %s"), *Folder());
+		if (bQuit)
+		{
+			FPlatformMisc::RequestExit(false);
+		}
+		return false;
+	}
+
+	bool Tick(float DeltaTime)
+	{
+		ATwinFactory* Factory = ATwinFactory::Find(World.Get());
+		if (!World.IsValid())
+		{
+			return false;
+		}
+		if (!bStarted)
+		{
+			if (!Next())
+			{
+				return false;
+			}
+			const FScenario& S = Scenarios[Index];
+			if (!Setup(World.Get(), S.Place, S.Time, S.TimeScale, S.bDigital))
+			{
+				return true;
+			}
+			bStarted = true;
+			bMeasuring = false;
+			Elapsed = 0.0f;
+			return true;
+		}
+		const FScenario& S = Scenarios[Index];
+		Elapsed += DeltaTime;
+		if (!bMeasuring)
+		{
+			int64 Sequence = 0;
+			ATwinPawn* Pawn = PawnOf(World.Get());
+			if (S.bFollow && Pawn && !Pawn->IsFollowing() && Elapsed > 1.0f && Factory->FindVehicle(FString(), 2, Sequence))
+			{
+				Pawn->Follow(Sequence);
+			}
+			if (Elapsed > 6.0f)
+			{
+				bMeasuring = true;
+				Elapsed = 0.0f;
+				Times.Reset();
+				Game = Render = Rhi = Gpu = Draws = Prims = Evaluate = Apply = MaxTick = 0.0;
+				FCsvProfiler::Get()->BeginCapture(-1, Folder(), FString(S.Name) + TEXT(".csv"));
+			}
+			return true;
+		}
+		Times.Add(DeltaTime);
+		Game += FPlatformTime::ToMilliseconds(GGameThreadTime);
+		Render += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+		Rhi += FPlatformTime::ToMilliseconds(GRHIThreadTime);
+		Gpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+		Draws += GNumDrawCallsRHI[0];
+		Prims += GNumPrimitivesDrawnRHI[0];
+		Evaluate += Factory->GetEvaluateMs();
+		Apply += Factory->GetApplyMs();
+		if (Elapsed < 10.0f)
+		{
+			return true;
+		}
+		FCsvProfiler::Get()->EndCapture();
+		Times.Sort();
+		const int32 N = Times.Num(), Slow = FMath::Max(1, N / 100);
+		double Tail = 0.0;
+		for (int32 I = N - Slow; I < N; ++I)
+		{
+			Tail += Times[I];
+		}
+		int32 Parked = 0;
+		for (const Twin::FYardSlot& Slot : Factory->GetVehicleLog().Slots())
+		{
+			Parked += Slot.Vehicle >= 0 ? 1 : 0;
+		}
+		const FString Row = FString::Printf(TEXT("%s,%.0f,%d,%.1f,%.1f,%.2f,%.1f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f"), S.Name, Factory->GetSimTime(), Parked,
+			N / Elapsed, Slow / Tail, Elapsed * 1000.0f / N, Times.Last() * 1000.0f, Game / N, Render / N, Rhi / N, Gpu / N, Evaluate / N, Apply / N, Draws / N, Prims / N);
+		Table += Row + TEXT("\n");
+		UE_LOG(LogTitanic, Display, TEXT("[벤치] %s"), *Row);
+		FScreenshotRequest::RequestScreenshot(FPaths::Combine(Folder(), FString(S.Name) + TEXT(".png")), true, false);
+		++Index;
+		bStarted = false;
+		return true;
+	}
+};
+
+struct FFrames
+{
+	TWeakObjectPtr<UWorld> World;
+	FString Name, Place = TEXT("yard");
+	double Time = Early;
+	float TimeScale = 60.0f, Turn = 0.0f;
+	int32 Count = 60, Frame = -90;                         // 앞의 90장은 화면이 가라앉게 버린다
+	bool bDigital = false, bQuit = false, bStarted = false;
+
+	bool Tick(float)
+	{
+		if (!World.IsValid())
+		{
+			return false;
+		}
+		if (!bStarted)
+		{
+			bStarted = Setup(World.Get(), Place, Time, TimeScale, bDigital);
+			FApp::SetUseFixedTimeStep(bStarted);
+			FApp::SetFixedDeltaTime(1.0 / 30.0);
+			return true;
+		}
+		if (APlayerController* Player = Turn != 0.0f ? World->GetFirstPlayerController() : nullptr)
+		{
+			Player->SetControlRotation(Player->GetControlRotation() + FRotator(0.0, Turn / 30.0, 0.0));
+		}
+		if (++Frame < 0)
+		{
+			return true;
+		}
+		if (Frame < Count)
+		{
+			FScreenshotRequest::RequestScreenshot(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), TEXT("Frames"), Name, FString::Printf(TEXT("%03d.png"), Frame)), false, false);
+			return true;
+		}
+		FApp::SetUseFixedTimeStep(false);
+		UE_LOG(LogTitanic, Display, TEXT("[이어 찍기] 끝: %s"), *Name);
+		if (bQuit)
+		{
+			FPlatformMisc::RequestExit(false);
+		}
+		return false;
+	}
+};
+
+FAutoConsoleCommandWithWorldAndArgs GCmdBench(
+	TEXT("Titanic.Bench"), TEXT("정해 둔 조건에서 프레임 시간을 잰다. 인자: <이름> [시점 이름의 일부] [quit]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		TSharedRef<FBench> Bench = MakeShared<FBench>();
+		Bench->World = World;
+		Bench->bQuit = Args.Contains(TEXT("quit"));
+		Bench->Label = Args.Num() > 0 ? Args[0] : FString(TEXT("bench"));
+		Bench->Filter = Args.Num() > 1 && Args[1] != TEXT("quit") ? Args[1] : FString();
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Bench](float DeltaTime) { return Bench->Tick(DeltaTime); }));
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdFrames(
+	TEXT("Titanic.Frames"), TEXT("이어지는 화면을 남긴다. 인자: <이름> <장소> <시각> <배속> [장 수] [회전 도/초] [디지털 0|1] [quit]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (Args.Num() < 4)
+		{
+			return;
+		}
+		TSharedRef<FFrames> Shots = MakeShared<FFrames>();
+		Shots->World = World;
+		Shots->Name = Args[0];
+		Shots->Place = Args[1];
+		Shots->Time = FCString::Atod(*Args[2]);
+		Shots->TimeScale = FCString::Atof(*Args[3]);
+		Shots->Count = Args.Num() > 4 && FCString::Atoi(*Args[4]) > 0 ? FCString::Atoi(*Args[4]) : 60;
+		Shots->Turn = Args.Num() > 5 ? FCString::Atof(*Args[5]) : 0.0f;
+		Shots->bDigital = Args.Num() > 6 && Args[6] == TEXT("1");
+		Shots->bQuit = Args.Contains(TEXT("quit"));
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Shots](float DeltaTime) { return Shots->Tick(DeltaTime); }));
+	}));
+}
+
+#endif
