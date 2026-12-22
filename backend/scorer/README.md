@@ -16,6 +16,7 @@
 | `model/calibrate.py` | 시제품을 코어로 잰 값(`data/measure/`)과 견준다 |
 | `app/` | 계산 서버(C-05, FastAPI). `main.py` 주소, `planner.py` 대응안 생성(C-01, 연창)이 들어갈 자리, `recommend.py` 추천(C-09, 임시 규칙), `models.py` M3·M4·M7·M8 (도현의 가짜 계산 서버에서 가져옴) |
 | `tests/` | 계산 서버 API 테스트 (`pytest`) |
+| `experiments/` | 조건별 실험(C-07). `run_grid.py`가 조건을 바꿔 네 단계를 돌려 `data/experiments/grid.csv`에 쓴다. 결과와 한계는 `experiments/README.md` |
 | `demo/make_demo.py` | 시연용 생산계획서, 시작할 때의 야적장 상태, 이벤트 본보기를 `data/demo/`에 만든다 |
 | `demo/check_demo.py` | 위 결과를 검사한다. 어긋나면 1 로 끝난다 |
 | `data/` | 만든 결과. 다른 사람이 도구를 돌리지 않고 쓸 수 있게 올려 둔다 |
