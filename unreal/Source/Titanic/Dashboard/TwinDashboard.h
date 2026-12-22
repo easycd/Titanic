@@ -77,6 +77,8 @@ public:
 	int32 GetPreview() const { return PreviewLevel; }
 	// 지금 상태의 요청 본문을 Saved/Dashboard/order_request.json 에 (Name 이 있으면 order_request_<Name>.json)
 	bool SaveRequest(FString& Path, const FString& Name = FString()) const;
+	// 재는 중인(또는 다 잰) 대응안의 시간대에서 조마다 쓴 시간과 차마다 출구에서 기다린 시간을 Saved/Dashboard 에 CSV 둘로 쓴다
+	bool SaveWork(FString& Path, const FString& Name) const;
 
 	// 적용한 대응안의 측정과 결과 요약
 	const FDashRun& GetRun() const { return *Run; }

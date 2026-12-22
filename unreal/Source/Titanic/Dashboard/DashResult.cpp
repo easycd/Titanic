@@ -323,6 +323,11 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 		Run.Rejected += Slots.Num() - Run.Assigned;          // 이미 공장을 나와 칸이 정해진 차
 	}
 
+	for (int32 H = 0; Flow.IsReady() && H < Flow.NumHubs(); ++H)
+	{
+		Run.Split.Add(ResultUtf8(Flow.HubId(H)), FIntPoint(Flow.HubParkPairs(H), Flow.HubRelocPairs(H)));
+	}
+
 	// 지금까지의 수. 실제값은 여기서부터 늘어난 만큼이다 (재배치 목록이 건너뛴 줄은 받을 때 센 것까지 넣는다)
 	Run.Rehandles0 = Flow.NumRehandles();
 	Run.OutOfOrder0 = Flow.NumOutOfOrder();

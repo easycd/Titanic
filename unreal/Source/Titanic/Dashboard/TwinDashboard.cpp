@@ -686,6 +686,89 @@ bool STwinDashboard::SaveRequest(FString& Path, const FString& Name) const
 	return FFileHelper::SaveStringToFile(FDashClient::RequestJson(*F, Event), *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
+bool STwinDashboard::SaveWork(FString& Path, const FString& Name) const
+{
+	const ATwinFactory* F = Factory();
+	if (!F || !Run->bActive || !F->GetYardFlow().IsReady())
+	{
+		return false;
+	}
+	const Twin::FYardFlow& Flow = F->GetYardFlow();
+	const double T0 = Run->T0, T1 = Run->bDone ? Run->TEnd : F->GetSimTime();
+	const TCHAR* Level = LevelCode(Run->Level);
+	// 조마다. role_at_apply 는 대응안을 적용한 때의 몫이다 (주차 조는 앞 번호부터, 전용 조는 끝 번호부터). 기본 규칙의 주차 조 수는 그 뒤로 바뀔 수 있다
+	FString Pairs = TEXT("level,amr,hub,role_at_apply,down_s,park_s,load_s,rehandle_s,relocate_s,idle_s,park_n,load_n,rehandle_n,relocate_n\n");
+	TMap<FString, int32> Index;
+	for (int32 P = 0; P < Flow.NumPairs(); ++P)
+	{
+		const FString Hub = UTF8_TO_TCHAR(Flow.PairHubId(P).c_str());
+		const int32 InHub = Index.FindOrAdd(Hub)++;
+		const int H = Flow.HubIndex(Flow.PairHubId(P));
+		const FIntPoint Split = Run->Split.Contains(Hub) ? Run->Split[Hub] : FIntPoint(Flow.HubParkPairs(H), Flow.HubRelocPairs(H));
+		const TCHAR* Role = InHub < Split.X ? TEXT("park") : InHub >= Flow.HubPairs(H) - Split.Y ? TEXT("relocate") : TEXT("load");
+		Twin::FPairUse U;
+		Flow.PairUse(P, T0, T1, U);
+		const double Idle = FMath::Max(0.0, T1 - T0 - U.DownS - U.WorkS[0] - U.WorkS[1] - U.WorkS[2] - U.WorkS[3]);
+		Pairs += FString::Printf(TEXT("%s,AMR-%s,%s,%s,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%d,%d,%d,%d\n"), Level, UTF8_TO_TCHAR(Flow.PairName(P).c_str()), *Hub, Role,
+			U.DownS, U.WorkS[0], U.WorkS[1], U.WorkS[2], U.WorkS[3], Idle, U.Jobs[0], U.Jobs[1], U.Jobs[2], U.Jobs[3]);
+	}
+	// 차마다
+	std::vector<Twin::FExitWait> Waits;
+	Flow.ExitWaits(T0, T1, Waits);
+	FString Exits = TEXT("level,vin,factory,off_s,depart_s,wait_s,amr,slot\n");
+	for (const Twin::FExitWait& W : Waits)
+	{
+		const Twin::FVehicleRecord* R = F->GetRecord(W.Sequence);
+		Exits += FString::Printf(TEXT("%s,%s,%s,%.0f,%.0f,%.0f,%s,%s\n"), Level, R ? UTF8_TO_TCHAR(R->Vin.c_str()) : TEXT(""), UTF8_TO_TCHAR(Flow.Source(W.Source).Id.c_str()), W.TOff, W.TDepart, W.WaitS,
+			W.Pair >= 0 ? *(TEXT("AMR-") + FString(UTF8_TO_TCHAR(Flow.PairName(W.Pair).c_str()))) : TEXT(""),
+			W.Slot >= 0 ? UTF8_TO_TCHAR(F->GetVehicleLog().Slots()[static_cast<size_t>(W.Slot)].Id.c_str()) : TEXT(""));
+	}
+	// 실은 차마다
+	std::vector<Twin::FLoadRow> Rows;
+	Flow.LoadRows(T0, T1, Rows);
+	FString Loads = TEXT("level,vin,factory,region,plan_ship,ship,parked_s,queued_s,amr_start_s,lift_s,loaded_s,amr,from_slot\n");
+	for (const Twin::FLoadRow& L : Rows)
+	{
+		const Twin::FVehicleRecord* R = F->GetRecord(L.Sequence);
+		Loads += FString::Printf(TEXT("%s,%s,%s,%s,%s,%d,%.0f,%.0f,%.0f,%.0f,%.0f,AMR-%s,%s\n"), Level, R ? UTF8_TO_TCHAR(R->Vin.c_str()) : TEXT(""), R ? UTF8_TO_TCHAR(R->Factory.c_str()) : TEXT(""),
+			R ? UTF8_TO_TCHAR(R->Region.c_str()) : TEXT(""), R ? UTF8_TO_TCHAR(R->PlanShip.c_str()) : TEXT(""), L.Ship, R ? R->TParked : -1.0, L.TQueued, L.TStart, L.TLift, L.TDrop,
+			UTF8_TO_TCHAR(Flow.PairName(L.Pair).c_str()), L.From >= 0 ? UTF8_TO_TCHAR(F->GetVehicleLog().Slots()[static_cast<size_t>(L.From)].Id.c_str()) : TEXT(""));
+	}
+	// 칸에서 꺼내는 일마다
+	std::vector<Twin::FMoveRow> MoveList;
+	Flow.MoveRows(T0, T1, MoveList);
+	FString MoveCsv = TEXT("level,kind,amr,vin,from_slot,prev_free_s,plan_s,ready_s,start_s,lift_s,drop_s,free_s\n");
+	for (const Twin::FMoveRow& M : MoveList)
+	{
+		const Twin::FVehicleRecord* R = F->GetRecord(M.Sequence);
+		MoveCsv += FString::Printf(TEXT("%s,%s,AMR-%s,%s,%s,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n"), Level, M.Kind == 1 ? TEXT("load") : M.Kind == 2 ? TEXT("rehandle") : TEXT("relocate"),
+			UTF8_TO_TCHAR(Flow.PairName(M.Pair).c_str()), R ? UTF8_TO_TCHAR(R->Vin.c_str()) : TEXT(""), M.From >= 0 ? UTF8_TO_TCHAR(F->GetVehicleLog().Slots()[static_cast<size_t>(M.From)].Id.c_str()) : TEXT(""),
+			M.TPrevFree, M.TPlan, M.TFirst, M.TStart, M.TLift, M.TDrop, M.TFree);
+	}
+	FFileHelper::SaveStringToFile(MoveCsv, *FPaths::Combine(FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard"))), FString::Printf(TEXT("move_%s.csv"), *Name)), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	// 선적 조가 비었는데 일을 정하지 못한 때 (15초마다 한 줄)
+	FString Stalls = TEXT("level,t_s,hub,why,free_load_pairs,queued\n");
+	const TCHAR* Why[4] = {TEXT("route_gap"), TEXT("car_moving"), TEXT("blocker_arriving"), TEXT("closed")};
+	int32 NumStalls = 0;
+	for (const Twin::FLoadStall& S : Flow.LoadStalls())
+	{
+		if (S.T >= T0 && S.T <= T1)
+		{
+			Stalls += FString::Printf(TEXT("%s,%.0f,%s,%s,%d,%d\n"), Level, S.T, UTF8_TO_TCHAR(Flow.HubId(S.Hub).c_str()), Why[FMath::Clamp(S.Why, 0, 3)], S.FreePairs, S.Queued);
+			++NumStalls;
+		}
+	}
+	const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Dashboard")));
+	FFileHelper::SaveStringToFile(Loads, *FPaths::Combine(Dir, FString::Printf(TEXT("load_%s.csv"), *Name)), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	FFileHelper::SaveStringToFile(Stalls, *FPaths::Combine(Dir, FString::Printf(TEXT("load_stall_%s.csv"), *Name)), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	UE_LOG(LogTitanic, Display, TEXT("실은 차 %d대와 선적이 멈춘 때 %d번을 썼습니다"), static_cast<int32>(Rows.size()), NumStalls);
+	Path = FPaths::Combine(Dir, FString::Printf(TEXT("pair_work_%s.csv"), *Name));
+	const bool bPairs = FFileHelper::SaveStringToFile(Pairs, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	const bool bExits = FFileHelper::SaveStringToFile(Exits, *FPaths::Combine(Dir, FString::Printf(TEXT("exit_wait_%s.csv"), *Name)), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	UE_LOG(LogTitanic, Display, TEXT("조별 작업 시간과 출구 대기를 썼습니다 (%s, %.0f ~ %.0f s, 조 %d, 차 %d대)"), Level, T0, T1, Flow.NumPairs(), static_cast<int32>(Waits.size()));
+	return bPairs && bExits;
+}
+
 bool STwinDashboard::Project(const FVector& World, const FGeometry& Geometry, FVector2f& Out) const
 {
 	const ATwinHUD* Owner = Hud.Get();
@@ -1274,6 +1357,15 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 			if (Dashboard->SaveRequest(Path, Args.Num() > 1 ? Args[1] : FString()))
 			{
 				UE_LOG(LogTitanic, Display, TEXT("요청 본문을 저장했습니다: %s"), *Path);
+			}
+		}
+		else if (Verb == TEXT("work"))
+		{
+			// work <이름>: 조별 작업 시간(pair_work_<이름>.csv)과 차량별 출구 대기(exit_wait_<이름>.csv). finish 앞에서 부른다 (로봇 배분의 몫을 적으려면)
+			FString Path;
+			if (Dashboard->SaveWork(Path, Args.Num() > 1 ? Args[1] : FString(TEXT("run"))))
+			{
+				UE_LOG(LogTitanic, Display, TEXT("저장했습니다: %s"), *Path);
 			}
 		}
 		else if (Verb == TEXT("finish"))
