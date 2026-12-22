@@ -106,6 +106,11 @@ def test_moves_cost_load_time(yard):
     many, _ = M.evaluate(req, None, moves, yard=yard)
     assert many["moved"] == 100 and many["blocked"] == 0
     assert many["amr_work_s"] > 0 and many["load_time_s"] > none["load_time_s"]
+    # AMR 이동 거리 (C-04): 옮긴 만큼 늘어난다. 여기서는 B1 앞줄 차를 B6 끝 칸으로 보내 한 대에 약 1,550 m 이고,
+    # 옮긴 칸에서 다시 싣는 길이 바뀐 만큼이 더해진다 (Unreal 의 가짜 응답 어림은 한 대 180 m, DashOrder OrderMoveM)
+    assert none["amr_distance_m"] > 0
+    per = (many["amr_distance_m"] - none["amr_distance_m"]) / 100
+    assert 1000 < per < 3000
 
 
 def test_reserved_assignment(yard):

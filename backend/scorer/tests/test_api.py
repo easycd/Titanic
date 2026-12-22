@@ -14,7 +14,7 @@ from app.main import app
 DEMO = Path(__file__).resolve().parents[1] / "data" / "demo"
 LEVELS = ["NONE", "SMALL", "MEDIUM", "LARGE"]
 SUMMARY_KEYS = {"relocations", "out_of_order", "blocked", "load_time_s", "exit_wait_avg_s", "exit_wait_max_s", "departures", "moved"}
-NULLABLE = {"exit_wait_avg_s", "exit_wait_max_s", "amr_distance_m"}   # 계산 서버가 셈하지 못하면 null (api.md, 9efae03)
+NULLABLE = set()   # 계산 서버가 셈하지 못하면 null 이어도 된다 (api.md, 9efae03). 이 계산 서버는 출구 대기와 AMR 이동 거리를 셈한다 (C-04)
 EXAMPLE = Path(__file__).resolve().parents[3] / "docs" / "dashboard" / "examples" / "order_request.json"   # develop 의 Unreal 요청 예시
 
 
@@ -117,7 +117,7 @@ def test_unreal_example(client):
     m1 = json.loads(EXAMPLE.read_text(encoding="utf-8"))
     r = client.post("/evaluate", json=dict(m1, level="NONE"))
     assert r.status_code == 200, r.text
-    assert r.json()["summary"]["exit_wait_avg_s"] is None
+    assert isinstance(r.json()["summary"]["exit_wait_avg_s"], int)
 
 
 def test_layout_mismatch(client):
@@ -186,3 +186,16 @@ def test_bad_amr_target(client, m3):
     body = dict(m3, events=[dict(type="AMR_FAULT", targets=["AMR-B05", "6"], start_s=m3["base_s"], duration_s=21600)])
     r = client.post("/evaluate", json=body)
     assert r.status_code == 400 and r.json()["code"] == "INVALID_FIELD"
+
+
+def test_exit_wait_grows_with_fewer_park_pairs():
+    """출구 대기 (C-04): 주차 조를 줄이면 늘어난다. Unreal 측정은 B 15·C 8 → 평균 3초, B 10·C 6 → 229초 (api.md).
+    모형은 0초 → 수십 초로, 방향은 같고 크기는 작다 (MODEL.md)."""
+    from app.main import get_plan, get_yard, simple_model
+    state = json.loads((DEMO / "initial_yard.json").read_text(encoding="utf-8"))
+    req = dict(base_s=0, yard=state["yard"], events=[], level="NONE")
+    plan, yard = get_plan("production_plan.csv"), get_yard()
+    full, _ = simple_model.evaluate(req, plan, yard=yard)
+    fewer, _ = simple_model.evaluate(req, plan, yard=yard, robots_plan={"B": {"park": 10}, "C": {"park": 6}})
+    assert full["exit_wait_avg_s"] <= 10
+    assert fewer["exit_wait_avg_s"] > full["exit_wait_avg_s"] and fewer["exit_wait_max_s"] >= fewer["exit_wait_avg_s"]

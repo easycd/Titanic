@@ -39,7 +39,7 @@ log = logging.getLogger("scorer")
 app = FastAPI(title="scorer", version=VERSION, description="계산 서버: 대응안을 만들고 간이 모형으로 예상치를 낸다")
 
 # 간이 모형이 셈하지 않는 칸. api.md(9efae03)대로 null 로 주고, 응답에서 빠지지 않게 한다. Unreal 은 '-' 로 보인다
-NULLABLE = ("exit_wait_avg_s", "exit_wait_max_s", "amr_distance_m")
+NULLABLE = ("exit_wait_avg_s", "exit_wait_max_s", "amr_distance_m")   # 모형이 셈하지 못하면 null (지금은 모두 셈한다. C-04)
 
 
 @lru_cache(maxsize=1)
