@@ -483,6 +483,16 @@ double Saved(STwinDashboard& D, int32 Level)
 	return HasSummary(D, 0) && HasSummary(D, Level) ? D.GetOrder().Jobs[0].Summary.LoadTimeS - D.GetOrder().Jobs[Level].Summary.LoadTimeS : 0.0;
 }
 
+// 서버의 failure_reason 을 화면 글로
+FString FailureText(const FString& Reason)
+{
+	return Reason == TEXT("TIMEOUT") ? FString(TEXT("시간 초과"))
+		: Reason == TEXT("SCORER_UNREACHABLE") ? FString(TEXT("계산 서버 연결 안 됨"))
+		: Reason == TEXT("SCORER_ERROR") ? FString(TEXT("계산 서버 오류"))
+		: Reason == TEXT("INTERRUPTED") ? FString(TEXT("계산 중단됨"))
+		: Reason;
+}
+
 FString SubTitle(STwinDashboard& D, int32 Level)
 {
 	const FDashEventInput& E = D.GetOrder().Event;
@@ -510,7 +520,8 @@ TSharedRef<SWidget> ShipRow(const FOwner& Owner, int32 Level, int32 Index)
 				Text(Of(Owner, [Eta](STwinDashboard& D)
 				{
 					const FDashShipEta* E = Eta(D);
-					return !E ? FString() : E->bOnTime ? FString(TEXT("정시")) : FString::Printf(TEXT("%s 지연"), *Dur(FMath::Max(60.0, E->ExpectedS - E->PlannedS)));
+					// 못 싣는 차가 남으면 예상 출항은 계획 그대로고 on_time 만 false 다. 지어낸 분을 적지 않는다
+					return !E ? FString() : E->bOnTime ? FString(TEXT("정시")) : E->ExpectedS <= E->PlannedS ? FString(TEXT("지연")) : FString::Printf(TEXT("%s 지연"), *Dur(FMath::Max(60.0, E->ExpectedS - E->PlannedS)));
 				}), 13.0f, TAttribute<FSlateColor>::CreateLambda([Owner, Eta]()
 				{
 					const FDash D = Owner.Pin();
@@ -561,7 +572,7 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 			SNew(SVerticalBox).Visibility(When(Owner, Failed))
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 20.0f, 0.0f, 10.0f)
 			[
-				Text(Of(Owner, [Level](STwinDashboard& D) { const FDashJob* J = JobOf(D, Level); return FString::Printf(TEXT("계산 실패 · %s"), J ? *J->Failure : TEXT("")); }),
+				Text(Of(Owner, [Level](STwinDashboard& D) { const FDashJob* J = JobOf(D, Level); return TEXT("계산 실패 · ") + FailureText(J ? J->Failure : FString()); }),
 					14.0f, FSlateColor(Late()), true)
 			]
 			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)

@@ -126,7 +126,7 @@
 
 ## 서버가 없을 때
 
-서버 주소(`Config/DefaultGame.ini` 의 `[/Script/Titanic.TwinDashboardSettings] ServerUrl`)로 요청이 실패하면(연결 실패, 404, 5xx) 가짜 응답을 쓴다(`FDashClient::FakeOrder`). 가짜 응답은 요청한 순간의 야적장 상태로 만든다.
+서버 주소(`Config/DefaultGame.ini` 의 `[/Script/Titanic.TwinDashboardSettings] ServerUrl`)로 보낸 요청에 10초 안에 응답이 없으면(꺼짐, 연결 실패) 가짜 응답을 쓴다. 서버가 보낸 오류(4xx, 5xx)는 그대로 보인다(`FDashClient::FakeOrder`). 가짜 응답은 요청한 순간의 야적장 상태로 만든다.
 
 - `NONE`: 옮기는 차가 없다.
 - `SMALL`: 사용 불가 칸에 선 차 가운데 다음에 출항하는 선박에 실을 차(선박이 정해지지 않았으면 먼저 싣는 지역의 차)만 옮긴다.
