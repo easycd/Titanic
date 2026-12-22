@@ -992,6 +992,7 @@ void FDashClient::Parse(const FString& Body)
 				Out.Relocations = static_cast<int32>(Number(S, TEXT("relocations")));
 				Out.OutOfOrder = static_cast<int32>(Number(S, TEXT("out_of_order")));
 				Out.Blocked = static_cast<int32>(Number(S, TEXT("blocked")));
+				Out.NotLoaded = FMath::RoundToInt32(Maybe(S, TEXT("not_loaded")));
 				Out.LoadTimeS = Number(S, TEXT("load_time_s"));
 				Out.ExitWaitAvgS = Maybe(S, TEXT("exit_wait_avg_s"));
 				Out.ExitWaitMaxS = Maybe(S, TEXT("exit_wait_max_s"));

@@ -483,6 +483,50 @@ double Saved(STwinDashboard& D, int32 Level)
 	return HasSummary(D, 0) && HasSummary(D, Level) ? D.GetOrder().Jobs[0].Summary.LoadTimeS - D.GetOrder().Jobs[Level].Summary.LoadTimeS : 0.0;
 }
 
+// 못 싣는 차. 값이 없으면 -1
+int32 NotLoaded(STwinDashboard& D, int32 Level)
+{
+	return HasSummary(D, Level) ? D.GetOrder().Jobs[Level].Summary.NotLoaded : -1;
+}
+
+FString NotLoadedText(STwinDashboard& D, int32 Level)
+{
+	const int32 N = NotLoaded(D, Level);
+	return N < 0 ? FString(TEXT("-")) : Num(N) + TEXT("대");
+}
+
+// 단계끼리 못 싣는 차 수가 다르다. 덜 싣는 단계가 일찍 끝나므로 단축 시간만으로는 견줄 수 없다
+bool LoadsDiffer(STwinDashboard& D)
+{
+	int32 First = -1;
+	for (int32 L = 0; L < DashLevels; ++L)
+	{
+		const int32 N = NotLoaded(D, L);
+		if (N >= 0 && First >= 0 && N != First)
+		{
+			return true;
+		}
+		First = First < 0 ? N : First;
+	}
+	return false;
+}
+
+// 미대응과의 선적 시간 차이
+FString LoadDiff(STwinDashboard& D, int32 Level)
+{
+	if (Level == 0 || !HasSummary(D, 0) || !HasSummary(D, Level))
+	{
+		return TEXT("-");
+	}
+	const double S = Saved(D, Level);
+	if (FMath::Abs(S) < 30.0)
+	{
+		return TEXT("동일");
+	}
+	const int32 None = NotLoaded(D, 0), Mine = NotLoaded(D, Level);
+	return Dur(FMath::Abs(S)) + (S > 0.0 ? TEXT(" 단축") : Mine >= 0 && Mine < None ? TEXT(" · 더 싣는 만큼 길어짐") : TEXT(" 늘어남"));
+}
+
 // 서버의 failure_reason 을 화면 글로
 FString FailureText(const FString& Reason)
 {
@@ -506,6 +550,8 @@ FString SubTitle(STwinDashboard& D, int32 Level)
 	}
 }
 
+constexpr float CardPad = 4.0f;                               // 카드 표 줄의 위아래. 추천 이유 세 줄까지 들어간다
+
 TSharedRef<SWidget> ShipRow(const FOwner& Owner, int32 Level, int32 Index)
 {
 	const auto Eta = [Level, Index](STwinDashboard& D) -> const FDashShipEta*
@@ -527,7 +573,7 @@ TSharedRef<SWidget> ShipRow(const FOwner& Owner, int32 Level, int32 Index)
 					const FDash D = Owner.Pin();
 					const FDashShipEta* E = D.IsValid() ? Eta(*D) : nullptr;
 					return FSlateColor(E && !E->bOnTime ? Late() : OnTime());
-				})))
+				})), CardPad)
 		];
 }
 
@@ -539,7 +585,7 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 	const auto Picked = [Level](STwinDashboard& D) { return D.GetOrder().Recommended == Level && D.GetOrder().Status == EDashOrder::Done; };
 	const auto Ready = [Done, Picked, Level](STwinDashboard& D) { return Done(D) && (Picked(D) || D.GetPreview() == Level); };      // 단추가 적용인 카드
 	const auto IsPicked = [Owner, Picked]() { const FDash D = Owner.Pin(); return D.IsValid() && D->Snap().bReady && Picked(*D); };
-	const auto Metric = [&Owner](const FText& Name, TFunction<FString(STwinDashboard&)> Value) { return Kv(Text(Name, 13.0f, FSlateColor(Sub())), Text(Of(Owner, Value), 13.0f)); };
+	const auto Metric = [&Owner](const FText& Name, TFunction<FString(STwinDashboard&)> Value) { return Kv(Text(Name, 13.0f, FSlateColor(Sub())), Text(Of(Owner, Value), 13.0f), CardPad); };
 	const TSharedRef<SWidget> Body =
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()
@@ -586,6 +632,19 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 			SNew(SVerticalBox).Visibility(When(Owner, Done))
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 5.0f, 0.0f, 0.0f)
 			[
+				SNew(SHorizontalBox).Visibility(When(Owner, LoadsDiffer))
+				+ SHorizontalBox::Slot().AutoWidth()
+				[
+					BigNumber(Of(Owner, [Level](STwinDashboard& D) { const int32 N = NotLoaded(D, Level); return N < 0 ? FString(TEXT("-")) : Num(N); }),
+						Of(Owner, [Level](STwinDashboard& D) { return FString(NotLoaded(D, Level) < 0 ? TEXT("") : TEXT("대")); }), 40.0f, 19.0f,
+						TAttribute<FSlateColor>::CreateLambda([IsPicked, Level]() { return FSlateColor(IsPicked() ? Accent() : Level == 0 ? Hex(0x8D95A1) : FLinearColor::White); }))
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(10.0f, 0.0f, 0.0f, 8.0f)[Text(LOCTEXT("NotLoadedBig", "못 싣는 차"), 13.0f, FSlateColor(Sub()))]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 5.0f, 0.0f, 0.0f)
+			[
+				SNew(SBox).Visibility(When(Owner, [](STwinDashboard& D) { return !LoadsDiffer(D); }))
+				[
 				BigTime([Owner, Level]() -> TOptional<double>
 				{
 					const FDash D = Owner.Pin();
@@ -596,6 +655,7 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 					const double S = D.IsValid() ? Saved(*D, Level) : 0.0;
 					return FSlateColor(S < -30.0 ? Late() : IsPicked() ? Accent() : Level == 0 ? Hex(0x8D95A1) : FLinearColor::White);
 				}), [Owner, Level]() { const FDash D = Owner.Pin(); return FString(D.IsValid() && Saved(*D, Level) < -30.0 ? TEXT(" 늘어남") : TEXT("")); })
+				]
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 5.0f, 0.0f, 12.0f)
 			[
@@ -609,23 +669,30 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 						{
 							return;
 						}
+						// 단축 시간, 못 싣는 차 수가 다르면 미대응보다 더 싣는 차
+						const auto Gain = [&D, bCars = LoadsDiffer(*D)](int32 L)
+						{
+							return !bCars ? Saved(*D, L) : NotLoaded(*D, 0) < 0 || NotLoaded(*D, L) < 0 ? 0.0 : static_cast<double>(NotLoaded(*D, 0) - NotLoaded(*D, L));
+						};
 						double Best = 1.0;
 						for (int32 L = 1; L < DashLevels; ++L)
 						{
-							Best = FMath::Max(Best, Saved(*D, L));
+							Best = FMath::Max(Best, Gain(L));
 						}
-						const float F = static_cast<float>(FMath::Clamp(Saved(*D, Level) / Best, 0.0, 1.0));
+						const float F = static_cast<float>(FMath::Clamp(Gain(Level) / Best, 0.0, 1.0));
 						P.Box(FVector2f::ZeroVector, FVector2f(P.Size().X * F, P.Size().Y), Accent(), 1);
 					})
 				]
 			]
+			+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility(When(Owner, LoadsDiffer))[Metric(LOCTEXT("LoadDiff", "선적 시간 차이"), [Level](STwinDashboard& D) { return LoadDiff(D, Level); })]]
+			+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility(When(Owner, [](STwinDashboard& D) { return !LoadsDiffer(D); }))[Metric(LOCTEXT("NotLoaded", "못 싣는 차"), [Level](STwinDashboard& D) { return NotLoadedText(D, Level); })]]
 			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("Moved", "재배치 차량"), [Level](STwinDashboard& D) { return Num(D.GetOrder().Jobs[Level].Summary.Moved) + TEXT("대"); })]
 			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("AmrWork", "AMR 작업 시간"), [Level](STwinDashboard& D) { return Dur(D.GetOrder().Jobs[Level].Summary.AmrWorkS); })]
 			+ SVerticalBox::Slot().AutoHeight()[ShipRow(Owner, Level, 0)]
 			+ SVerticalBox::Slot().AutoHeight()[ShipRow(Owner, Level, 1)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 0.0f)
 			[
-				SNew(SBox).MaxDesiredHeight(40.0f).Clipping(EWidgetClipping::ClipToBounds).Visibility(When(Owner, Picked))
+				SNew(SBox).MaxDesiredHeight(48.0f).Clipping(EWidgetClipping::ClipToBounds).Visibility(When(Owner, Picked))
 				[
 					SNew(STextBlock).Text(Of(Owner, [](STwinDashboard& D) { return D.GetOrder().Reason; })).Font(Font(12.5f)).ColorAndOpacity(Sub()).AutoWrapText(true)
 				]
@@ -706,7 +773,7 @@ TSharedRef<SWidget> Cards(const FOwner& Owner)
 		[
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Title(LOCTEXT("CompareTitle", "대응안 비교"), 15.0f)]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10.0f, 0.0f, 0.0f, 0.0f)[Text(LOCTEXT("Predicted", "단축 시간 · 예측값"), 12.5f, FSlateColor(Sub()))]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10.0f, 0.0f, 0.0f, 0.0f)[Text(Of(Owner, [](STwinDashboard& D) { return FString(LoadsDiffer(D) ? TEXT("못 싣는 차 · 예측값") : TEXT("단축 시간 · 예측값")); }), 12.5f, FSlateColor(Sub()))]
 			+ SHorizontalBox::Slot().FillWidth(1.0f)
 			// 계산이 끝나지 않았거나 서버의 답이 아닐 때만
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
