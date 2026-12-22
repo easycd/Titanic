@@ -1,6 +1,7 @@
 // 최적화 전후를 같은 조건으로 재는 명령.
 //   Titanic.Bench <이름> [시점 이름의 일부] [quit]   시점마다 6초를 두고 10초를 잰다. 결과는 Saved/Bench/<이름>/
 //   Titanic.Frames <이름> <장소> <시각> <배속> [장 수] [회전 도/초] [디지털] [quit]   시간을 1/30초로 고정하고 이어지는 화면을 그대로 남긴다. 결과는 Saved/Screenshots/Frames/<이름>/
+//   Titanic.AA <이름> [방식 이름의 일부 | @목록 파일] [quit]   안티에일리어싱 방식마다 멈춘 화면, 카메라를 돌리는 화면, 프레임 시간을 남긴다. 결과는 Saved/AA/<이름>/
 #include "Containers/Ticker.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
@@ -83,7 +84,7 @@ struct FBench
 {
 	TWeakObjectPtr<UWorld> World;
 	FString Label, Filter;
-	bool bQuit = false, bStarted = false, bMeasuring = false;
+	bool bQuit = false, bStarted = false, bMeasuring = false, bWarm = false;
 	int32 Index = 0;
 	float Elapsed = 0.0f;
 	double Evaluate = 0.0, Apply = 0.0, MaxTick = 0.0;
@@ -145,9 +146,10 @@ struct FBench
 			{
 				Pawn->Follow(Sequence);
 			}
-			if (Elapsed > 6.0f)
+			// 실행한 직후에는 셰이더와 텍스처가 올라오느라 느리므로 첫 시점은 더 기다린다
+			if (Elapsed > (bWarm ? 6.0f : 40.0f))
 			{
-				bMeasuring = true;
+				bMeasuring = bWarm = true;
 				Elapsed = 0.0f;
 				Times.Reset();
 				Game = Render = Rhi = Gpu = Draws = Prims = Evaluate = Apply = MaxTick = 0.0;
@@ -236,6 +238,184 @@ struct FFrames
 		return false;
 	}
 };
+
+struct FAntiAliasing
+{
+	const TCHAR* Name;
+	const TCHAR* Commands;
+};
+
+// 앞의 방식이 바꾼 값이 남지 않도록 모두 같은 변수를 적는다
+#define TWIN_AA(Method, Percent, Thin, History) TEXT("r.AntiAliasingMethod " #Method "|r.ScreenPercentage " #Percent "|r.TSR.ThinGeometryDetection " #Thin "|r.TSR.History.ScreenPercentage " #History)
+const FAntiAliasing AntiAliasings[] = {
+	{TEXT("ref"), TWIN_AA(4, 200, 0, 200)},                // 견줄 기준: 가로세로 두 배로 그려 줄인 화면
+	{TEXT("tsr73"), TWIN_AA(4, 0, 0, 200)},
+	{TEXT("tsr73_thin"), TWIN_AA(4, 0, 1, 200)},
+	{TEXT("tsr85_thin"), TWIN_AA(4, 85, 1, 200)},
+	{TEXT("tsr100"), TWIN_AA(4, 100, 0, 200)},
+	{TEXT("tsr100_thin"), TWIN_AA(4, 100, 1, 200)},
+	{TEXT("tsr100_thin_h100"), TWIN_AA(4, 100, 1, 100)},
+	{TEXT("taa73"), TWIN_AA(2, 0, 0, 200)},
+	{TEXT("taa100"), TWIN_AA(2, 100, 0, 200)},
+	{TEXT("fxaa100"), TWIN_AA(1, 100, 0, 200)},
+	{TEXT("smaa100"), TWIN_AA(5, 100, 0, 200)},
+	{TEXT("none100"), TWIN_AA(0, 100, 0, 200)},
+};
+#undef TWIN_AA
+
+struct FAntiAliasingTest
+{
+	TWeakObjectPtr<UWorld> World;
+	FString Label, Filter;
+	TArray<TPair<FString, FString>> Methods;               // 이름, 콘솔 명령(| 로 나눈다)
+	bool bQuit = false;
+	int32 Place = 0, Index = -1, Stage = 0, Pan = 0;
+	float Elapsed = 0.0f;
+	double Gpu = 0.0;
+	int32 Frames = 0;
+	FRotator Start = FRotator::ZeroRotator;
+	FString Table = TEXT("place,method,fps,ms,gpu_ms\n");
+
+	FString Folder() const { return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("AA"), Label)); }
+
+	void Shot(const FString& Kind) const
+	{
+		static const TCHAR* Sites[] = {TEXT("yard"), TEXT("pier"), TEXT("factory")};
+		FScreenshotRequest::RequestScreenshot(FPaths::Combine(Folder(), FString::Printf(TEXT("%s_%s_%s.png"), Sites[Place], *Methods[Index].Key, *Kind)), false, false);
+	}
+
+	bool Tick(float DeltaTime)
+	{
+		static const TCHAR* Sites[] = {TEXT("yard"), TEXT("pier"), TEXT("factory")};
+		ATwinFactory* Factory = ATwinFactory::Find(World.Get());
+		APlayerController* Player = World.IsValid() ? World->GetFirstPlayerController() : nullptr;
+		if (!World.IsValid())
+		{
+			return false;
+		}
+		Elapsed += DeltaTime;
+		if (Stage == 0)                                     // 장소로 가서 화면이 가라앉으면 시간을 멈춘다
+		{
+			if (Index < 0 && Setup(World.Get(), Sites[Place], Busy, 1.0f, false))
+			{
+				Index = 0;
+				Elapsed = 0.0f;
+			}
+			if (Index < 0 || Elapsed < 8.0f)
+			{
+				return true;
+			}
+			Factory->bPaused = !Filter.Contains(TEXT("live"));   // 목록 이름에 live 가 있으면 멈추지 않고 잰다
+			Start = Player->GetControlRotation();
+			Stage = 1;
+		}
+		if (Stage == 1)
+		{
+			if (Index >= Methods.Num())
+			{
+				Index = -1;
+				Stage = 0;
+				if (++Place < UE_ARRAY_COUNT(Sites))
+				{
+					return true;
+				}
+				FFileHelper::SaveStringToFile(Table, *FPaths::Combine(Folder(), TEXT("aa.csv")));
+				UE_LOG(LogTitanic, Display, TEXT("[AA] 끝: %s"), *Folder());
+				if (bQuit)
+				{
+					FPlatformMisc::RequestExit(false);
+				}
+				return false;
+			}
+			TArray<FString> Commands;
+			Methods[Index].Value.ParseIntoArray(Commands, TEXT("|"));
+			for (const FString& Command : Commands)
+			{
+				GEngine->Exec(World.Get(), *Command);
+			}
+			Player->SetControlRotation(Start);
+			Stage = 2;
+			Elapsed = 0.0f;
+			return true;
+		}
+		if (Stage == 2)                                     // 3초 뒤부터 4초를 잰다
+		{
+			if (Elapsed < 3.0f)
+			{
+				Gpu = 0.0;
+				Frames = 0;
+				return true;
+			}
+			++Frames;
+			Gpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+			if (Elapsed < 7.0f)
+			{
+				return true;
+			}
+			const float Span = Elapsed - 3.0f;
+			const FString Row = FString::Printf(TEXT("%s,%s,%.1f,%.2f,%.2f"), Sites[Place], *Methods[Index].Key, Frames / Span, Span * 1000.0f / Frames, Gpu / Frames);
+			Table += Row + TEXT("\n");
+			UE_LOG(LogTitanic, Display, TEXT("[AA] %s"), *Row);
+			Shot(TEXT("still"));
+			Pan = 0;
+			Stage = 3;
+			FApp::SetUseFixedTimeStep(true);
+			FApp::SetFixedDeltaTime(1.0 / 60.0);
+			return true;
+		}
+		// 1초에 8도씩 돌리며 이어지는 여섯 장을 남긴다
+		if (++Pan <= 40)
+		{
+			Player->SetControlRotation(Start + FRotator(0.0, Pan * 8.0 / 60.0, 0.0));
+			if (Pan > 34)
+			{
+				Shot(FString::Printf(TEXT("pan%d"), Pan - 34));
+			}
+			return true;
+		}
+		FApp::SetUseFixedTimeStep(false);
+		++Index;
+		Stage = 1;
+		return true;
+	}
+};
+
+FAutoConsoleCommandWithWorldAndArgs GCmdAntiAliasing(
+	TEXT("Titanic.AA"), TEXT("안티에일리어싱 방식을 견준다. 인자: <이름> [방식 이름의 일부] [quit]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		TSharedRef<FAntiAliasingTest> Test = MakeShared<FAntiAliasingTest>();
+		Test->World = World;
+		Test->bQuit = Args.Contains(TEXT("quit"));
+		Test->Label = Args.Num() > 0 ? Args[0] : FString(TEXT("aa"));
+		Test->Filter = Args.Num() > 1 && Args[1] != TEXT("quit") ? Args[1] : FString();
+		TArray<FString> Lines;
+		if (Test->Filter.StartsWith(TEXT("@")) && FFileHelper::LoadFileToStringArray(Lines, *Test->Filter.RightChop(1)))
+		{
+			// 한 줄에 하나씩 "이름|명령|명령". 첫 줄의 명령은 모든 줄 앞에 붙여 앞의 값을 되돌린다
+			FString Reset;
+			for (const FString& Line : Lines)
+			{
+				FString Name, Commands;
+				if (Line.Split(TEXT("|"), &Name, &Commands))
+				{
+					Reset = Reset.IsEmpty() ? Commands : Reset;
+					Test->Methods.Emplace(Name, Reset + TEXT("|") + Commands);
+				}
+			}
+		}
+		else
+		{
+			for (const FAntiAliasing& Method : AntiAliasings)
+			{
+				if (FString(Method.Name).Contains(Test->Filter) || Test->Filter.IsEmpty())
+				{
+					Test->Methods.Emplace(Method.Name, Method.Commands);
+				}
+			}
+		}
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Test](float DeltaTime) { return Test->Tick(DeltaTime); }));
+	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdBench(
 	TEXT("Titanic.Bench"), TEXT("정해 둔 조건에서 프레임 시간을 잰다. 인자: <이름> [시점 이름의 일부] [quit]"),

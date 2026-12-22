@@ -530,6 +530,14 @@ void ATwinFactory::Apply(bool bExact)
 			}
 		}
 	}
+	if (bExact)
+	{
+		UTwinPart::SyncAll();
+	}
+	else
+	{
+		UTwinPart::SyncSome();
+	}
 }
 
 void ATwinFactory::PaintLikeCar(int32 Slot)
@@ -2457,6 +2465,7 @@ int32 ATwinFactory::CheckYard(double Seconds, double Back)
 	{
 		Flow.Evaluate(T, YardFrame);
 		YardView->Update(Scene, Flow, YardFrame, T, [this](int64 Sequence) { return ColorOf(Sequence); }, [this](int64 Sequence) { return KindOf(Sequence); });
+		UTwinPart::SyncAll();
 		Bodies.Reset();
 		YardView->Bodies(Bodies);
 		++Samples;

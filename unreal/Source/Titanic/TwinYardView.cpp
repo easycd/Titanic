@@ -30,20 +30,20 @@ bool Same(const Twin::FMat4& A, const Twin::FMat4& B)
 }
 
 // 그 자리에 놓인 인스턴스를 뺀다. 번호는 뺄 때마다 바뀌므로 자리로 찾는다 (묶음 하나에 많아야 백여 대)
-void RemoveAt(UHierarchicalInstancedStaticMeshComponent& Component, const TArray<FVector>& Places)
+void RemoveAt(UHierarchicalInstancedStaticMeshComponent& Component, const TArray<FVector>& Gone)
 {
 	TArray<int32> Found;
 	for (int32 I = Component.GetInstanceCount() - 1; I >= 0; --I)
 	{
 		FTransform At;
-		if (Component.GetInstanceTransform(I, At, true) && Places.ContainsByPredicate([&At](const FVector& P) { return P.Equals(At.GetLocation(), 1.0); }))
+		if (Component.GetInstanceTransform(I, At, true) && Gone.ContainsByPredicate([&At](const FVector& P) { return P.Equals(At.GetLocation(), 1.0); }))
 		{
 			Found.Add(I);
 		}
 	}
-	if (Found.Num() != Places.Num())
+	if (Found.Num() != Gone.Num())
 	{
-		UE_LOG(LogTitanic, Warning, TEXT("야적장: 뺄 차 %d대 가운데 %d대만 찾았습니다"), Places.Num(), Found.Num());
+		UE_LOG(LogTitanic, Warning, TEXT("야적장: 뺄 차 %d대 가운데 %d대만 찾았습니다"), Gone.Num(), Found.Num());
 	}
 	Component.RemoveInstances(Found, true);
 }

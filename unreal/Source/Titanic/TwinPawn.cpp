@@ -8,6 +8,7 @@
 #include "TwinData.h"
 #include "TwinFactory.h"
 #include "TwinHUD.h"
+#include "TwinUnit.h"
 #include "Dashboard/DashModel.h"
 #include "Dashboard/TwinDashboard.h"
 
@@ -151,6 +152,7 @@ bool ATwinPawn::PickAt(const FVector2D& Screen, int64& OutSequence) const
 	double Reach = 600000.0;
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TwinPick), false, this);
+	UTwinPart::SyncAll();
 	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Direction * Reach, ECC_Visibility, Params))
 	{
 		Reach = Hit.Distance + 150.0;
@@ -170,6 +172,7 @@ FString ATwinPawn::PickAmrAt(const FVector2D& Screen) const
 	double Reach = 600000.0;
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TwinPickAmr), false, this);
+	UTwinPart::SyncAll();
 	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Direction * Reach, ECC_Visibility, Params))
 	{
 		Reach = Hit.Distance + 300.0;
