@@ -163,7 +163,7 @@ async def evaluate(req: EvaluateRequest):
 
 @app.post("/recommend", response_model=RecommendResponse)
 async def recommend(req: RecommendRequest):
-    return pick_recommendation(req.results)
+    return pick_recommendation(req.results, req.events)
 
 
 PLAN_COLUMNS = list(PlanChange.model_fields)

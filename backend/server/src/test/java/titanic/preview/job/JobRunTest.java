@@ -29,6 +29,7 @@ import titanic.preview.scorer.dto.EvaluateRequest;
 import titanic.preview.scorer.dto.EvaluateResult;
 import titanic.preview.scorer.dto.RecommendRequest;
 import titanic.preview.scorer.dto.Recommendation;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 /** 줄에서 꺼내기, 동시에 끝나기, 다시 켜지기. 서버의 일꾼은 멈춰 두고 테스트가 직접 돌린다 */
 class JobRunTest extends IntegrationTest {
@@ -51,8 +52,8 @@ class JobRunTest extends IntegrationTest {
                 String id = createOrder("k" + round);
                 AtomicInteger recommended = new AtomicInteger();
                 CyclicBarrier together = new CyclicBarrier(2);
-                JobProcessor alone = new JobProcessor(jobs, new StubScorer(null, recommended));
-                JobProcessor racing = new JobProcessor(jobs, new StubScorer(together, recommended));
+                JobProcessor alone = new JobProcessor(jobs, new StubScorer(null, recommended), new SimpleMeterRegistry());
+                JobProcessor racing = new JobProcessor(jobs, new StubScorer(together, recommended), new SimpleMeterRegistry());
 
                 // 둘을 먼저 끝내고, 남은 둘의 계산이 같은 순간에 끝나게 한다
                 alone.process(jobs.claimNext().orElseThrow());

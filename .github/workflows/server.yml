@@ -6,11 +6,13 @@ on:
       - "backend/**"
       - "infra/**"
       - ".github/workflows/**"
+      - "unreal/Content/Data/sim/sailing_plan.csv"
   pull_request:
     paths:
       - "backend/**"
       - "infra/**"
       - ".github/workflows/**"
+      - "unreal/Content/Data/sim/sailing_plan.csv"
 
 jobs:
   test-and-build:
@@ -63,7 +65,8 @@ jobs:
           docker build \
             -t ghcr.io/hyundai-autoeversw/titanic-scorer:${{ github.sha }} \
             -t ghcr.io/hyundai-autoeversw/titanic-scorer:develop \
-            -f backend/fake-scorer/Dockerfile \
+            --build-arg TITANIC_REVISION=${{ github.sha }} \
+            -f backend/scorer/Dockerfile \
             .
 
       - name: 계산 서버 이미지 올리기
@@ -75,6 +78,9 @@ jobs:
   deploy:
     needs: test-and-build
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    concurrency:
+      group: deploy-ec2
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -91,7 +97,7 @@ jobs:
 
       - name: compose 파일 올리기
         run: |
-          scp -r -i ~/.ssh/deploy_key infra/compose.prod.yaml infra/prometheus ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:~/titanic/
+          scp -r -i ~/.ssh/deploy_key infra/compose.prod.yaml infra/prometheus infra/grafana ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:~/titanic/
 
       - name: 새 이미지로 다시 띄우기
         run: |

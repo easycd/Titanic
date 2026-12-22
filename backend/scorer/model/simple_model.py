@@ -496,8 +496,10 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
     load_start = min((ship_start(s) for s in ships.values()), default=base)
     # 배별 선적이면 마지막 마감까지 들어오는 차를 세운다. 한 번만 싣는 방식이면 선적 시작까지만
     horizon = max((ship_cutoff(s) for s in ships.values()), default=load_start) if p["rolling_loading"] else load_start
+    # 이미 칸에 있거나 오는 중(reserved)인 차는 빼고. 공장마다 따로 나와서 next_seq 뒤의 차가 벌써 나왔을 수 있다
+    # (yard_1000: seq 3666~3671 가운데 4대가 reserved). 빼지 않으면 한 차가 칸 두 개를 차지한다
     arrivals = [(off + p["t_transit"].get(r["factory"], 400), seq, r)
-                for seq, r, off in planned_off(plan, events, y.get("next_seq", 0), p)]
+                for seq, r, off in planned_off(plan, events, y.get("next_seq", 0), p) if r["vin"] not in where]
     arrivals.sort(key=lambda a: a[0])
     parked_at = {v: -FOREVER for v in occ.values()}  # 차가 칸에 선 시각. 기준 시각에 이미 선 차는 처음부터
     pointer = 0

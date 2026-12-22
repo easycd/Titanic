@@ -112,6 +112,45 @@ def test_recommend_rule(client, results, want):
     assert r.status_code == 200 and r.json()["level"] == want
 
 
+@pytest.mark.parametrize("results, want, has, lacks", [
+    # 모든 단계가 같으면(출고 지연) 무대응. 같은데도 "늦는 배가 가장 적은 단계"라고 쓰지 않는다
+    ([_result(lv, 0, 237666, late=1) for lv in LEVELS], "NONE", ["나아지지 않아"], ["가장 적은"]),
+    # 늦는 배는 같고 선적만 7분 당겨지면(AMR 고장 SMALL) 당겨진 것을 이유로 쓰되, 한 시간 안이라 숫자는 내세우지 않는다
+    ([_result("NONE", 0, 238621, late=1)] + [_result(lv, 0, 238200, late=1) for lv in ("SMALL", "MEDIUM", "LARGE")],
+     "SMALL", ["선적이 조금 일찍", "그래도 1척은 늦습니다"], ["가장 적은", "옮깁니다", "7분"]),
+    # 못 싣는 차가 줄고 더 싣느라 선적이 늦게 끝나면(B1 끝까지 MEDIUM) 둘 다 쓴다
+    ([_result("NONE", 0, 178505, late=2, not_loaded=924), _result("SMALL", 93, 186483, late=2, not_loaded=613),
+      _result("MEDIUM", 758, 234430, late=1, not_loaded=46), _result("LARGE", 758, 234430, late=1, not_loaded=46)],
+     "MEDIUM", ["2척에서 1척", "924대에서 46대", "15.5시간 늦게", "758대를 옮기고"], []),
+    # 무대응도 정시면 바꾸지 않는다
+    ([_result(lv, 0, 232763, late=0) for lv in LEVELS], "NONE", ["무대응으로도"], []),
+])
+def test_recommend_reason(client, results, want, has, lacks):
+    """이유는 무대응과 견줘 실제로 가른 것을 쓴다 (2026-12-22, 숫자는 10:00 시연 이벤트의 계산값)."""
+    body = client.post("/recommend", json=dict(events=[], results=results)).json()
+    assert body["level"] == want
+    assert all(s in body["reason"] for s in has), body["reason"]
+    assert not any(s in body["reason"] for s in lacks), body["reason"]
+
+
+B1_HALF = [dict(type="ZONE_CLOSED", target="B1", amount=0.5, start_s=57600, duration_s=43200)]
+
+
+@pytest.mark.parametrize("events, has, lacks", [
+    # B1 50% 12시간: 차를 안 옮겨도 대응안이면 곧 닫힐 칸에 새 차를 세우지 않아 제때 떠난다. 그 까닭을 쓴다
+    (B1_HALF, ["곧 닫힐 칸에 새 차를 세우지 않아", "무대응이면 1척이 늦습니다"], ["가장 적습니다"]),
+    # 구역 폐쇄가 아니면 그 까닭을 쓰지 않는다
+    ([], ["가장 적습니다(0대)"], ["곧 닫힐 칸"]),
+])
+def test_recommend_reason_zone_no_moves(client, events, has, lacks):
+    results = [_result("NONE", 0, 238176, late=1)] + [_result(lv, 0, 232776, late=0) for lv in ("SMALL", "MEDIUM", "LARGE")]
+    body = client.post("/recommend", json=dict(events=events, results=results)).json()
+    want = "SMALL"
+    assert body["level"] == want
+    assert all(s in body["reason"] for s in has), body["reason"]
+    assert not any(s in body["reason"] for s in lacks), body["reason"]
+
+
 def test_unreal_example(client):
     """develop 의 api.md 예시 요청(closed_slots 범위 모양, layout, ships[].load_start_s, vehicles[].plan_off_s)을 받는다."""
     m1 = json.loads(EXAMPLE.read_text(encoding="utf-8"))
@@ -206,6 +245,8 @@ def test_exit_wait_grows_with_fewer_park_pairs():
     (dict(type="DELIVERY_DELAY", target="F2", delay_s=7200), "count"),
     (dict(type="DELIVERY_DELAY", target="F2", count=38), "delay_s"),
     (dict(type="ZONE_CLOSED", amount=0.5, duration_s=43200), "target"),
+    (dict(type="AMR_FAULT", duration_s=21600), "targets"),
+    (dict(type="AMR_FAULT", targets=[], duration_s=21600), "targets"),
 ])
 def test_event_required_fields(client, m3, event, field):
     """종류마다 꼭 있어야 하는 칸이 빠지면 400 MISSING_FIELD (예전에는 출고 지연이 500)."""
