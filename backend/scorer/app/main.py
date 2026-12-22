@@ -105,7 +105,10 @@ def _field(loc: tuple) -> str:
 @app.exception_handler(RequestValidationError)
 async def invalid_body(_: Request, exc: RequestValidationError):
     first = (exc.errors() or [{}])[0]
-    field = _field(tuple(first.get("loc", ())))
+    loc = tuple(first.get("loc", ()))
+    if (first.get("ctx") or {}).get("field"):           # 이벤트 종류마다 꼭 있어야 하는 칸 (models.Event)
+        loc += (first["ctx"]["field"],)
+    field = _field(loc)
     if first.get("type") == "missing":
         return error(400, "MISSING_FIELD", f"{field} 이 없습니다.", field or None)
     return error(400, "INVALID_FIELD", f"{field or '본문'} 이 틀렸습니다: {first.get('msg', '')}", field or None)

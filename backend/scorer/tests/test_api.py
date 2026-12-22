@@ -199,3 +199,17 @@ def test_exit_wait_grows_with_fewer_park_pairs():
     fewer, _ = simple_model.evaluate(req, plan, yard=yard, robots_plan={"B": {"park": 10}, "C": {"park": 6}})
     assert full["exit_wait_avg_s"] <= 10
     assert fewer["exit_wait_avg_s"] > full["exit_wait_avg_s"] and fewer["exit_wait_max_s"] >= fewer["exit_wait_avg_s"]
+
+
+@pytest.mark.parametrize("event, field", [
+    (dict(type="DELIVERY_DELAY", count=38, delay_s=7200), "target"),
+    (dict(type="DELIVERY_DELAY", target="F2", delay_s=7200), "count"),
+    (dict(type="DELIVERY_DELAY", target="F2", count=38), "delay_s"),
+    (dict(type="ZONE_CLOSED", amount=0.5, duration_s=43200), "target"),
+])
+def test_event_required_fields(client, m3, event, field):
+    """종류마다 꼭 있어야 하는 칸이 빠지면 400 MISSING_FIELD (예전에는 출고 지연이 500)."""
+    body = dict(m3, events=[dict(event, start_s=m3["base_s"])])
+    r = client.post("/evaluate", json=body)
+    assert r.status_code == 400
+    assert r.json()["code"] == "MISSING_FIELD" and r.json()["field"] == f"events[0].{field}"

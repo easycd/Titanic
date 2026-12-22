@@ -11,7 +11,8 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 
 class Level(str, Enum):
@@ -41,6 +42,16 @@ class Event(Loose):
     start_s: float
     duration_s: Optional[float] = None
     known_s: Optional[float] = None
+
+    # 종류마다 꼭 있어야 하는 칸 (api.md "이벤트"). 출고 지연에서 빠지면 계산 중에 오류(500)가 났고,
+    # 사용 불가에서 target 이 빠지면 아무 칸도 막지 않은 채 계산했다 (2026-12-22)
+    @model_validator(mode="after")
+    def _required_by_type(self):
+        need = {"ZONE_CLOSED": ("target",), "DELIVERY_DELAY": ("target", "count", "delay_s")}.get(self.type, ())
+        for name in need:
+            if getattr(self, name) is None:
+                raise PydanticCustomError("missing", "{type} 에는 {field} 이 있어야 합니다", dict(type=self.type, field=name))
+        return self
 
 
 # ---------------------------------------------------------------- 6.2 대기장 상태
