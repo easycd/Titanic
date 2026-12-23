@@ -2,6 +2,7 @@
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -89,7 +90,7 @@ T* Tagged(T* Actor, const FString& Label, const TCHAR* Folder)
 }
 }
 
-bool FTwinBuilder::Run(bool bMeshes, bool bLevel)
+bool FTwinBuilder::Run(bool bMeshes, bool bLevel, const FString& Only)
 {
 	FString Error;
 	if (!TwinData::LoadScene(Scene, Error))
@@ -100,7 +101,7 @@ bool FTwinBuilder::Run(bool bMeshes, bool bLevel)
 	bool bOk = true;
 	if (bMeshes)
 	{
-		bOk = ImportMeshes() && bOk;
+		bOk = ImportMeshes(Only) && bOk;
 		DigitalMaterials();
 		UEditorLoadingAndSavingUtils::SavePackages(Touched, false);
 	}
@@ -772,7 +773,7 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	return Mesh;
 }
 
-bool FTwinBuilder::ImportMeshes()
+bool FTwinBuilder::ImportMeshes(const FString& Only)
 {
 	const FString SourceDir = FPaths::Combine(FPaths::ProjectDir(), TEXT("SourceArt"), TEXT("Models"));
 	TArray<FString> Files;
@@ -792,6 +793,17 @@ bool FTwinBuilder::ImportMeshes()
 		{
 			Parts.Add(UTF8_TO_TCHAR(Part.Mesh.c_str()), &Part);
 		}
+	}
+
+	TArray<FString> Wanted;
+	Only.ParseIntoArray(Wanted, TEXT(","));
+	const TArray<FString> AllFiles = Files;
+	if (Wanted.Num() > 0)
+	{
+		Files.RemoveAll([&Wanted](const FString& File)
+		{
+			return !Wanted.ContainsByPredicate([&File](const FString& Name) { return File.Contains(Name); });
+		});
 	}
 
 	int32 Failed = 0, NoHull = 0;
@@ -819,7 +831,7 @@ bool FTwinBuilder::ImportMeshes()
 	}
 	for (const TPair<FString, const Twin::FPartDef*>& Pair : Parts)
 	{
-		if (!Files.Contains(Pair.Key + TEXT(".glb")))
+		if (!AllFiles.Contains(Pair.Key + TEXT(".glb")))
 		{
 			UE_LOG(LogTitanic, Error, TEXT("assets.json 의 메시 %s 에 해당하는 GLB 가 없습니다"), *Pair.Key);
 			++Failed;
@@ -962,6 +974,51 @@ void FTwinBuilder::PlaceEnvironment(UWorld* World)
 	UE_LOG(LogTitanic, Display, TEXT("조명 %d개 배치"), Lamps);
 }
 
+// 가까운 나무. a_site.py 가 남긴 SourceArt/Env/trees.csv 의 자리에 메시마다 인스턴스로 놓는다. 줄기 충돌체는 surroundings__green 에 있다.
+void FTwinBuilder::PlaceTrees(UWorld* World)
+{
+	TArray<FString> Lines;
+	const FString Path = FPaths::Combine(FPaths::ProjectDir(), TEXT("SourceArt/Env/trees.csv"));
+	if (!FFileHelper::LoadFileToStringArray(Lines, *Path))
+	{
+		UE_LOG(LogTitanic, Error, TEXT("나무 자리표를 읽지 못했습니다: %s"), *Path);
+		return;
+	}
+	TMap<FString, TArray<FTransform>> Spots;
+	for (int32 I = 1; I < Lines.Num(); ++I)
+	{
+		TArray<FString> C;
+		if (Lines[I].ParseIntoArray(C, TEXT(",")) != 8)
+		{
+			continue;
+		}
+		const auto Num = [&C](int32 K) { return FCString::Atod(*C[K]); };
+		Spots.FindOrAdd(C[0]).Emplace(FRotator(0.0, -Num(4), 0.0), FVector(Num(1), -Num(2), Num(3)) * 100.0, FVector(Num(5), Num(6), Num(7)));
+	}
+	int32 Count = 0;
+	for (const TPair<FString, TArray<FTransform>>& Spot : Spots)
+	{
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Meshes/%s.%s"), *Spot.Key, *Spot.Key));
+		AActor* Actor = Mesh ? World->SpawnActor<AActor>() : nullptr;
+		if (!Actor)
+		{
+			UE_LOG(LogTitanic, Error, TEXT("나무 메시 %s 가 없습니다"), *Spot.Key);
+			continue;
+		}
+		UInstancedStaticMeshComponent* Trees = NewObject<UInstancedStaticMeshComponent>(Actor, TEXT("Trees"), RF_Transactional);
+		Trees->SetMobility(EComponentMobility::Static);
+		Trees->SetStaticMesh(Mesh);
+		Trees->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Actor->SetRootComponent(Trees);
+		Actor->AddInstanceComponent(Trees);
+		Trees->RegisterComponent();
+		Trees->AddInstances(Spot.Value, false, true);
+		Tagged(Actor, Spot.Key, TEXT("Twin/Building"));
+		Count += Spot.Value.Num();
+	}
+	UE_LOG(LogTitanic, Display, TEXT("나무 %d그루를 메시 %d가지로 배치"), Count, Spots.Num());
+}
+
 bool FTwinBuilder::BuildLevel()
 {
 	UWorld* World = FPackageName::DoesPackageExist(MapPackage)
@@ -988,6 +1045,7 @@ bool FTwinBuilder::BuildLevel()
 	}
 
 	PlaceStatics(World);
+	PlaceTrees(World);
 	PlaceEnvironment(World);
 
 	if (!UEditorLoadingAndSavingUtils::SaveMap(World, MapPackage))

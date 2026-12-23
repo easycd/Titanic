@@ -31,6 +31,7 @@ struct FScenario
 	float TimeScale;
 	bool bDigital = false;
 	bool bFollow = false;                                  // 움직이는 차를 따라간다
+	FVector Eye = FVector::ZeroVector, Target = FVector::ZeroVector;   // Place 가 at 일 때 보는 자리 (공장 좌표 m)
 };
 
 const double Early = 3600.0, Busy = 90000.0;               // 야적장이 비어 갈 때와 차가 많이 쌓였을 때
@@ -49,6 +50,38 @@ const FScenario Scenarios[] = {
 	{TEXT("yard_busy_digital"), TEXT("yard"), Busy, 1.0f, true},
 	{TEXT("pier_busy_x1"), TEXT("pier"), Busy, 1.0f},
 	{TEXT("pier_busy_x60"), TEXT("pier"), Busy, 60.0f},
+	// 공장 바깥. 화면 버튼 없이 찍는다. Titanic.Bench <이름> ext_ 로 이것만 돌린다
+	{TEXT("ext_ev_air"), TEXT("at"), Early, 1.0f, false, false, {330.0, -330.0, 140.0}, {470.0, 120.0, 0.0}},
+	{TEXT("ext_ev_front"), TEXT("at"), Early, 1.0f, false, false, {395.0, -62.0, 4.0}, {520.0, 0.0, 9.0}},
+	{TEXT("ext_ev_wall"), TEXT("at"), Early, 1.0f, false, false, {300.0, -22.0, 2.0}, {345.0, 0.0, 5.0}},
+	{TEXT("ext_ev_corner"), TEXT("at"), Early, 1.0f, false, false, {640.0, -70.0, 14.0}, {560.0, 60.0, 6.0}},
+	{TEXT("ext_ev_east"), TEXT("at"), Early, 1.0f, false, false, {655.0, -55.0, 6.0}, {740.0, 30.0, 10.0}},
+	{TEXT("ext_main_air"), TEXT("at"), Early, 1.0f, false, false, {1500.0, -420.0, 170.0}, {1900.0, 150.0, 0.0}},
+	{TEXT("ext_f1_gate"), TEXT("at"), Early, 1.0f, false, false, {1592.0, 222.0, 5.0}, {1625.0, 330.0, 9.0}},
+	{TEXT("ext_f3_street"), TEXT("at"), Early, 1.0f, false, false, {1600.0, -95.0, 5.0}, {1720.0, -30.0, 8.0}},
+	{TEXT("ext_f4_street"), TEXT("at"), Early, 1.0f, false, false, {2120.0, -150.0, 9.0}, {2200.0, -20.0, 8.0}},
+	{TEXT("ext_f5_air"), TEXT("at"), Early, 1.0f, false, false, {2400.0, -260.0, 70.0}, {2580.0, 80.0, 0.0}},
+	{TEXT("ext_north"), TEXT("at"), Early, 1.0f, false, false, {1250.0, 900.0, 130.0}, {1450.0, 480.0, 0.0}},
+	{TEXT("ext_road"), TEXT("at"), Early, 1.0f, false, false, {1880.0, -98.0, 2.2}, {2060.0, -100.0, 1.5}},
+	{TEXT("ext_yard_edge"), TEXT("at"), Early, 1.0f, false, false, {2330.0, -190.0, 22.0}, {2500.0, -60.0, 5.0}},
+	// 가까이에서 살펴보는 자리. 이름을 줄 때만 돈다: Titanic.Bench <이름> look_
+	{TEXT("look_ev_west"), TEXT("at"), Early, 1.0f, false, false, {-62.0, 300.0, 16.0}, {0.0, 200.0, 4.0}},
+	{TEXT("look_ev_pipe"), TEXT("at"), Early, 1.0f, false, false, {650.0, 110.0, 3.0}, {645.0, 240.0, 7.0}},
+	{TEXT("look_ev_yard"), TEXT("at"), Early, 1.0f, false, false, {610.0, -20.0, 16.0}, {620.0, 120.0, 2.0}},
+	{TEXT("look_ev_roof"), TEXT("at"), Early, 1.0f, false, false, {160.0, -60.0, 45.0}, {420.0, 110.0, 15.0}},
+	{TEXT("look_f1_west"), TEXT("at"), Early, 1.0f, false, false, {985.0, 240.0, 6.0}, {1120.0, 330.0, 8.0}},
+	{TEXT("look_f1_roof"), TEXT("at"), Early, 1.0f, false, false, {1330.0, 520.0, 48.0}, {1600.0, 560.0, 18.0}},
+	{TEXT("look_f2_wall"), TEXT("at"), Early, 1.0f, false, false, {1615.0, 240.0, 4.0}, {1720.0, 262.0, 8.0}},
+	{TEXT("look_f2_roof"), TEXT("at"), Early, 1.0f, false, false, {1900.0, 200.0, 60.0}, {1780.0, 420.0, 15.0}},
+	{TEXT("look_f3_wall"), TEXT("at"), Early, 1.0f, false, false, {1640.0, -62.0, 3.0}, {1760.0, -38.0, 7.0}},
+	{TEXT("look_f3_exit"), TEXT("at"), Early, 1.0f, false, false, {1662.0, -62.0, 3.0}, {1684.0, -36.0, 3.0}},
+	{TEXT("look_f4_wall"), TEXT("at"), Early, 1.0f, false, false, {2125.0, -60.0, 4.0}, {2230.0, -20.0, 8.0}},
+	{TEXT("look_f4_roof"), TEXT("at"), Early, 1.0f, false, false, {2300.0, -60.0, 55.0}, {2240.0, 250.0, 15.0}},
+	{TEXT("look_f5_wall"), TEXT("at"), Early, 1.0f, false, false, {2470.0, -85.0, 4.0}, {2540.0, -50.0, 8.0}},
+	{TEXT("look_f5_east"), TEXT("at"), Early, 1.0f, false, false, {2625.0, -40.0, 8.0}, {2590.0, 200.0, 8.0}},
+	{TEXT("look_yard"), TEXT("at"), Early, 1.0f, false, false, {3372.0, -212.0, 16.0}, {3520.0, -120.0, 0.0}},
+	{TEXT("look_back"), TEXT("at"), Early, 1.0f, false, false, {2010.0, 640.0, 60.0}, {1850.0, 300.0, 5.0}},
+	{TEXT("look_street"), TEXT("at"), Early, 1.0f, false, false, {1535.0, 30.0, 4.0}, {1560.0, 200.0, 6.0}},
 };
 
 ATwinPawn* PawnOf(UWorld* World)
@@ -96,7 +129,8 @@ struct FBench
 
 	bool Next()
 	{
-		while (Index < UE_ARRAY_COUNT(Scenarios) && !Filter.IsEmpty() && !FString(Scenarios[Index].Name).Contains(Filter))
+		while (Index < UE_ARRAY_COUNT(Scenarios) && (Filter.IsEmpty() ? FString(Scenarios[Index].Name).StartsWith(TEXT("look_"))
+			: !FString(Scenarios[Index].Name).Contains(Filter)))
 		{
 			++Index;
 		}
@@ -130,6 +164,10 @@ struct FBench
 			if (!Setup(World.Get(), S.Place, S.Time, S.TimeScale, S.bDigital))
 			{
 				return true;
+			}
+			if (!FCString::Strcmp(S.Place, TEXT("at")))
+			{
+				PawnOf(World.Get())->LookFrom(S.Eye.X, S.Eye.Y, S.Eye.Z, S.Target.X, S.Target.Y, S.Target.Z);
 			}
 			if (!bWarm)
 			{
@@ -195,7 +233,7 @@ struct FBench
 			N / Elapsed, Slow / Tail, Elapsed * 1000.0f / N, Times.Last() * 1000.0f, Game / N, Render / N, Rhi / N, Gpu / N, Evaluate / N, Apply / N, Draws / N, Prims / N);
 		Table += Row + TEXT("\n");
 		UE_LOG(LogTitanic, Display, TEXT("[벤치] %s"), *Row);
-		FScreenshotRequest::RequestScreenshot(FPaths::Combine(Folder(), FString(S.Name) + TEXT(".png")), true, false);
+		FScreenshotRequest::RequestScreenshot(FPaths::Combine(Folder(), FString(S.Name) + TEXT(".png")), FCString::Strcmp(S.Place, TEXT("at")) != 0, false);
 		++Index;
 		bStarted = false;
 		return true;
