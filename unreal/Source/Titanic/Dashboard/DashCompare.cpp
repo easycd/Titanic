@@ -1,5 +1,6 @@
 #include "Dashboard/DashCompare.h"
 
+#include "Algo/AnyOf.h"
 #include "Dashboard/DashCommon.h"
 #include "Dashboard/DashOrder.h"
 #include "Styling/SlateTypes.h"
@@ -677,7 +678,8 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 					const FDashJob* J = JobOf(D, Level);
 					// 요청이 거절됐으면(400, 409, 다섯 번 받은 429) 서버는 이 단계를 계산하지 않는다. 까닭은 위쪽에 message 로 보인다
 					return D.GetOrder().Status == EDashOrder::Failed ? FString(TEXT("요청 실패"))
-						: D.GetOrder().Status == EDashOrder::Sending ? FString(TEXT("요청 중")) : J && J->Status == EDashJob::Running ? FString(TEXT("계산 중")) : FString(TEXT("계산 대기"));
+						: D.GetOrder().Status == EDashOrder::Sending ? FString(TEXT("요청 중")) : J && J->Status == EDashJob::Running ? FString(TEXT("계산 중"))
+						: J && J->Status == EDashJob::Cancelled ? FString(TEXT("취소됨")) : FString(TEXT("계산 대기"));
 				}), 14.0f, FSlateColor(Sub()))
 			]
 		]
@@ -690,9 +692,13 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 				Text(Of(Owner, [Level](STwinDashboard& D) { const FDashJob* J = JobOf(D, Level); return TEXT("계산 실패 · ") + FailureText(J ? J->Failure : FString()); }),
 					14.0f, FSlateColor(Late()), true)
 			]
+			// 취소된 단계가 있는 요청은 서버가 다시 계산해 주지 않는다 (409)
 			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)
 			[
-				Button(LOCTEXT("Retry", "다시 계산"), Do(Owner, [Level](STwinDashboard& D) { D.Retry(Level); }))
+				SNew(SBox).Visibility(When(Owner, [](STwinDashboard& D) { return !Algo::AnyOf(D.GetOrder().Jobs, [](const FDashJob& J) { return J.Status == EDashJob::Cancelled; }); }))
+				[
+					Button(LOCTEXT("Retry", "다시 계산"), Do(Owner, [Level](STwinDashboard& D) { D.Retry(Level); }))
+				]
 			]
 		]
 		// 결과
@@ -875,7 +881,7 @@ TSharedRef<SWidget> Cards(const FOwner& Owner)
 					int32 Ended = 0;
 					for (const FDashJob& Job : O.Jobs)
 					{
-						Ended += Job.Status == EDashJob::Done || Job.Status == EDashJob::Failed ? 1 : 0;
+						Ended += Job.Status == EDashJob::Done || Job.Status == EDashJob::Failed || Job.Status == EDashJob::Cancelled ? 1 : 0;
 					}
 					return FString::Printf(TEXT("계산 중 %d/%d"), Ended, DashLevels);
 				}), 12.5f, TAttribute<FSlateColor>::CreateLambda([Owner]()
