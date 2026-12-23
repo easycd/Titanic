@@ -246,3 +246,56 @@ def test_calibration_switch(yard):
     # S1 을 다 싣는 시각 (재원 실측: NONE +46분, SMALL −22분). 지금 모양은 거의 그대로, A 는 한 시간 넘게 당긴다
     assert b_none["done_s"]["S1"] - b_small["done_s"]["S1"] < 15 * 60
     assert a_none["done_s"]["S1"] - a_small["done_s"]["S1"] > 60 * 60
+
+
+def test_reloc_queue_overtaking_cuts_off_inner_slot(yard):
+    """reloc_queue: 꺼내는 열이 바쁜 줄은 뒤로 미루고 열이 빈 뒷줄을 먼저 맡긴다(코어 PumpRelocations).
+    그 전 코어(reloc_inner_first=False)는 뒷줄이 같은 열의 바깥 칸을 먼저 채워 안쪽 칸으로 가는 줄이 길이 막혀 포기했다.
+    고친 코어(f4c851a)는 잡아 둔 안쪽 칸의 길을 막는 줄을 미뤄 안쪽부터 채운다."""
+    base = 36000
+    spare = next(sl for (z, c), col in sorted(yard.columns.items()) if z == "B4" for sl in col["slots"][:1])
+    occ = {"B1-036-8": "X0", "B1-036-7": "X1", "B3-001-4": "X2",
+           "B2-042-1": "F1", "B2-042-2": "F2", "B2-042-3": "F3"}     # B2-042 남쪽 끝은 막혀 있다
+    lines = [("X0", "B1-036-8", spare),            # B1-036 열을 쓴다
+             ("X1", "B1-036-7", "B2-042-4"),       # 같은 열에서 꺼내야 해서 기다린다
+             ("X2", "B3-001-4", "B2-042-5")]       # 열이 비어 있지만 B2-042-4 의 북쪽 길을 막는다
+    before = dict(M.PARAMS, reloc_queue=True, reloc_inner_first=False)
+    done, stuck, closed, _ = M.reloc_queue(yard, dict(occ), lines, 2, [], base, before)
+    assert [d[0] for d in done] == ["X0", "X2"] and stuck == 1 and closed == 0
+    done, stuck, _, _ = M.reloc_queue(yard, dict(occ), lines[:2], 2, [], base, before)
+    assert [d[0] for d in done] == ["X0", "X1"] and stuck == 0           # 앞지르는 줄이 없으면 기다렸다 옮긴다
+    done, stuck, closed, _ = M.reloc_queue(yard, dict(occ), lines, 2, [], base, dict(M.PARAMS, reloc_queue=True))
+    assert [d[0] for d in done] == ["X0", "X1", "X2"] and stuck == 0 and closed == 0   # 안쪽 B2-042-4 부터
+
+
+def test_reloc_queue_matches_yardsim_b1(yard):
+    """B1 끝까지 폐쇄 MEDIUM 의 재배치 757줄(tests/data, develop d09db2a 계산 서버가 낸 목록).
+    목록 차례대로 옮긴다고 보면 757대 모두 옮긴다. yardsim 으로 잰 값과 reloc_queue 를 견준다 (측정과 계산, 2026-12-23).
+    - 고친 코어(results/b1_core_fix): 671대 옮김, 시간 안에 못 한 줄 81. 간이 모형 681대, 76줄
+      (나머지 7줄은 선적이 먼저 가져간 차 5, 받지 않은 줄 2 로 간이 모형이 보지 않는다)
+    - 그 전 코어(results/b1, reloc_inner_first=False): 558대 옮김, 201줄 못 옮김. 간이 모형 553대, 204줄"""
+    import csv
+    from app.main import get_plan
+    res = ROOT.parent / "yardsim" / "results"
+    req = json.loads((res / "request.json").read_text(encoding="utf-8"))
+    req["events"] = json.loads((res / "b1" / "events.json").read_text(encoding="utf-8"))["events"]
+    req["level"] = "MEDIUM"
+    with open(ROOT / "tests" / "data" / "b1_medium_moves.csv", encoding="utf-8") as f:
+        moves = [dict(r, order=int(r["order"])) for r in csv.DictReader(f)]
+    plan = get_plan(req["yard"]["plan_ref"])
+    robots = {"B": {"relocate": 18, "park": 13}}
+    old, _ = M.evaluate(req, plan, moves, yard=yard, robots_plan=robots)
+    assert old["moved"] == len(moves) and old["blocked"] == 0
+
+    fixed = json.loads((res / "b1_core_fix" / "MEDIUM" / "detail.json").read_text(encoding="utf-8"))
+    new, detail = M.evaluate(req, plan, moves, yard=yard, robots_plan=robots, params=dict(reloc_queue=True))
+    assert abs(new["moved"] - fixed["relocated"]) <= 0.05 * fixed["relocated"]
+    assert abs(detail["reloc_skipped"]["B"]["closed"] - fixed["skipped"]["closed"]) <= 0.1 * fixed["skipped"]["closed"]
+    assert detail["reloc_skipped"]["B"]["stuck"] == fixed["skipped"]["stuck"] == 0
+
+    actual = json.loads((res / "b1" / "MEDIUM" / "actual.json").read_text(encoding="utf-8"))["summary"]
+    was, detail = M.evaluate(req, plan, moves, yard=yard, robots_plan=robots,
+                             params=dict(reloc_queue=True, reloc_inner_first=False))
+    assert abs(was["moved"] - actual["moved"]) <= 0.05 * actual["moved"]
+    assert abs(was["blocked"] - actual["blocked"]) <= 0.05 * actual["blocked"]
+    assert detail["reloc_skipped"]["B"]["stuck"] > 0

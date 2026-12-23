@@ -63,6 +63,15 @@ PARAMS = dict(
     # robots_plan 에 그 구역의 relocate 가 있으면 그쪽을 쓴다
     reloc_pairs=None,
     t_reloc_dedicated=480.0,                        # 재배치 전용 조가 한 대를 옮기는 시간. 대기 자리에서 나가 옮기고 돌아오며 열이 비기를 기다린 것까지 (실측 약 8분, api.md 2026-12-21)
+    # 재배치 줄 고르기 (reloc_queue). 참이면 전용 조가 있는 구역의 재배치를 Unreal 코어(TwinYard PumpRelocations)처럼
+    # 열이 빈 줄부터 맡기고, 길이 막힌 줄은 건너뛰며, 오래 못 옮기면 남은 줄을 포기한다. 거짓이면 목록 차례대로 기준 시각에 옮긴다고 본다.
+    # 아래 세 시간은 yardsim(develop d09db2a 코어)의 B1 끝까지 폐쇄 MEDIUM 558건 평균 (측정, 2026-12-22)
+    reloc_queue=False,
+    reloc_inner_first=True,     # 코어 f4c851a 부터. False 면 그 전 코어(안쪽 칸 길을 막는 줄도 바로 맡김)
+    t_reloc_job=456.0,                              # 전용 조가 한 대에 쓰는 시간 (일 시작부터 대기 자리로 돌아오기까지)
+    t_reloc_col_from=206.0,                         # 일 시작부터 꺼내는 열을 다 쓰기까지
+    t_reloc_col_to=365.0,                           # 일 시작부터 넣는 열을 다 쓰기까지
+    t_reloc_enter=150.0,                            # 열이 비기 이만큼 전에 일을 시작해도 열에 닿을 때는 비어 있다 (어림, 맞춤)
 )
 
 # C-08 의 A 안 (2026-12-22, 계산). 재원 실측 다섯 가지(이벤트 없음, AMR NONE·SMALL, 지연 NONE·MEDIUM)의 S1 늦음 순서가 맞고
@@ -287,6 +296,88 @@ def job_time(yard, slot, ship, deck_extra, p):
     return out + back
 
 
+def reloc_queue(yard, occ, lines, pairs, closes, base, p):
+    """재배치 전용 조 pairs 개가 목록 lines [(vin, from, to)] 를 옮기는 차례. Unreal 코어 TwinYard PumpRelocations 를 줄여 옮겼다.
+    - 가장 먼저 비는 조가 비기 20초 전에 다음 줄을 정한다. 목록 차례대로 보되, 꺼낼 차나 넣을 칸까지 길이 막힌 줄은 뒤로 미룬다.
+    - 옮겨 세우면 같은 열의 더 안쪽에 잡아 둔 칸(남은 줄의 넣을 칸)으로 갈 길이 막히는 줄은 미뤄 안쪽부터 채운다.
+      그런 줄만 남아 30분(give_up / 2) 동안 아무것도 못 옮기면 그때 맡긴다 (코어 CutsReserved, 2026-12-22 f4c851a).
+    - 꺼내는 열과 넣는 열이 곧(90초 안에) 비는 줄을 먼저 맡기고, 없으면 목록에서 가장 앞선 줄을 맡긴다.
+    - 사용 불가가 시작된 칸에서 꺼내거나 그 칸으로 넣는 줄은 지운다(closed). 한 시간 동안 아무것도 못 옮기면 남은 줄을 포기한다(stuck).
+    줄임: 길과 로봇끼리 비켜 가기는 보지 않고, 한 대의 시간과 열을 쓰는 시간은 평균(t_reloc_job, t_reloc_col_from, t_reloc_col_to)으로 둔다.
+    새로 들어오는 차, 선적으로 칸을 떠나는 차는 보지 않는다. occ 를 고친다.
+    반환: (옮긴 줄 [(vin, from, to, 시작 시각)], stuck 수, closed 수, 조가 모두 비는 시각)"""
+    lead, soon, give_up, retry = 20.0, 90.0, 3600.0, 15.0     # 코어의 Lead, ColumnSoon, GiveUp, 다시 보는 간격
+    free = [float(base)] * pairs
+    busy = {}
+
+    def col(s):
+        return yard.slot[s]["zone"], yard.slot[s]["column"]
+
+    def reach(s):                                   # 열의 어느 한 끝에서 그 칸까지 비었는가 (코어 Reach). 칸은 남쪽부터
+        c = yard.columns[col(s)]
+        sl = c["slots"]
+        i = sl.index(s)
+        return (("N" in c["exits"] and all(x not in occ for x in sl[i + 1:]))
+                or ("S" in c["exits"] and all(x not in occ for x in sl[:i])))
+
+    def cuts(b, reserved):                          # b 에 세우면 지금 닿는 같은 열의 잡아 둔 칸에 못 닿게 되는가 (코어 CutsReserved)
+        rows = [r for r in yard.columns[col(b)]["slots"] if r != b and r in reserved and reach(r)]
+        if not rows:
+            return False
+        occ[b] = None                               # 잠깐 세워 본다
+        try:
+            return any(not reach(r) for r in rows)
+        finally:
+            del occ[b]
+
+    queue = list(lines)
+    now = progress = float(base)
+    done, stuck, closed = [], 0, 0
+    while queue:
+        k = min(range(pairs), key=free.__getitem__)
+        t = max(now, free[k] - lead)
+        shut = closed_at(closes, t)
+        if shut:
+            left = [ln for ln in queue if ln[1] not in shut and ln[2] not in shut]
+            closed += len(queue) - len(left)
+            queue = left
+            if not queue:
+                break
+        pick = later = cut = None
+        reserved = {ln[2] for ln in queue}
+        for i, (vin, a, b) in enumerate(queue):
+            if b not in occ and reach(a) and reach(b):
+                if p["reloc_inner_first"] and cuts(b, reserved):
+                    cut = i if cut is None else cut
+                    continue
+                if max(busy.get(col(a), -FOREVER), busy.get(col(b), -FOREVER)) <= t + soon:
+                    pick = i
+                    break
+                if later is None:
+                    later = i
+        if pick is None:
+            pick = later
+        if pick is None and t - progress > give_up / 2:
+            pick = cut
+        if pick is None:
+            if t - progress > give_up:
+                stuck += len(queue)
+                break
+            now = t + retry
+            continue
+        vin, a, b = queue.pop(pick)
+        wait = max(busy.get(col(a), -FOREVER), busy.get(col(b), -FOREVER)) - p["t_reloc_enter"]
+        start = max(t + lead, free[k], wait)
+        free[k] = start + p["t_reloc_job"]
+        busy[col(a)] = max(busy.get(col(a), -FOREVER), start + p["t_reloc_col_from"])
+        busy[col(b)] = max(busy.get(col(b), -FOREVER), start + p["t_reloc_col_to"])
+        del occ[a]
+        occ[b] = vin
+        now = progress = t
+        done.append((vin, a, b, start))
+    return done, stuck, closed, max(free)
+
+
 def move_time(yard, a, b, p):
     """칸 a 의 차를 칸 b 로 옮기고 대기 자리로 돌아오기까지 (amr_work_s 와 옮겨 세움 한 번)."""
     sa, sb = yard.slot[a], yard.slot[b]
@@ -459,8 +550,21 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         """칸이 base 뒤, t 까지 사이에 막히기 시작하는가"""
         return not p["closed_retrievable"] and any(slot in slots and base < a <= t for slots, a, b in closes)
 
+    queued = {}                                     # 인계 구역 -> [(vin, from, to)]. reloc_queue 일 때 전용 조가 있는 구역의 줄
+    taken = set()
     for m in sorted(moves, key=lambda m: m.get("order", 0)):
         a, b, vin = m.get("from_slot"), m.get("to_slot"), m.get("vin")
+        if p["reloc_queue"] and a in yard.slot and p["hub_of_lot"][yard.slot[a]["lot"]] in reloc_pairs:
+            # 코어가 목록을 받을 때 버리는 줄만 여기서 센다(QueueRelocations). 길과 사용 불가는 옮길 때 본다
+            ok = (b in yard.slot and a != b and occ.get(a) == vin and veh.get(vin, {}).get("state") == "PARKED"
+                  and yard.slot[a]["lot"] == yard.slot[b]["lot"] and b not in occ and b not in taken
+                  and b not in closed_at(closes, base) and (p["closed_retrievable"] or a not in closed_at(closes, base)))
+            if not ok:
+                blocked += 1
+                continue
+            taken.add(b)
+            queued.setdefault(p["hub_of_lot"][yard.slot[a]["lot"]], []).append((vin, a, b))
+            continue
         ok = (a in yard.slot and b in yard.slot and occ.get(a) == vin and veh.get(vin, {}).get("state") == "PARKED"
               and yard.slot[a]["lot"] == yard.slot[b]["lot"] and all(n not in occ for n in yard.nearer(a)) and fillable(b, base)
               and (p["closed_retrievable"] or a not in closed_at(closes, base)))        # 막힌 칸의 차는 꺼낼 수 없다
@@ -489,6 +593,22 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         occ[b] = vin
         where[vin] = b
         moved += 1
+    queue_done = {}                                 # 인계 구역 -> 전용 조가 모두 비는 시각 (reloc_queue)
+    queue_skip = {}
+    for h, lines in queued.items():
+        done, stuck, shut, end = reloc_queue(yard, occ, lines, reloc_pairs[h], closes, base, p)
+        for vin, a, b, _ in done:
+            amr_work += p["t_reloc_job"]
+            amr_dist += move_dist(yard, a, b, p)
+            where[vin] = b
+        move_count[h] = move_count.get(h, 0) + len(done)
+        moved += len(done)
+        blocked += stuck + shut
+        late_moves += shut
+        queue_done[h] = end
+        queue_skip[h] = dict(stuck=stuck, closed=shut)
+    if queued:
+        detail["reloc_skipped"] = queue_skip                                # 옮기지 못한 줄: 길이 막힘(stuck), 사용 불가가 먼저 시작됨(closed)
     # 칸 배정. 오는 중(reserved)인 차는 기준 시각에 그 칸 대신 배정 칸으로 가는 것으로 본다(backend.md: reserved 는 assignments 로).
     # 줄임: 오는 중인 차는 처음부터 칸에 선 것으로 보므로(parked_at), 바뀐 칸까지의 이동 시간 차이는 셈하지 않는다
     reserved = {s["vin"]: s["slot"] for s in y.get("slots", []) if s.get("state") == "reserved" and occ.get(s["slot"]) == s["vin"]}
@@ -652,7 +772,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
     load_faults = list(fault_list)                  # 선적 조 수를 줄이는 것: AMR 고장과, 일하는 동안의 재배치 전용 조
     for h in robots:                              # 재배치는 기준 시각부터 선적 조가 한다. 선적 시작 전에 끝나면 영향이 없다
         if h in reloc_pairs:                      # 재배치 전용 조가 있으면 그 조가 따로 하고 선적은 기다리지 않는다
-            reloc_done[h] = base + math.ceil(move_count.get(h, 0) / reloc_pairs[h]) * p["t_reloc_dedicated"]
+            reloc_done[h] = queue_done[h] if h in queue_done else base + math.ceil(move_count.get(h, 0) / reloc_pairs[h]) * p["t_reloc_dedicated"]
             load_faults += [(h, base, reloc_done[h])] * reloc_pairs[h]       # 다 옮기면 선적 조로 돌아간다 (api.md)
             hub_t[h] = load_start
             continue

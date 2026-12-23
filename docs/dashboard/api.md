@@ -96,7 +96,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 
 | 칸 | 뜻 |
 | --- | --- |
-| `moves[].order` | 몇 번째로 옮기나. Unreal 은 이 차례로 로봇 조에 일을 준다 |
+| `moves[].order` | 몇 번째로 옮기나. Unreal 은 이 차례로 보되, 열이 바쁘거나 안쪽 칸 길을 막는 줄은 뒤로 미룰 수 있다 |
 | `moves[].vin`, `from_slot`, `to_slot` | 서 있는 차와 지금 칸, 옮길 칸 |
 | `assignments[].vin` 또는 `seq`, `slot` | 아직 주차하지 않은 차가 설 칸 |
 
