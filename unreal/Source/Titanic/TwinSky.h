@@ -116,4 +116,5 @@ private:
 	FLinearColor FogColor = FLinearColor::Black, SunColor = FLinearColor::White;
 	FBox Hall = FBox(ForceInit);                           // 공장 안 (언리얼 좌표). 실내에서는 해질녘의 노출을 건드리지 않는다
 	bool bReady = false, bForce = false, bDarkClouds = false;
+	float CloudReach = 0.0f;                                // 낮 구름의 그늘 길이
 };

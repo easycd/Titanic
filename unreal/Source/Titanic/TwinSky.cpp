@@ -34,6 +34,11 @@ TAutoConsoleVariable<float> CVarTwilight(TEXT("Titanic.Sky.Twilight"), 12.0f, TE
 TAutoConsoleVariable<float> CVarFog(TEXT("Titanic.Sky.Fog"), 0.012f, TEXT("밤 안개의 밝기 (낮에 대한 비율)"));
 TAutoConsoleVariable<float> CVarExposure(TEXT("Titanic.Sky.Exposure"), -2.5f, TEXT("밤에 자동 노출이 밝힐 수 있는 끝 (EV). 낮을수록 밤이 밝다"));
 TAutoConsoleVariable<float> CVarGround(TEXT("Titanic.Sky.Ground"), 0.012f, TEXT("등이 비추는 바닥의 밝기 (1 lux 당)"));
+TAutoConsoleVariable<float> CVarRoad(TEXT("Titanic.Sky.Road"), 4.0f, TEXT("가로등이 비추는 길의 밝기 배율"));
+TAutoConsoleVariable<float> CVarPool(TEXT("Titanic.Sky.Pool"), 1.5f, TEXT("가로등 아래 밝은 자리의 또렷함. 크면 등 아래만 밝고, 작으면 길 전체가 고르다"));
+TAutoConsoleVariable<float> CVarRoadMax(TEXT("Titanic.Sky.RoadMax"), 180.0f, TEXT("가로등 아래가 하얗게 날아가지 않게 누르는 끝 밝기"));
+TAutoConsoleVariable<float> CVarLowSun(TEXT("Titanic.Sky.LowSun"), 2.2f, TEXT("해가 낮을 때 하늘빛을 키우는 배율. 산그늘에 든 바닥이 새까매지지 않는다"));
+TAutoConsoleVariable<float> CVarCloudShadow(TEXT("Titanic.Sky.CloudShadow"), 0.8f, TEXT("밤 구름이 스스로 드리우는 그늘의 길이 (km). 길면 달 옆의 두꺼운 구름 가운데가 검게 뚫려 보인다"));
 TAutoConsoleVariable<float> CVarShadow(TEXT("Titanic.Sky.Shadow"), 0.6f, TEXT("등 아래 물체가 바닥에 닿는 그늘의 진하기 0~1. 0 이면 계산하지 않는다"));
 TAutoConsoleVariable<float> CVarLens(TEXT("Titanic.Sky.Lens"), 5.0f, TEXT("켜진 등 렌즈의 밝기"));
 TAutoConsoleVariable<float> CVarGlow(TEXT("Titanic.Sky.Glow"), 1.0f, TEXT("등 둘레에 번지는 빛의 세기. 0 이면 그리지 않는다"));
@@ -477,7 +482,7 @@ void UTwinSkySubsystem::Update(double Time)
 	Sky = Twin::SkyAt(Epoch + Time / 86400.0, Latitude, Longitude);
 	const float High = static_cast<float>(Sky.Sun.Altitude());
 	Night = Smooth(-0.5, -8.0, High);
-	Lamps = Smooth(SunsetAltitude + 3.5, SunsetAltitude + 1.5, High);
+	Lamps = Smooth(9.0, 5.5, High);                             // 산 뒤로 해가 숨으면 바닥이 먼저 어두워진다. 그때까지 켜 둔다
 
 	// 해. 방향이 바뀌면 그림자를 모두 다시 그리므로 정해진 간격으로만 돌린다. 시각을 나눈 몫이라 되감아도 같은 자리로 온다
 	UDirectionalLightComponent* SunLight = CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent());
@@ -527,10 +532,19 @@ void UTwinSkySubsystem::Update(double Time)
 		bDarkClouds = bDark;
 		Clouds->SetViewSampleCountScale(Clouds->ViewSampleCountScale * (bDark ? 0.5f : 2.0f));
 		Clouds->SetShadowViewSampleCountScale(Clouds->ShadowViewSampleCountScale * (bDark ? 0.3f : 1.0f / 0.3f));
+		CloudReach = bDark ? Clouds->ShadowTracingDistance : CloudReach;
+	}
+	if (Clouds)
+	{
+		const float Reach = bDark ? CVarCloudShadow.GetValueOnGameThread() : CloudReach;
+		if (Reach > 0.0f && Clouds->ShadowTracingDistance != Reach)
+		{
+			Clouds->SetShadowTracingDistance(Reach);
+		}
 	}
 	if (Ambient)
 	{
-		Ambient->GetLightComponent()->SetIntensity(AmbientPower * FMath::Lerp(1.0f, CVarAmbient.GetValueOnGameThread(), Night));
+		Ambient->GetLightComponent()->SetIntensity(AmbientPower * FMath::Lerp(FMath::Lerp(1.0f, CVarLowSun.GetValueOnGameThread(), Smooth(12.0, 5.0, High)), CVarAmbient.GetValueOnGameThread(), Night));
 	}
 	if (Fog)
 	{
@@ -541,7 +555,7 @@ void UTwinSkySubsystem::Update(double Time)
 	const FVector SunDir = Facing(Sky.Sun), MoonDir = Facing(Sky.Moon);
 	const float MoonSize = FMath::Clamp(CVarMoonSize.GetValueOnGameThread(), 0.2f, 10.0f), SunSize = FMath::Clamp(CVarSunSize.GetValueOnGameThread(), 0.2f, 10.0f);
 	const float MoonOn = MoonHigh > -MoonSize ? 1.0f : 0.0f, SunOn = High > -SunSize ? 1.0f : 0.0f;
-	const float Halo = static_cast<float>(Sky.MoonLit) * Night * Smooth(-1.0, 6.0, MoonHigh) * MoonOn;
+	const float Halo = static_cast<float>(Sky.MoonLit) * Smooth(-5.0, -9.0, High) * Smooth(-1.0, 6.0, MoonHigh) * MoonOn;
 	if (Dome)
 	{
 		Dome->SetHiddenInGame(false);
@@ -602,6 +616,7 @@ void UTwinSkySubsystem::Update(double Time)
 		if (Ground)
 		{
 			Ground->SetScalarParameterValue(TEXT("Power"), CVarGround.GetValueOnGameThread() * Lamps);
+			Ground->SetVectorParameterValue(TEXT("Road"), FLinearColor(CVarRoad.GetValueOnGameThread(), CVarPool.GetValueOnGameThread(), FMath::Max(CVarRoadMax.GetValueOnGameThread(), 1.0f), 0.0f));
 			Ground->SetScalarParameterValue(TEXT("Shadow"), CVarShadow.GetValueOnGameThread());
 			Post->Settings.WeightedBlendables.Array[0].Weight = Lamps > 0.0f && CVarGround.GetValueOnGameThread() > 0.0f ? 1.0f : 0.0f;       // 낮에는 이 단계 자체를 건너뛴다
 		}
