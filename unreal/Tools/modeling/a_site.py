@@ -1270,7 +1270,7 @@ def build_plants(a, G, R, data, plants, roads=None):
     ground.into(a.part("yardworks_ev"))
     ground = K.Buf()
     siteplant.aprons(ground, G, space, polys + halls, clip, [shapely.box(*LAWN).buffer(3.0, join_style="mitre")],
-                     halls + [q for q, (b, *_) in zip(polys, plants) if b["id"] in siteplant.FACTORY])
+                     halls + [q for q, (b, *_) in zip(polys, plants) if b["id"] in siteplant.FACTORY], drop=lambda q: _drop(a.get("land").mesh, q))
     main = {b["id"]: shapely.Polygon(p) for b, p, *_ in plants if b["id"] in siteplant.FACTORY}
     siteplant.yard_works(ground, G, space, list(main.values()), rng)
     siteplant.bays(ground, G, space, list(main.values()), rng)

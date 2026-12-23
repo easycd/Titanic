@@ -261,7 +261,7 @@ def ev(buf, shapes, rng, sky, openings):
 
 
 # ---------------------------------------------------------------- 구내 바닥과 시설
-def aprons(buf, G, space, polys, clip, extra=(), lines=(), wide=9.0):
+def aprons(buf, G, space, polys, clip, extra=(), lines=(), wide=9.0, drop=None):
     """건물 둘레의 콘크리트 판. 도로와 야적장, 다른 건물 자리는 비운다. extra 는 판을 더 까는 자리, lines 는 판 가장자리에 노란 안전선을 긋는 건물."""
     solid = shapely.union_all([q.buffer(0.05) for q in polys])
     ring = shapely.union_all([q.buffer(wide, join_style="mitre", mitre_limit=1.5) for q in polys] + list(extra)).difference(solid)
@@ -294,10 +294,32 @@ def aprons(buf, G, space, polys, clip, extra=(), lines=(), wide=9.0):
     if not tris:
         return
     v = np.concatenate(tris).reshape(-1, 2)
+    if drop is not None:                                    # 땅의 면이 판 위로 올라오는 자리는 깔지 않는다
+        t = v.reshape(-1, 3, 2)
+        q = np.concatenate([t.mean(axis=1), (t[:, 0] + t[:, 1]) / 2, (t[:, 1] + t[:, 2]) / 2, (t[:, 0] + t[:, 2]) / 2])
+        h = (G.z(v[:, 0], v[:, 1]) + 0.05).reshape(-1, 3)
+        h = np.concatenate([h.mean(axis=1), (h[:, 0] + h[:, 1]) / 2, (h[:, 1] + h[:, 2]) / 2, (h[:, 0] + h[:, 2]) / 2])
+        v = t[~(drop(q) > h - 0.008).reshape(4, -1).any(axis=0)].reshape(-1, 2)
     buf.add(np.c_[v, G.z(v[:, 0], v[:, 1]) + 0.05], (0, 0, 1), v, np.arange(len(v)).reshape(-1, 3), "g_slab", T("9b9a93"))
     if paint:
         v = np.concatenate(paint).reshape(-1, 2)
         buf.add(np.c_[v, G.z(v[:, 0], v[:, 1]) + 0.066], (0, 0, 1), v, np.arange(len(v)).reshape(-1, 3), "g_slab", T("c9a227"))
+
+
+def _span(G, poly):
+    """자리(다각형) 밑 땅의 가장 낮은 높이와 높은 높이."""
+    c = np.asarray(shapely.segmentize(poly.exterior, 1.5).coords)
+    z = G.z(c[:, 0], c[:, 1])
+    return float(z.min()), float(z.max())
+
+
+def _plinth(buf, poly, lo, hi):
+    """기울어진 땅에 놓는 콘크리트 받침. 윗면이 hi + 0.06 이다."""
+    c = P.ccw(np.asarray(poly.exterior.coords)[:-1])
+    top = hi + 0.06
+    buf.prism(c, lo - 0.15, top, "g_slab", "g_slab", T("9b9a93"), T("a3a29b"))
+    buf.hulls.append(np.array([(x, y, z) for x, y in c for z in (lo - 0.15, top)]))
+    return top
 
 
 def yard_works(buf, G, space, polys, rng, rich=True):
@@ -323,14 +345,22 @@ def yard_works(buf, G, space, polys, rng, rich=True):
                     while j < n and ok[j]:
                         j += 1
                     j = min(j, i + 22)
+                    hs = [zf(6.0 + k * 6.0, y) for k in range(i, j + 1) for y in (2.8, 5.6)]
+                    while j - i >= 5 and np.ptp(hs[:2 * (j - i + 1)]) > 1.3:      # 배관은 수평이라 땅이 많이 기울면 짧게 끊는다
+                        j -= 1
+                    hs = hs[:2 * (j - i + 1)]
                     if j - i >= 5:
-                        z = zf(6.0 + (i + j) * 3.0, 4.2)
+                        z = max(hs)
                         P.put(buf, "rack", [w.at(6.0 + k * 6.0, z, 4.2) for k in range(i, j)], w.yaw, None, "7f9aae")
                         space.take(oriented(w.at(6.0 + i * 6.0, 0, 4.2), w.yaw, -0.4, -1.9, 6.0 * (j - i) + 0.4, 1.9))
                         for k in range(i, j):
                             for y in (2.8, 5.6):
-                                q = np.array(w.at(6.0 + k * 6.0, z, y))
-                                buf.hulls.append(np.array([q + (dx, dy, dz) for dx in (-0.3, 0.3) for dy in (-0.3, 0.3) for dz in (0.0, 6.4)]))
+                                q = np.array(w.at(6.0 + k * 6.0, 0.0, y))
+                                g = float(G.z(q[0], q[1]))
+                                if z - g > 0.03:            # 낮은 땅에서는 다리 밑에 콘크리트 기초를 세운다
+                                    c = np.asarray(oriented(q, w.yaw, -0.32, -0.32, 0.32, 0.32).exterior.coords)[:-1]
+                                    buf.prism(P.ccw(c), g - 0.2, z + 0.02, "g_slab", "g_slab", T("9b9a93"), T("a3a29b"))
+                                buf.hulls.append(np.array([(q[0] + dx, q[1] + dy, dz) for dx in (-0.3, 0.3) for dy in (-0.3, 0.3) for dz in (g, z + 6.4)]))
                         e0, e1 = np.array(w.at(6.0 + i * 6.0, z + 4.5, 2.6)), np.array(w.at(6.0 + j * 6.0, z + 6.4, 5.8))
                         buf.hulls.append(np.array([(*w.at(s, 0, d)[:2], h) for s in (6.0 + i * 6.0, 6.0 + j * 6.0) for d in (2.6, 5.8) for h in (e0[2], e1[2])]))
                         count["rack"] += j - i
@@ -340,24 +370,27 @@ def yard_works(buf, G, space, polys, rng, rich=True):
                 if r < (0.12 if rich else 0.04):
                     c = w.at(s, 0, 4.4)
                     q = oriented(c, w.yaw, -3.6, -2.8, 6.8, 1.9)
-                    if space.free(q, 0.4):
-                        P.put(buf, "dust", (*c[:2], zf(s, 4.4)), w.yaw, None, "d5dadc", hull=True)
+                    lo, hi = _span(G, q)
+                    if space.free(q, 0.4) and hi - lo < 0.8:
+                        P.put(buf, "dust", (*c[:2], _plinth(buf, q, lo, hi) if hi - lo > 0.05 else hi), w.yaw, None, "d5dadc", hull=True)
                         space.take(q)
                         count["dust"] += 1
                 elif r < (0.21 if rich else 0.08):
                     for k in range(int(rng.integers(2, 4))):
                         c = w.at(s + k * 4.6, 0, 4.0)
                         q = oriented(c, w.yaw, -2.0, -2.4, 2.0, 2.0)
-                        if space.free(q, 0.1):
-                            P.put(buf, "silo", (*c[:2], zf(s + k * 4.6, 4.0)), w.yaw, None, "e3e6e6", hull=True)
+                        lo, hi = _span(G, q)
+                        if space.free(q, 0.1) and hi - lo < 0.6:
+                            P.put(buf, "silo", (*c[:2], _plinth(buf, q, lo, hi) if hi - lo > 0.05 else hi), w.yaw, None, "e3e6e6", hull=True)
                             space.take(q)
                             count["silo"] += 1
                 elif r < (0.36 if rich else 0.14):          # 적재 컨테이너와 팰릿 자리
                     for k in range(int(rng.integers(2, 6))):
                         c = w.at(s + k * 2.9, 0, 6.6)
                         q = oriented(c, w.yaw + 90, -3.2, -1.3, 3.2, 1.3)
-                        if space.free(q, 0.1):
-                            z = zf(s + k * 2.9, 6.6) + 0.05
+                        lo, hi = _span(G, q)
+                        if space.free(q, 0.1) and hi - lo < 0.14:
+                            z = (lo + hi) / 2 + 0.05
                             for m in range(int(rng.integers(1, 3))):
                                 P.put(buf, "container", (*c[:2], z + m * 2.59), w.yaw + 90, None, ["2f5f8f", "8c3b2e", "3f6b52", "b7b9b8", "c98a2b"][rng.integers(0, 5)], hull=True)
                             space.take(q)
@@ -401,8 +434,8 @@ def bays(buf, G, space, polys, rng):
                         c = c if (c[1] - c[0])[0] * (c[2] - c[1])[1] - (c[1] - c[0])[1] * (c[2] - c[1])[0] > 0 else c[::-1]
                         buf.quads([np.c_[c, G.z(c[:, 0], c[:, 1]) + 0.035]], "g_slab", white)
                 for i in range(n):
-                    if rng.random() < 0.4:
-                        x, y = w.at(s + (i + 0.5) * 3.8, 0, 17.4)[:2]
+                    x, y = w.at(s + (i + 0.5) * 3.8, 0, 17.4)[:2]
+                    if rng.random() < 0.4 and np.ptp(_span(G, oriented((x, y), w.yaw, -1.3, -5.2, 1.3, 5.2))) < 0.14:
                         P.put(buf, "trailer", (x, y, float(G.z(x, y)) + 0.02), w.yaw + 90.0, None, ["e8eaea", "dfe3e4", "c9d3da", "3b6fa3", "e8eaea"][rng.integers(0, 5)], hull=True)
                         count["trailer"] += 1
                 space.take(q)
