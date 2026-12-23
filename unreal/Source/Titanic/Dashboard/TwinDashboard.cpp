@@ -11,6 +11,7 @@
 #include "Dashboard/DashTheme.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
@@ -21,6 +22,7 @@
 #include "TwinData.h"
 #include "TwinPawn.h"
 #include "UnrealClient.h"
+#include "Widgets/Input/SEditableText.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
@@ -186,6 +188,14 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 		Model->Refresh(Owner->GetWorld(), CurrentTime);
 	}
 	Client->Tick(FPlatformTime::Seconds());
+	if (bGoOpen && !CanDrive())
+	{
+		CloseGoTo();                                       // 이벤트 입력이나 비교 화면이 열렸다
+	}
+	if (GoFocusIn > 0 && --GoFocusIn == 0 && bGoOpen)
+	{
+		FSlateApplication::Get().SetKeyboardFocus(GoBoxes[1], EFocusCause::SetDirectly);
+	}
 	if (SettleIn > 0 && --SettleIn == 0)
 	{
 		SettledAt = FPlatformTime::Seconds();
@@ -597,6 +607,7 @@ void STwinDashboard::EndWork()
 	if (F)
 	{
 		F->SetHeld(false);
+		F->SyncLog();                                      // 바로 이어지는 계산 요청이 옮기기 전의 칸을 읽지 않게
 		UE_LOG(LogTitanic, Display, TEXT("시각 이동: %.0f s 에서 이어 계산해 %.0f s 로, %.2f초"), From, F->GetSimTime(), Took);
 	}
 	if (Then)
@@ -1397,14 +1408,7 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
-					SNew(SBox).MinDesiredWidth(134.0f)
-					[
-						Text(TAttribute<FText>::CreateLambda([Self]()
-						{
-							const TSharedPtr<STwinDashboard> D = Self();
-							return FText::FromString(D.IsValid() && D->Snap().bReady ? Clock(D->Snap().T) : FString());
-						}), 19.0f, FSlateColor(Ink()), true)
-					]
+					BuildClock()
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
@@ -1537,6 +1541,187 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 			]
 			+ SVerticalBox::Slot().AutoHeight()[HRule(White(0.22f))]
 		];
+}
+
+TSharedRef<SWidget> STwinDashboard::BuildClock()
+{
+	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
+	const auto Shown = [Weak](bool bOpen)
+	{
+		return TAttribute<EVisibility>::CreateLambda([Weak, bOpen]()
+		{
+			const TSharedPtr<STwinDashboard> D = Weak.Pin();
+			return D.IsValid() && D->bGoOpen == bOpen ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+		});
+	};
+	const auto Number = [this, Weak](int32 I)
+	{
+		return Box(
+			SNew(SBox).WidthOverride(22.0f)
+			[
+				SAssignNew(GoBoxes[I], SEditableText)
+				.Font(Font(14.0f))
+				.ColorAndOpacity(FSlateColor(Ink()))
+				.Justification(ETextJustify::Center)
+				.SelectAllTextWhenFocused(true)
+				.ClearKeyboardFocusOnCommit(false)
+				.OnIsTypedCharValid_Lambda([](const TCHAR C) { return C >= TEXT('0') && C <= TEXT('9'); })
+				.OnTextChanged_Lambda([Weak, I](const FText& Value)
+				{
+					// 붙여 넣은 글에서도 숫자 두 자리만 남긴다
+					FString Digits;
+					for (const TCHAR C : Value.ToString())
+					{
+						if (C >= TEXT('0') && C <= TEXT('9') && Digits.Len() < 2)
+						{
+							Digits.AppendChar(C);
+						}
+					}
+					const TSharedPtr<STwinDashboard> D = Weak.Pin();
+					if (D.IsValid() && D->GoBoxes[I].IsValid() && Digits != Value.ToString())
+					{
+						D->GoBoxes[I]->SetText(FText::FromString(Digits));
+					}
+				})
+				.OnTextCommitted_Lambda([Weak](const FText&, ETextCommit::Type How)
+				{
+					const TSharedPtr<STwinDashboard> D = Weak.Pin();
+					if (D.IsValid() && How == ETextCommit::OnEnter)
+					{
+						D->GoToTyped();
+					}
+				})
+				.OnKeyDownHandler_Lambda([Weak, I](const FGeometry&, const FKeyEvent& Event)
+				{
+					const TSharedPtr<STwinDashboard> D = Weak.Pin();
+					const FKey Key = Event.GetKey();
+					if (D.IsValid() && Key == EKeys::Escape)
+					{
+						D->CloseGoTo();
+						return FReply::Handled();
+					}
+					if (D.IsValid() && Key == EKeys::Tab)
+					{
+						const int32 Next = (I + (Event.IsShiftDown() ? 2 : 1)) % 3;
+						return FReply::Handled().SetUserFocus(D->GoBoxes[Next].ToSharedRef(), EFocusCause::Navigation);
+					}
+					const bool bEdit = Key == EKeys::Enter || Key == EKeys::BackSpace || Key == EKeys::Delete || Key == EKeys::Left || Key == EKeys::Right
+						|| Key == EKeys::Home || Key == EKeys::End || Event.IsControlDown() || Event.IsCommandDown();
+					// 글자는 OnKeyChar 로 따로 들어온다. 여기서 받아 두어야 1~4, P 같은 단축키로 넘어가지 않는다
+					return bEdit ? FReply::Unhandled() : FReply::Handled();
+				})
+			],
+			White(0.06f), White(0.4f), FMargin(4.0f, 4.0f));
+	};
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
+		[
+			SNew(SBox).MinDesiredWidth(134.0f)
+			[
+				SNew(SOverlay)
+				+ SOverlay::Slot().VAlign(VAlign_Center)
+				[
+					SNew(SBox).Visibility(Shown(false))
+					[
+						Text(TAttribute<FText>::CreateLambda([Weak]()
+						{
+							const TSharedPtr<STwinDashboard> D = Weak.Pin();
+							return FText::FromString(D.IsValid() && D->Snap().bReady ? Clock(D->Snap().T) : FString());
+						}), 19.0f, FSlateColor(Ink()), true)
+					]
+				]
+				+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Center)
+				[
+					SNew(SBox).Visibility(Shown(true))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 3.0f, 0.0f)[Text(FString(TEXT("D+")), 14.0f)]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)[Number(0)]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Number(1)]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(3.0f, 0.0f)[Text(FString(TEXT(":")), 14.0f)]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Number(2)]
+					]
+				]
+			]
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		[
+			SNew(SBox).HeightOverride(28.0f)
+			.Visibility_Lambda([Weak]()
+			{
+				const TSharedPtr<STwinDashboard> D = Weak.Pin();
+				const ATwinFactory* F = D.IsValid() ? D->Factory() : nullptr;
+				return F && F->IsSimulation() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;      // 실시간 모드에는 없다
+			})
+			.IsEnabled_Lambda([Weak]() { const TSharedPtr<STwinDashboard> D = Weak.Pin(); return D.IsValid() && D->Snap().bReady && D->CanDrive(); })
+			[
+				Button(LOCTEXT("GoTo", "이동"), [Weak]()
+				{
+					if (const TSharedPtr<STwinDashboard> D = Weak.Pin())
+					{
+						if (D->bGoOpen)
+						{
+							D->GoToTyped();
+						}
+						else
+						{
+							D->OpenGoTo();
+						}
+					}
+				}, TAttribute<bool>::CreateLambda([Weak]() { const TSharedPtr<STwinDashboard> D = Weak.Pin(); return D.IsValid() && D->bGoOpen; }),
+				EButton::Normal, 12.5f, FMargin(11.0f, 0.0f))
+			]
+		];
+}
+
+void STwinDashboard::OpenGoTo()
+{
+	if (!CanDrive() || !Snap().bReady)
+	{
+		return;
+	}
+	const int64 Now = FMath::FloorToInt64(FMath::Max(Snap().T, 0.0));
+	const int64 Parts[3] = {Now / 86400, Now / 3600 % 24, Now / 60 % 60};
+	for (int32 I = 0; I < 3; ++I)
+	{
+		GoBoxes[I]->SetText(FText::FromString(I == 0 ? FString::Printf(TEXT("%lld"), Parts[I]) : FString::Printf(TEXT("%02lld"), Parts[I])));
+	}
+	bGoOpen = true;
+	GoFocusIn = 2;
+}
+
+void STwinDashboard::CloseGoTo()
+{
+	bGoOpen = false;
+	GoFocusIn = 0;
+	for (const TSharedPtr<SEditableText>& Each : GoBoxes)
+	{
+		if (Each.IsValid() && Each->HasKeyboardFocus())
+		{
+			FSlateApplication::Get().SetAllUserFocusToGameViewport();      // 단축키를 다시 쓸 수 있게
+			break;
+		}
+	}
+}
+
+void STwinDashboard::GoToTyped()
+{
+	int32 Parts[3] = {0, 0, 0};
+	bool bAny = false;
+	for (int32 I = 0; I < 3; ++I)
+	{
+		const FString Value = GoBoxes[I]->GetText().ToString();
+		bAny |= !Value.IsEmpty();
+		Parts[I] = FCString::Atoi(*Value);                 // 빈 칸은 0
+	}
+	if (!bAny || !BeginDrive())
+	{
+		return;
+	}
+	CloseGoTo();
+	const FDashSnapshot& S = Snap();
+	const double T = Parts[0] * 86400.0 + FMath::Min(Parts[1], 23) * 3600.0 + FMath::Min(Parts[2], 59) * 60.0;
+	SeekTo(FMath::Clamp(T, S.TimelineStart, S.TimelineEnd));
 }
 
 TSharedRef<SWidget> STwinDashboard::BuildTimeline()

@@ -10,6 +10,7 @@ class ATwinFactory;
 class ATwinHUD;
 class ATwinPawn;
 class FDashModel;
+class SEditableText;
 struct FDashSnapshot;
 
 enum class EDashMode : uint8
@@ -153,6 +154,10 @@ public:
 private:
 	TSharedRef<SWidget> BuildTopBar();
 	TSharedRef<SWidget> BuildTimeline();
+	TSharedRef<SWidget> BuildClock();                      // 시각. 이동 단추를 누르면 그 자리가 일·시·분 칸으로 바뀐다
+	void OpenGoTo();
+	void CloseGoTo();
+	void GoToTyped();                                      // 칸에 적은 시각으로. 타임라인을 누른 것과 같다
 	TSharedRef<SWidget> BuildEdges();
 	TSharedRef<SWidget> BuildPlayPanels();
 	void SyncView();                                       // 지도 화면의 구역과 칸을 모형에 알린다
@@ -179,6 +184,9 @@ private:
 	void Start(FDashApplied Item);                         // 지금 시각에 적용하고 Applied 에 넣는다. 그 직전 상태를 저장한다
 	void ShowMoves(const FDashApplied& Item);
 	void Tag();                                            // 공장의 저장본에 붙일 표시: 적용한 수 × 2 + 마지막 것을 다 쟀으면 1
+	TSharedPtr<SEditableText> GoBoxes[3];                  // 일, 시, 분
+	bool bGoOpen = false;
+	int32 GoFocusIn = 0;                                   // 칸이 보인 다음 프레임에 시 칸으로 포커스를 옮긴다
 	int32 SettleIn = 0;                                    // 적용 취소 뒤 화면이 다시 돌 때까지 남은 프레임
 	double SettledAt = -1.0;                               // 그 프레임들이 지난 실제 시각
 	// 가까운 저장본에서 이어 계산해 T 로. T 까지의 앞 Count 개만 남긴다. 다 가면 Then
