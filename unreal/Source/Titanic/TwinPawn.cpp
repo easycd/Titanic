@@ -319,7 +319,8 @@ void ATwinPawn::LookFrom(double EyeX, double EyeY, double EyeZ, double X, double
 
 bool ATwinPawn::CanLift() const
 {
-	if (!CanMove())
+	const ATwinFactory* Factory = ATwinFactory::Find(GetWorld());
+	if (!CanMove() || (Factory && Factory->IsHeld()))      // 시각을 옮기며 계산하는 동안에도 받지 않는다
 	{
 		return false;
 	}
