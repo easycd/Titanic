@@ -320,13 +320,29 @@ void ATwinPawn::LookFrom(double EyeX, double EyeY, double EyeZ, double X, double
 bool ATwinPawn::CanLift() const
 {
 	const ATwinFactory* Factory = ATwinFactory::Find(GetWorld());
-	if (!CanMove() || (Factory && Factory->IsHeld()))      // 시각을 옮기며 계산하는 동안에도 받지 않는다
-	{
-		return false;
-	}
-	// 글 칸이 받지 않은 키는 화면까지 올라온다. 적는 동안 카메라가 움직이지 않게
+	return CanMove() && !IsTyping() && !(Factory && Factory->IsHeld());      // 시각을 옮기며 계산하는 동안에도 받지 않는다
+}
+
+bool ATwinPawn::IsTyping() const
+{
 	const TSharedPtr<SWidget> Focus = FSlateApplication::IsInitialized() ? FSlateApplication::Get().GetKeyboardFocusedWidget() : nullptr;
-	return !Focus.IsValid() || !Focus->GetTypeAsString().Contains(TEXT("EditableText"));
+	return Focus.IsValid() && Focus->GetTypeAsString().Contains(TEXT("EditableText"));
+}
+
+void ATwinPawn::MoveForward(float Val)
+{
+	if (Val != 0.0f && !IsTyping())
+	{
+		Super::MoveForward(Val);
+	}
+}
+
+void ATwinPawn::MoveRight(float Val)
+{
+	if (Val != 0.0f && !IsTyping())
+	{
+		Super::MoveRight(Val);
+	}
 }
 
 void ATwinPawn::MoveUp_World(float Val)

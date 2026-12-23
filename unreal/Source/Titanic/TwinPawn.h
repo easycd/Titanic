@@ -28,6 +28,8 @@ public:
 
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void MoveForward(float Val) override;          // 글을 적는 동안에는 움직이지 않는다
+	virtual void MoveRight(float Val) override;
 	virtual void MoveUp_World(float Val) override;         // 엔진 기본 키: Space·E 상승, C·Q·왼쪽 Ctrl 하강
 
 	// 따라가는 차. 없으면 IsFollowing 이 false
@@ -79,6 +81,7 @@ private:
 	void CloseAmrCard();
 	bool CanMove() const;                                  // 3D 가 보이는 화면인가. 아니면 휠과 속도 키를 쓰지 않는다
 	bool CanLift() const;                                  // 상승, 하강, Shift 를 받는가. 3D 가 보이고 글을 적는 중이 아닐 때
+	bool IsTyping() const;                                 // 글 칸에 적는 중 (VIN 검색). 글 칸이 받지 않은 키는 화면까지 올라온다
 	void ApplySpeed();
 	class STwinDashboard* Dashboard() const;
 
