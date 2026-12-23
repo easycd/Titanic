@@ -11,11 +11,17 @@ warm|10|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Sky 13|Titanic.Camera yar
 09_road_night|5|Titanic.Sky 23|Titanic.Camera at 1700 -112 3 1900 -120 1.5
 10_factory_front_night|5|Titanic.Camera at 395 -62 4 520 0 9
 11_factory_front_day|5|Titanic.Sky 13
-12_moon|5|Titanic.Sky 23|Titanic.Camera at 3560 -330 6 3603.9 -384.9 77.1|FOV 14
-13_stars|5|FOV 0|Titanic.Sky 24.5|Titanic.Camera at 3950 -300 6 4100 -330 90
+12_moon_close|5|Titanic.Sky 22.6|Titanic.Sky.MoonSize 10|Titanic.Camera at 3330 -250 30 4054 -939 1030
+13_stars|5|Titanic.Sky.MoonSize 3|Titanic.Sky 24.5|Titanic.Camera at 3950 -300 6 4100 -330 90
 14_slots_night|5|Titanic.Sky 23|Titanic.Camera at 3392 -195 7 3440 -150 0
 15_hall_night|5|Titanic.Camera factory
 16_hall_day|5|Titanic.Sky 13
 17_digital_night|5|Titanic.Sky 23|Titanic.Camera yard|Titanic.Digital on
 18_air_night|5|Titanic.Digital off|Titanic.Camera at 2900 -700 260 3300 0 0
+19_sunrise|6|Titanic.Sky 6.5|Titanic.Camera at 3330 -250 30 4201 240 279
+20_noon_sun|5|Titanic.Sky 12.25|Titanic.Camera at 3330 -250 30 4054 -939 930
+21_sunset|6|Titanic.Sky 18.1|Titanic.Camera at 3330 -250 30 2747 -1063 354
+22_blue_hour|6|Titanic.Sky 18.5
+23_day_moon|6|Titanic.Sky 18.1|Titanic.Camera at 3330 -250 30 4201 240 279
+24_moonset|6|Titanic.Sky 27.4|Titanic.Camera at 3330 -250 30 2806 -1101 279
 verify|8|Titanic.Verify

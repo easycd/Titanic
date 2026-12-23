@@ -7,6 +7,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "TwinSky.generated.h"
 
+class UVolumetricCloudComponent;
 class ADirectionalLight;
 class AExponentialHeightFog;
 class APostProcessVolume;
@@ -72,6 +73,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<AExponentialHeightFog> Fog;
 	UPROPERTY(Transient)
+	TObjectPtr<UVolumetricCloudComponent> Clouds;
+	UPROPERTY(Transient)
 	TObjectPtr<APostProcessVolume> Post;
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> Holder;                             // 달, 별, 등
@@ -112,5 +115,5 @@ private:
 	float SunPower = 8.0f, AmbientPower = 1.0f, Night = -1.0f, Lamps = -1.0f, NearWait = 0.0f, Boost = 0.0f;
 	FLinearColor FogColor = FLinearColor::Black, SunColor = FLinearColor::White;
 	FBox Hall = FBox(ForceInit);                           // 공장 안 (언리얼 좌표). 실내에서는 해질녘의 노출을 건드리지 않는다
-	bool bReady = false, bForce = false;
+	bool bReady = false, bForce = false, bDarkClouds = false;
 };

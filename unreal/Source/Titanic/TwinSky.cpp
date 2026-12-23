@@ -1,6 +1,7 @@
 #include "TwinSky.h"
 
 #include "Camera/PlayerCameraManager.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -298,6 +299,10 @@ void UTwinSkySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		Post->SetActorLabel(TEXT("TwinNight"), false);
 #endif
 	}
+	for (TActorIterator<AVolumetricCloud> It(&InWorld); It; ++It)
+	{
+		Clouds = It->FindComponentByClass<UVolumetricCloudComponent>();
+	}
 	bReady = true;
 	Tick(0.0f);
 }
@@ -497,7 +502,7 @@ void UTwinSkySubsystem::Update(double Time)
 	if (MoonLight)
 	{
 		const float Full = static_cast<float>(FMath::Pow(Sky.MoonLit, 1.5)) * Smooth(-1.0, 12.0, MoonHigh);
-		const float Power = CVarMoon.GetValueOnGameThread() * FMath::Lerp(CVarFloor.GetValueOnGameThread(), 1.0f, Full) * Night;
+		const float Power = CVarMoon.GetValueOnGameThread() * FMath::Lerp(CVarFloor.GetValueOnGameThread(), 1.0f, Full) * Smooth(-5.0, -9.0, High);     // 노을이 밝은 동안은 켜지 않는다
 		ULightComponent* Light = MoonLight->GetLightComponent();
 		if (Light->IsVisible() != (Power > 0.0f))
 		{
@@ -514,6 +519,14 @@ void UTwinSkySubsystem::Update(double Time)
 			}
 			Light->SetIntensity(Power);
 		}
+	}
+	// 밤 구름은 어두워서 계산을 줄여도 똑같이 보인다. 달빛이 구름을 비추는 비용(약 1 ms)이 이것으로 상쇄된다
+	const bool bDark = High < -5.0f;
+	if (Clouds && bDark != bDarkClouds)
+	{
+		bDarkClouds = bDark;
+		Clouds->SetViewSampleCountScale(Clouds->ViewSampleCountScale * (bDark ? 0.5f : 2.0f));
+		Clouds->SetShadowViewSampleCountScale(Clouds->ShadowViewSampleCountScale * (bDark ? 0.3f : 1.0f / 0.3f));
 	}
 	if (Ambient)
 	{
@@ -590,7 +603,7 @@ void UTwinSkySubsystem::Update(double Time)
 		{
 			Ground->SetScalarParameterValue(TEXT("Power"), CVarGround.GetValueOnGameThread() * Lamps);
 			Ground->SetScalarParameterValue(TEXT("Shadow"), CVarShadow.GetValueOnGameThread());
-			Post->Settings.WeightedBlendables.Array[0].Weight = Lamps > 0.0f ? 1.0f : 0.0f;       // 낮에는 이 단계 자체를 건너뛴다
+			Post->Settings.WeightedBlendables.Array[0].Weight = Lamps > 0.0f && CVarGround.GetValueOnGameThread() > 0.0f ? 1.0f : 0.0f;       // 낮에는 이 단계 자체를 건너뛴다
 		}
 		// 어두울 때 자동 노출이 끝없이 밝히지 않게 막는다. 실내는 이 값보다 밝아서 영향이 없다
 		Post->Settings.bOverride_AutoExposureMinBrightness = Night > 0.0f;
