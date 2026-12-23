@@ -220,6 +220,19 @@ def test_dedicated_pairs(yard, demo):
     assert many["not_loaded"] < few["not_loaded"]
 
 
+def test_late_moves_counts_knock_on_lines(yard, demo):
+    """시간이 모자라 못 옮긴 줄 때문에 앞이 막히거나 받을 칸의 안쪽이 빈 줄도 시간 탓(late_moves)으로 센다.
+    그래서 전용 조가 모자랄 때 blocked 는 모두 late_moves 이고, summary 에도 같은 수가 나온다 (연창 12-23)."""
+    state, plan = demo
+    moves = b1_moves(yard, state)
+    req = dict(base_s=0, level="SMALL", yard=state["yard"], events=B1_FOREVER)
+    few, d_few = M.evaluate(req, plan, moves, yard=yard, robots_plan={"B": {"relocate": 2}})
+    assert few["blocked"] > 0 and few["late_moves"] == d_few["late_moves"] == few["blocked"]
+    assert few["moved"] + few["late_moves"] == len(moves)
+    many, _ = M.evaluate(req, plan, moves, yard=yard, robots_plan={"B": {"relocate": 30}})
+    assert many["late_moves"] == 0
+
+
 def test_park_default_from_unreal():
     """주차에 남기는 기본 조 수는 Unreal 시연 데이터 값(B 15, C 8)을 쓴다. 조가 모자라면 선적에 한 조를 남긴다 (#19 리뷰)."""
     assert M.reserve(40, 30.0, "B") == 15 and M.reserve(16, 30.0, "C") == 8

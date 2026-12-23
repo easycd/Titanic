@@ -140,6 +140,20 @@ def test_no_move_when_closure_ends_before_loading(yard, demo):
         assert planner.propose(dict(level=level, base_s=state["base_s"], yard=y, events=[ev]), yard) == ([], [])
 
 
+@pytest.mark.parametrize("level", LEVELS)
+def test_short_time_lines_not_rejected(yard, plan, level):
+    """폐쇄가 곧 시작해 다 못 옮기는 안도 버리지 않고, 시간 안에 옮길 수 있는 만큼 옮긴다.
+    yard_1000 에서 1시간 뒤 B1 을 끝까지 막으면 예전에는 모든 안이 blocked 라 0대였다 (연창 12-23)."""
+    state = json.loads((DEMO / "yard_1000.json").read_text(encoding="utf-8"))
+    ev = dict(type="ZONE_CLOSED", target="B1", amount=1, start_s=state["base_s"] + 3600, duration_s=None)
+    req = dict(level=level, base_s=state["base_s"], yard=state["yard"], events=[ev])
+    moves, assignments = planner.propose(req, yard)
+    assert moves
+    s = summary_of(req, yard, plan, moves, assignments)
+    assert s["blocked"] == s["late_moves"]
+    assert key(s) < key(summary_of(req, yard, plan, [], []))
+
+
 def test_first_ship_skips_departed(demo):
     """다음에 떠날 배는 선적 마감이 기준 시각 뒤인 배 (우린 리뷰 1)."""
     state, _ = demo

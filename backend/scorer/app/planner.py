@@ -457,10 +457,11 @@ def assign_arrivals(req: dict, yard, plan_rows, state: _Plan, tr, est, ships: se
 
 
 def score_key(summary: dict, n_moves: int) -> tuple:
-    """작을수록 좋다: (늦는 배, 못 싣는 차, 선적 시간, 옮긴 대수). 못 싣는 차를 선적 시간보다 먼저 본다.
-    덜 실으면 선적이 빨리 끝나므로, 안 보면 끝까지 폐쇄에서 무대응이 이긴다 (recommend.py 와 같은 차례)."""
+    """작을수록 좋다: (늦는 배, 못 싣는 차, 선적 시간, 시간이 모자라 못 옮길 줄, 옮긴 대수). 못 싣는 차를 선적 시간보다 먼저 본다.
+    덜 실으면 선적이 빨리 끝나므로, 안 보면 끝까지 폐쇄에서 무대응이 이긴다 (recommend.py 와 같은 차례).
+    못 옮길 줄은 그 차가 갇히면 이미 못 싣는 차로 들어가므로, 같을 때 헛 줄이 적은 안을 고르는 데만 쓴다."""
     late = sum(1 for x in summary.get("ships", []) if not x.get("on_time"))
-    return late, summary.get("not_loaded") or 0, summary["load_time_s"], n_moves
+    return late, summary.get("not_loaded") or 0, summary["load_time_s"], summary.get("late_moves") or 0, n_moves
 
 
 def _score(req: dict, plan_rows, yard, moves, assignments, default_park) -> tuple:
@@ -569,6 +570,8 @@ def propose_scored(req: dict, yard) -> tuple[list[dict], list[dict], tuple | Non
                 mv = mv[:len(mv) - late_moves]
                 continue
             break
-        if blocked == 0 and key < best[0]:
+        # 시간이 모자라 못 옮긴 줄(late_moves)은 막힘으로 치지 않는다. 그 줄의 차가 갇히면 not_loaded 로 점수에 들어간다.
+        # 길이 막히거나 받을 수 없는 칸처럼 규칙을 어긴 줄이 있는 안만 버린다 (연창 12-23: 순서를 바꾸면 그 줄은 꼬리의 S2)
+        if blocked - late_moves == 0 and key < best[0]:
             best = (key, mv, asg, scored)
     return best[1], best[2], best[3]

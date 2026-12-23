@@ -557,6 +557,8 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         return not p["closed_retrievable"] and any(slot in slots and base < a <= t for slots, a, b in closes)
 
     queued = {}                                     # 인계 구역 -> [(vin, from, to)]. reloc_queue 일 때 전용 조가 있는 구역의 줄
+    left_late = set()                               # 시간이 모자라 못 옮겨 그대로 남은 차의 칸
+    late_dest = set()                               # 그 차가 가려던 칸 (비어 있어 그 바깥 칸을 받을 수 없다)
     taken = set()
     for m in sorted(moves, key=lambda m: m.get("order", 0)):
         a, b, vin = m.get("from_slot"), m.get("to_slot"), m.get("vin")
@@ -576,6 +578,15 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
               and (p["closed_retrievable"] or a not in closed_at(closes, base)))        # 막힌 칸의 차는 꺼낼 수 없다
         if not ok:
             blocked += 1
+            # 앞 줄이 시간이 모자라 못 옮겨서 생긴 것이면(앞을 막은 차가 그대로 있거나, 안쪽을 채울 차가 안 왔다) 이 줄도 시간 탓으로 센다
+            if (left_late or late_dest) and a in yard.slot and b in yard.slot and occ.get(a) == vin \
+                    and veh.get(vin, {}).get("state") == "PARKED" and yard.slot[a]["lot"] == yard.slot[b]["lot"] \
+                    and all(n not in occ or n in left_late for n in yard.nearer(a)) \
+                    and b not in occ and b not in no_parking(base) and all(d in occ or d in late_dest for d in yard.deeper(b)) \
+                    and (p["closed_retrievable"] or a not in closed_at(closes, base)):
+                late_moves += 1
+                left_late.add(a)
+                late_dest.add(b)
             continue
         t_move = move_time(yard, a, b, p)
         hub_m = p["hub_of_lot"][yard.slot[a]["lot"]]
@@ -590,6 +601,8 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         if shuts_by(a, done_m):
             blocked += 1
             late_moves += 1
+            left_late.add(a)
+            late_dest.add(b)
             continue
         amr_work += t_move
         amr_dist += move_dist(yard, a, b, p)
@@ -788,7 +801,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
     detail["robots"] = {h: dict(park=park_of.get(h), relocate=reloc_pairs.get(h, 0)) for h in robots}   # 받는 범위로 맞춘 뒤의 배분
     detail["reloc_pairs"] = reloc_pairs
     detail["reloc_done_s"] = {h: round(t) for h, t in reloc_done.items()}   # 재배치가 끝나는 시각 (구역마다)
-    detail["late_moves"] = late_moves                                       # 사용 불가가 시작되기 전에 못 옮겨 blocked 로 센 것
+    detail["late_moves"] = late_moves                                       # 사용 불가가 시작되기 전에 못 옮겨 blocked 로 센 것(그 탓에 앞이 막힌 줄 포함)
     ship_t = {k: load_start for k in ships}
     deck_pos = {k: s.get("loaded", 0) for k, s in ships.items()}
     deck_total = sum(lv[1] for lv in p["deck"])
@@ -866,6 +879,9 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         relocations=round(len(moved_out) * p["k_reloc"]),
         out_of_order=out_of_order,
         blocked=blocked,
+        # blocked 가운데 사용 불가가 시작되기 전에 시간이 모자라 못 옮긴 재배치 줄 (제안). Unreal 도 이 줄을 건너뛰고 blocked 에 더한다(api.md).
+        # 대응안 생성은 이 줄만 걸린 안을 버리지 않고, 남은 차가 갇히는 만큼은 not_loaded 로 점수에 들어간다 (연창 12-23)
+        late_moves=late_moves,
         load_time_s=round(end - base),              # base_s 부터 마지막 대상 차가 실리기까지 (재원과 정함)
         exit_wait_avg_s=round(sum(all_waits) / len(all_waits)) if all_waits else 0,
         exit_wait_max_s=round(max(all_waits)) if all_waits else 0,
