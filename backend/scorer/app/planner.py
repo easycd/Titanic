@@ -3,6 +3,7 @@
 계산 서버는 단계마다 이 함수로 재배치 목록을 받고, 간이 모형(model/simple_model.py, C-02)으로 그 결과를 어림한다.
 
     propose(req, yard) -> (moves, assignments)
+    propose_scored(req, yard) -> (moves, assignments, (summary, robots) 또는 None)   main.run 이 쓴다
 
 - req: M3 를 dict 로 푼 것 (base_s, level, yard, events). 값이 없는 칸은 빠져 있다
 - yard: simple_model.Yard. 여러 요청이 같이 쓰므로 고치지 않는다
@@ -350,22 +351,30 @@ def score_key(summary: dict, n_moves: int) -> tuple:
 
 
 def _score(req: dict, plan_rows, yard, moves, assignments, default_park) -> tuple:
-    """main.run 과 같이 로봇 배분을 넣어 평가한다. (score_key, blocked, 사용 불가 전에 못 옮긴 수)"""
+    """main.run 과 같이 로봇 배분을 넣어 평가한다.
+    (score_key, blocked, 사용 불가 전에 못 옮긴 수, (summary, robots)). 마지막 것은 main.run 이 다시 평가하지 않게 넘긴다"""
     rb = robots(req, yard, moves, default_park)
     s, d = simple_model.evaluate(copy.deepcopy(req), plan_rows, moves, assignments, yard=yard, robots_plan=rb)
-    return score_key(s, len(moves)), s["blocked"], d.get("late_moves", 0)
+    return score_key(s, len(moves)), s["blocked"], d.get("late_moves", 0), (s, rb)
 
 
 MAX_TRIM = 3                                    # 사용 불가 전에 못 옮기는 꼬리를 잘라 다시 볼 횟수
 
 
 def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
+    moves, assignments, _ = propose_scored(req, yard)
+    return moves, assignments
+
+
+def propose_scored(req: dict, yard) -> tuple[list[dict], list[dict], tuple | None]:
+    """propose 와 같고, 고른 안을 평가한 (summary, robots) 를 같이 낸다. 평가하지 않았으면 None.
+    main.run 은 이 값을 그대로 써서 같은 안을 간이 모형으로 한 번 더 돌리지 않는다 (LARGE 에서 평가 5번 → 4번)."""
     level = req.get("level")
     if level == "NONE":
-        return [], []
+        return [], [], None
     closed = closed_slots(req, yard)
     if not closed:
-        return [], []                           # AMR_FAULT, DELIVERY_DELAY 는 아직 옮기지 않는다
+        return [], [], None                     # AMR_FAULT, DELIVERY_DELAY 는 아직 옮기지 않는다
     locked = closed_now(req, yard)              # 이미 막혀 꺼낼 수 없는 칸
     tr = traps(req, yard)
     plan_rows = get_plan(req)
@@ -422,7 +431,8 @@ def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
     default_park = none_detail["reserve"]
     # 견줄 기준은 무대응이 아니라 이 단계에서 옮기지 않는 안이다. 무대응이 아닌 단계는 옮기는 차가 없어도
     # 막힐 칸에 새 차를 세우지 않아(간이 모형, api.md) 결과가 무대응과 다르고, 빈 목록을 내면 그 결과가 된다
-    best = (_score(req, plan_rows, yard, [], [], default_park)[0], [], [])
+    key, _, _, scored = _score(req, plan_rows, yard, [], [], default_park)
+    best = (key, [], [], scored)
     seen = set()
     for slots in tries:
         if tuple(slots) in seen:
@@ -432,7 +442,7 @@ def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
         if not mv and not asg:
             continue
         for _ in range(MAX_TRIM):
-            key, blocked, late_moves = _score(req, plan_rows, yard, mv, asg, default_park)
+            key, blocked, late_moves, scored = _score(req, plan_rows, yard, mv, asg, default_park)
             # 사용 불가가 시작되기 전에 다 못 옮기는 차만 걸렸으면 뒤에서부터 그만큼 잘라 다시 본다.
             # 전용 조는 order 차례로 옮기므로 못 옮기는 것은 목록의 꼬리다
             if blocked and blocked == late_moves and len(mv) > late_moves:
@@ -440,5 +450,5 @@ def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
                 continue
             break
         if blocked == 0 and key < best[0]:
-            best = (key, mv, asg)
-    return best[1], best[2]
+            best = (key, mv, asg, scored)
+    return best[1], best[2], best[3]

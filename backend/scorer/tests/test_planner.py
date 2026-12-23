@@ -217,3 +217,22 @@ def test_arrivals_match_model(demo, plan):
     assert sorted((t, seq, r["vin"]) for t, seq, r in got) == want
     late = [r["vin"] for r in plan if int(r["seq"]) >= y["next_seq"] and r["vin"] in parked]
     assert len(late) == 4 and not {r["vin"] for _, _, r in got} & set(late)
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_propose_scored_matches_fresh_evaluate(yard, demo, plan, level):
+    """main.run 은 propose_scored 가 고른 안을 평가한 summary 를 그대로 낸다. 다시 평가한 것과 같아야 한다."""
+    req = request(demo, level, BUSY)
+    moves, assignments, scored = planner.propose_scored(req, yard)
+    assert (moves, assignments) == planner.propose(req, yard)
+    assert scored is not None
+    summary, robots = scored
+    assert summary == summary_of(req, yard, plan, moves, assignments)
+    default_park = planner.baseline(req, yard, plan)[1]["reserve"]
+    assert robots == planner.robots(req, yard, moves, default_park)
+
+
+def test_propose_scored_none_when_not_scored(yard, demo):
+    """옮길 차를 찾지 않는 경우(무대응, 막히는 칸 없음)는 평가하지 않아 None. main.run 이 직접 평가한다."""
+    assert planner.propose_scored(request(demo, "NONE", BUSY), yard) == ([], [], None)
+    assert planner.propose_scored(request(demo, "LARGE", kind="AMR_FAULT"), yard) == ([], [], None)

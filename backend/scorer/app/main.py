@@ -123,7 +123,11 @@ def run(req: EvaluateRequest) -> dict:
     body = req.model_dump(mode="json", exclude_none=True)
     yard = get_yard()
     plan = get_plan(body["yard"].get("plan_ref", ""))
-    moves, assignments = planner.propose(body, yard)
+    moves, assignments, scored = planner.propose_scored(body, yard)
+    if scored is not None and getattr(planner, "robots", None):
+        # 대응안 생성이 고른 안을 이미 같은 로봇 배분(planner.robots)으로 평가했다. 다시 돌리지 않는다
+        summary, robots = scored
+        return dict(summary=copy.deepcopy(summary), moves=moves, assignments=assignments, robots=robots)
     robots = None
     if body["level"] == "NONE" and not moves and not assignments:
         summary, _ = baseline.none_result(body, plan, yard, simple_model.evaluate)   # 다른 단계가 먼저 돌렸으면 그 결과
