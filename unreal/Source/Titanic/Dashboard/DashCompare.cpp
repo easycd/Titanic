@@ -1322,6 +1322,19 @@ TSharedRef<SWidget> BuildEventInput(const FOwner& Owner)
 					[
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[Title(LOCTEXT("EventTitle", "이벤트 입력"), 21.0f)]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 28.0f, 0.0f)
+						[
+							SNew(SHorizontalBox)
+							.Visibility(When(Owner, [](STwinDashboard& D) { return !D.Snap().Events.IsEmpty(); }))
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 10.0f, 0.0f)
+							[
+								Text(Live(Owner, [](const FDashSnapshot& S) { return AppliedText(S); }), 13.0f, FSlateColor(Mark()), true)
+							]
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+							[
+								Choice(LOCTEXT("InputNew", "새 시나리오"), Do(Owner, [](STwinDashboard& D) { D.NewScenario(); }), false, 28.0f, 12.5f, 11.0f)
+							]
+						]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Text(LOCTEXT("BaseTime", "기준 시각 "), 13.0f, FSlateColor(Sub()))]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Text(Live(Owner, [](const FDashSnapshot& S) { return Clock(S.T); }), 13.0f, FSlateColor(Ink()), true)]
 					]

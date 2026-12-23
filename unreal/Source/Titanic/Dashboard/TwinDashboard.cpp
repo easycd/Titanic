@@ -1005,6 +1005,10 @@ void STwinDashboard::Apply(int32 Level)
 	Item.Order = Order;
 	Item.Level = Level;
 	FDashEvent& Event = Item.Event;
+	for (const FDashRobots& R : Order.Jobs[Level].Robots)
+	{
+		Event.Hubs.AddUnique(R.Hub);
+	}
 	Event.Kind = E.Kind;
 	Event.T = E.StartS;
 	Event.End = E.Kind == EDashEvent::DeliveryDelay ? E.StartS + E.DelayS : E.DurationS < 0.0 ? -1.0 : E.StartS + E.DurationS;
@@ -1387,6 +1391,15 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 		}), EButton::Normal, 12.5f, FMargin(11.0f, 0.0f));
 	};
 	const FMargin Gap(0.0f, 0.0f, 18.0f, 0.0f);
+	const FString Scenario = GetDefault<UTwinDashboardSettings>()->ScenarioId + TEXT(" ") + GetDefault<UTwinDashboardSettings>()->ScenarioName;
+	const auto HasEvents = [Self](bool bAny)
+	{
+		return TAttribute<EVisibility>::CreateLambda([Self, bAny]()
+		{
+			const TSharedPtr<STwinDashboard> D = Self();
+			return (D.IsValid() && D->Snap().bReady && !D->Snap().Events.IsEmpty()) == bAny ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+		});
+	};
 
 	return SNew(SBorder)
 		.BorderImage(WhiteBrush())
@@ -1400,11 +1413,48 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
-					Text(LOCTEXT("Title", "야적장 주차 최적화 시뮬레이션"), 15.5f, FSlateColor(FLinearColor::White), true)
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						Text(LOCTEXT("Title", "야적장 주차 최적화 시뮬레이션"), 15.5f, FSlateColor(FLinearColor::White), true)
+					]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						// 적용한 이벤트가 있으면 시나리오 이름을 제목 아래로 내리고 그 자리에 단추를 둔다. 1680 에서도 타임라인이 좁아지지 않게
+						SNew(SHorizontalBox)
+						.Visibility(HasEvents(true))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 10.0f, 0.0f)[Text(Scenario, 12.0f, Sub())]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							Text(TAttribute<FText>::CreateLambda([Self]()
+							{
+								const TSharedPtr<STwinDashboard> D = Self();
+								return FText::FromString(D.IsValid() ? AppliedText(D->Snap()) : FString());
+							}), 12.0f, FSlateColor(Mark()), true)
+						]
+					]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
-					Text(GetDefault<UTwinDashboardSettings>()->ScenarioId + TEXT(" ") + GetDefault<UTwinDashboardSettings>()->ScenarioName, 12.5f, Sub())
+					SNew(SBox).Visibility(HasEvents(false))[Text(Scenario, 12.5f, Sub())]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					SNew(SBox).HeightOverride(28.0f)
+					.Visibility(HasEvents(true))
+					.IsEnabled_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->CanDrive(); })
+					[Button(LOCTEXT("TopNew", "새 시나리오"), [Self]()
+						{
+							const TSharedPtr<STwinDashboard> D = Self();
+							if (D.IsValid() && D->CanDrive() && !D->IsSettling())
+							{
+								if (D->GetMode() == EDashMode::Map)
+								{
+									D->CloseMap();
+								}
+								D->NewScenario();
+							}
+						}, false, EButton::Normal, 12.5f, FMargin(11.0f, 0.0f))]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[

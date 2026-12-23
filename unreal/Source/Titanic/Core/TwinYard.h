@@ -403,6 +403,12 @@ public:
 	int HubPairs(int Hub) const { return Hubs[static_cast<size_t>(Hub)].NumPairs; }
 	int HubParkPairs(int Hub) const { return ParkingPairs(Hub); }           // 선적하는 동안 주차를 맡는 조 수
 	int HubRelocPairs(int Hub) const { return SplitReloc.empty() ? 0 : SplitReloc[static_cast<size_t>(Hub)]; }   // 재배치 전용 조 수
+	// 대응안이 정한 배분이 아직 남아 있다 (기본 규칙이 아니다)
+	bool HasPairSplit(int Hub) const
+	{
+		const size_t H = static_cast<size_t>(Hub);
+		return Hub >= 0 && ((H < SplitPark.size() && SplitPark[H] >= 0) || (H < SplitReloc.size() && SplitReloc[H] > 0));
+	}
 	static const long long Free = -(1LL << 62);
 
 private:

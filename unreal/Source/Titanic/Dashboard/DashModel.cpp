@@ -339,10 +339,21 @@ void FDashModel::Read(const ATwinFactory& Factory, const ATwinPawn* Pawn)
 	// 적용한 이벤트
 	S.Events.Reset();
 	S.Markers.Reset();
-	for (int32 I = Applied.Num() - 1; I >= 0; --I)
 	{
-		FDashEvent& E = S.Events.Add_GetRef(Applied[I]);
-		E.Status = E.End >= 0.0 && S.T >= E.End ? TEXT("종료") : S.T < E.T ? TEXT("예정") : TEXT("진행 중");
+		// 이벤트가 끝나도 대응안의 로봇 배분은 측정이 끝날 때까지 남는다. 구역마다 마지막에 정한 대응안의 것이다
+		const Twin::FYardFlow& Yard = Factory.GetYardFlow();
+		TSet<FString> Later;
+		for (int32 I = Applied.Num() - 1; I >= 0; --I)
+		{
+			FDashEvent& E = S.Events.Add_GetRef(Applied[I]);
+			bool bSplit = false;
+			for (const FString& Hub : E.Hubs)
+			{
+				bSplit |= !Later.Contains(Hub) && Yard.IsReady() && Yard.HasPairSplit(Yard.HubIndex(TCHAR_TO_UTF8(*Hub)));
+			}
+			Later.Append(E.Hubs);
+			E.Status = S.T < E.T ? TEXT("예정") : E.End < 0.0 || S.T < E.End ? TEXT("진행 중") : bSplit ? TEXT("대응 적용 중") : TEXT("종료");
+		}
 	}
 	for (const FDashEvent& E : Applied)
 	{
