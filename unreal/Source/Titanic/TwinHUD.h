@@ -56,4 +56,6 @@ private:
 	TSharedPtr<SWidget> LabelLayer;
 	TArray<FTwinDrawnLabel> Drawn;
 	TArray<FTwinLabel> Labels;
+	FVector SeenFrom = FVector::ZeroVector;                // 땅에 붙은 표시를 마지막으로 그린 카메라
+	FRotator SeenToward = FRotator::ZeroRotator;
 };

@@ -149,6 +149,7 @@ struct FDashEvent
 	double End = -1.0;                                     // 끝나는 시각. 음수면 끝까지
 	FString Status, Target;
 	int32 Count = 0;                                       // 출고 지연이면 지연된 차량 대수
+	TArray<FString> Hubs;                                  // 함께 적용한 대응안이 로봇 배분을 정한 인계 구역
 };
 
 struct FDashSnapshot
@@ -194,6 +195,9 @@ struct FDashSnapshot
 	FVector2f Camera = FVector2f::ZeroVector;
 	int32 FocusZone = INDEX_NONE;                          // 카메라가 보는 구역
 };
+
+// 앞서 적용해 지금 기록에 남아 있는 이벤트의 수. 위쪽 줄과 입력 창
+inline FString AppliedText(const FDashSnapshot& S) { return FString::Printf(TEXT("적용된 이벤트 %d건"), S.Events.Num()); }
 
 class FDashModel
 {

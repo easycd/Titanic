@@ -203,7 +203,18 @@ public:
 	int32 AddSlotOverrides(const TMap<FString, int32>& ByVin);
 	int32 GetOverrideMisses() const { return OverrideMisses; }      // 정해 준 칸에 세울 수 없어 기본 규칙으로 넘긴 차
 	int32 GetOverridesPending() const { return Overrides.Num(); }   // 아직 공장을 나오지 않아 쓰지 않은 칸 배정
-	void SyncLog() { if (bReady) { UpdateVehicleLog(); } }          // 시각을 옮긴 뒤 다음 프레임을 기다리지 않고 기록을 맞춘다
+	// 시각을 옮긴 뒤 다음 프레임을 기다리지 않고 기록과 YardFrame 을 맞춘다. 안 맞추면 옮긴 직후의 요청에 오는 차의 칸이 빠진다
+	void SyncLog()
+	{
+		if (bReady)
+		{
+			UpdateVehicleLog();
+			if (Flow.IsReady())
+			{
+				Flow.Evaluate(SimTime, YardFrame);
+			}
+		}
+	}
 	int32 GetRecordingStamp() const { return RecordingStamp; }      // 기록을 새로 시작할 때마다 바뀐다
 	// 운항 계획대로 선적: 배마다 출항 LoadLeadHours 시간 전부터 그 배에 실을 차를 싣는다.
 	// Ship 은 운항 계획의 번호. 선적 줄에 넣은 대수, 그 가운데 실린 대수, 마지막으로 실린 시각
@@ -225,6 +236,8 @@ public:
 	double ClosedUntil(int32 Slot) const;
 	// 아직 공장을 나오지 않은 첫 차의 계획서 seq. 계획서가 없으면 -1
 	int64 GetNextPlanSeq() const;
+	// 출고 지연으로 늦춰졌고 아직 공장에서 나오지 않은 차. 계획서의 seq 와 늦춰진 출고 시각, seq 순서. 예약한 지연도 넣는다
+	TArray<TPair<int64, double>> GetDelayedPlan() const;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin|Simulation", meta = (ClampMin = "0.0"))
 	double LoadLeadHours = 8.0;
