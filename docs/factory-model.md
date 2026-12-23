@@ -32,6 +32,7 @@ EV 공장(1·2·3동)과 1~5공장, 그 둘레의 공장 건물, 구내 바닥�
 | 나무 | `Tools/modeling/blender/tree_kit.py` | 활엽수 세 가지를 블렌더에서 빚는다. 줄기는 스킨 모디파이어, 수관은 복셀로 합쳐 스컬프트 필터로 다듬고, 잎은 지오메트리 노드로 심는다. 가까운 것과 먼 것이 따로 있다 |
 | 건물 | `Tools/modeling/plantkit.py`, `siteplant.py` | 지도 윤곽을 따라 벽과 지붕을 세우고 부품을 놓는다. 공장마다 다른 모양은 `siteplant.py` 의 `FACTORY` 에 있다 |
 | 배치 | `Tools/modeling/a_site.py` 의 `build_plants` | EV 공장, 1~5공장, 둘레 건물, 바닥판, 시설을 차례로 만들어 GLB 로 낸다 |
+| 나무 배치 | `a_site.py` 의 `build_green`, `TwinBuilder.cpp` 의 `PlaceTrees` | 가까운 나무는 메시 24가지를 두고 `SourceArt/Env/trees.csv` 의 자리에 인스턴스로 놓는다. 먼 나무와 줄기 충돌체는 `surroundings__green` 에 합친다 |
 | 표면 | `Source/TitanicEditor/TwinDetailShader.h` | 패널 이음매, 골강판, 태양광 모듈, 아스팔트와 콘크리트의 얼룩과 금을 계산으로 그린다 |
 
 블렌더 파일과 부품은 `unreal/SourceArt/Env` 에 있다(`plant_kit.blend`, `tree_kit.blend` 와 같은 이름의 `.npz`). 부품을 고칠 때는 블렌더에서 두 스크립트를 다시 돌린 뒤 모델을 만든다. `.blend` 를 손으로 고쳐도 `.npz` 는 바뀌지 않는다.
@@ -51,5 +52,6 @@ UnrealEditor-Cmd.exe Titanic.uproject -run=TitanicBuild -only=surroundings__f3,s
 
 - 완성차 출구 둘레 14 m 에는 벽 부품을 달지 않고, 완성차가 다니는 길과 다른 도로, 야적장 칸 위에는 시설을 놓지 않는다(`siteplant.Space`). 나무와 주차 차량도 시설 자리를 피한다.
 - 의장 건물은 안쪽까지 있는 모델(`a_building.py`)이 따로 있다. 여기서는 난간벽과 통로 지붕, 지붕 위 시설만 얹는다. 지붕창 45개와 벽의 개구부 22개는 가리지 않는다.
+- 나무처럼 여러 번 놓는 것을 한 메시로 합치면 레이트레이싱 메모리가 개수만큼 든다. 권장 한도(1 GB 의 20%)를 넘으면 화면에 빨간 경고가 뜬다. 나무를 합쳐 뒀을 때 253 MB 로 넘어서 인스턴스로 바꿨다.
 - 새 메시 이름은 모두 `surroundings__` 로 시작한다. 디지털 화면으로 바꾸면 전의 배경과 같이 사라진다.
 - 건물은 벽 윤곽 전체가 충돌체고, 랙의 다리, 투광등 기둥, 컨테이너, 트레일러도 하나씩 충돌체가 있다. 맨홀과 배수구 뚜껑은 노면과 높이가 같아 따로 두지 않는다.

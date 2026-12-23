@@ -11,6 +11,7 @@ from shapely.geometry import LineString, Polygon, box
 
 import mesh as M
 import plantkit as P
+import siteland as SL
 import sitekit as K
 from materials import tint as T
 
@@ -65,6 +66,9 @@ class Space:
 
     def free(self, poly, pad=0.8, skip_solid=None):
         q = poly.buffer(pad)
+        c = np.asarray(shapely.segmentize(poly.exterior, 4.0).coords)
+        if np.isin(self.G.L.kind(c[:, 0], c[:, 1]), (SL.GRASS, SL.WOOD, SL.FARM, SL.REED)).any():     # 풀밭 위에는 놓지 않는다
+            return False
         if skip_solid is True:                              # 벽에 붙이는 것: 제 건물에 닿는 것은 괜찮다
             hit = [i for i in self.tree.query(q, predicate="intersects") if self.block[i].intersection(q).area > 0.5]
             c = np.asarray(q.exterior.coords)

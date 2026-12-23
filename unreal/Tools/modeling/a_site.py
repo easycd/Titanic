@@ -1327,6 +1327,9 @@ def _tree_pine():
 
 LEAF = [("4f6b34", 3), ("5b7a3a", 3), ("466232", 2), ("6a8040", 2), ("3f5a30", 2), ("7a8a45", 1)]
 
+TREE_TINT = ["4f6b34", "5b7a3a", "466232", "6a8040"]        # 인스턴스로 놓는 나무의 잎 색
+TREE_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "SourceArt", "Env", "trees.csv")
+
 
 def build_green(a, G, R, data, built, beds=()):
     L = G.L
@@ -1375,13 +1378,29 @@ def build_green(a, G, R, data, built, beds=()):
     lod = np.where(d < 260.0, 0, np.where(d < 900.0, 1, 2))
     x0, y0, x1, y1 = PLANT_AREA                                     # 1~5공장 둘레의 가로수는 멀어도 가까이에서 볼 수 있다
     lod[(lod == 2) & (s[:, 2] == 0) & (s[:, 0] > x0) & (s[:, 0] < x1) & (s[:, 1] > y0) & (s[:, 1] < y1)] = 1
+    lod[(s[:, 2] == 0) & (s[:, 0] > 1450.0) & (s[:, 0] < 2750.0) & (s[:, 1] > -260.0) & (s[:, 1] < 0.0)] = 0       # 야적장 앞 큰길
     lod[pine] = 3
     kit = [siteplant.P.kit("broad_" + k) for k in "abc"]            # 블렌더에서 빚은 나무 (blender/tree_kit.py)
     tmpl = {0: kit, 1: [siteplant.P.kit(f"broad_{k}_far") for k in "abc"], 2: [_tree_far(rng)] * 3, 3: [_tree_pine()] * 3}
     girth = scale * rng.uniform(0.85, 1.15, n)
     wide = np.c_[girth, girth, scale * rng.uniform(0.9, 1.2, n)]
+    # 잎이 많은 나무(0, 1단계)는 메시를 몇 가지만 두고 레벨에 인스턴스로 놓는다. 한 메시로 합치면 레이트레이싱 메모리가 그루 수만큼 든다.
+    trees = Asset("surroundings__tree")
+    rows, tint = [], rng.choice(len(TREE_TINT), n)
+    for level in (0, 1):
+        for k in range(3):
+            for c, col in enumerate(TREE_TINT):
+                part = trees.part(f"{'near' if level == 0 else 'far'}_{'abc'[k]}{c + 1}")
+                one = K.Buf()
+                one.inst(tmpl[level][k], [(0.0, 0.0, 0.0)], [0.0], [1.0], np.array([T(col)]))
+                one.hulls.append(corners(-0.22, -0.22, 0.22, 0.22, 0.0, 3.4))
+                one.into(part)
+                for i in np.nonzero((lod == level) & (shape == k) & (tint == c))[0]:
+                    rows.append(f"SM_{trees.name}__{part.name},{s[i, 0]:.3f},{s[i, 1]:.3f},{z[i]:.3f},{yaw[i]:.1f},{wide[i, 0]:.3f},{wide[i, 1]:.3f},{wide[i, 2]:.3f}")
+    with open(TREE_CSV, "w", encoding="utf-8", newline="\n") as f:
+        f.write("mesh,x,y,z,yaw,sx,sy,sz\n" + "\n".join(rows) + "\n")
     buf = K.Buf()
-    for level in range(4):
+    for level in (2, 3):
         for k in range(3):
             m = (lod == level) & (shape == k)
             buf.inst(tmpl[level][k], np.c_[s[m, 0], s[m, 1], z[m]], yaw[m], wide[m], cols[m])
@@ -1389,7 +1408,7 @@ def build_green(a, G, R, data, built, beds=()):
     for i in np.nonzero(d < 800.0)[0]:                               # 줄기 충돌체
         buf.hulls.append(corners(s[i, 0] - 0.22, s[i, 1] - 0.22, s[i, 0] + 0.22, s[i, 1] + 0.22, z[i], z[i] + 3.4 * scale[i]))
     buf.into(a.part("green"))
-    return n
+    return trees
 
 
 # ---------------------------------------------------------------- 차량
@@ -1985,7 +2004,7 @@ def assets():
     build_street(G, R, works)
     works.into(a.part("works"))
     built = built_mask(L, data, space.used)
-    build_green(a, G, R, data, built, space.trees)
+    trees = build_green(a, G, R, data, built, space.trees)
     build_cars(a, G, R, data, built)
     build_yard(a, G, R, data)
-    return [a]
+    return [a, trees]
