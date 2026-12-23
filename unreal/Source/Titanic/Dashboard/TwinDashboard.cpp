@@ -893,12 +893,17 @@ void STwinDashboard::OpenEventInput(int32 Kind)
 	{
 		F->bPaused = true;                                 // 기준 시각에서 멈춘다
 	}
-	Draft.Kind = static_cast<EDashEvent>(FMath::Clamp(Kind, 0, 2));
-	Draft.StartS = (F ? F->GetSimTime() : 0.0) + Draft.LeadS;
-	if (Draft.Kind == EDashEvent::AmrFault && Draft.Amrs.IsEmpty() && !Snap().Robots.IsEmpty())
+	const EDashEvent Now = static_cast<EDashEvent>(FMath::Clamp(Kind, 0, 2));
+	if (Draft.Kind != Now || (Mode != EDashMode::EventInput && Mode != EDashMode::Compare))
 	{
-		Draft.Amrs.Add(Snap().Robots[0].Id);
+		// 앞 이벤트에서 고른 시작과 기간이 모르는 사이에 따라오지 않게 처음 값으로. 비교 화면의 수정은 넣은 값 그대로다
+		const FDashEventInput First;
+		Draft.LeadS = First.LeadS;
+		Draft.DurationS = First.DurationS;
+		Draft.DelayS = First.DelayS;
 	}
+	Draft.Kind = Now;
+	Draft.StartS = (F ? F->GetSimTime() : 0.0) + Draft.LeadS;
 	ImpactRead = -1.0;
 	SetMode(EDashMode::EventInput);
 }
@@ -1732,26 +1737,26 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 			};
 			if (Kind == TEXT("amr"))
 			{
+				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::AmrFault));
 				D.Amrs.Reset();
 				for (int32 I = 2; I < Args.Num(); ++I)
 				{
 					D.Amrs.Add(Args[I].ToUpper());
 				}
-				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::AmrFault));
 			}
 			else if (Kind == TEXT("delay"))
 			{
+				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::DeliveryDelay));
 				Ids(D.Factories);
 				D.Count = Args.Num() > 3 ? FCString::Atoi(*Args[3]) : D.Count;
 				D.DelayS = Args.Num() > 4 ? FCString::Atof(*Args[4]) * 3600.0 : D.DelayS;
-				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::DeliveryDelay));
 			}
 			else
 			{
+				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::ZoneClosed));
 				Ids(D.Zones);
 				D.Amount = Args.Num() > 3 ? FCString::Atof(*Args[3]) : D.Amount;
 				D.DurationS = Args.Num() > 4 ? FCString::Atof(*Args[4]) * 3600.0 : D.DurationS;
-				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::ZoneClosed));
 			}
 		}
 		else if (Verb == TEXT("lead"))
