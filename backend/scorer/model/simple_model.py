@@ -62,6 +62,9 @@ PARAMS = dict(
     # 재배치 전용 조 {"B": n, "C": m}. 예전 시험용 칸(run_grid.py --reloc-pairs). 이제는 evaluate 의 robots_plan 의 relocate 와 같다.
     # robots_plan 에 그 구역의 relocate 가 있으면 그쪽을 쓴다
     reloc_pairs=None,
+    # 참이면 잰 배(base_s 뒤에 처음 떠나는 배)만 싣는다고 보고 요약 숫자를 그 배가 다 실릴 때까지로 센다. Unreal·yardsim 의 실제값(M6)과
+    # 같은 구간이다(docs/dashboard/README.md "실제값", backend.md load_time_s). 계산 서버 응답은 거짓(두 배 모두)이고 비교(tools)에서만 켠다
+    measure_next_ship=False,
     t_reloc_dedicated=480.0,                        # 재배치 전용 조가 한 대를 옮기는 시간. 대기 자리에서 나가 옮기고 돌아오며 열이 비기를 기다린 것까지 (실측 약 8분, api.md 2026-12-21)
     # 재배치 줄 고르기 (reloc_queue). 참이면 전용 조가 있는 구역의 재배치를 Unreal 코어(TwinYard PumpRelocations)처럼
     # 열이 빈 줄부터 맡기고, 길이 막힌 줄은 건너뛰며, 오래 못 옮기면 남은 줄을 포기한다. 거짓이면 목록 차례대로 기준 시각에 옮긴다고 본다.
@@ -517,6 +520,9 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
     first_dep, unknown_ships = delay_ships(ships, events)
     # 정시 기준: 늦춰진 출항(기본, Unreal 도 운항 계획의 출항으로 판정, 2026-12-22 재원) 또는 원래 출항
     on_time_dep = {k: (first_dep[k] if p["ship_delay_on_time"] == "original" else s["departure_s"]) for k, s in ships.items()}
+    if p.get("measure_next_ship"):                  # 잰 배만, 배 지연을 반영한 출항으로 고른다 (Unreal 실제값과 같은 구간). 다른 배의 차는 싣지 않는 차로 남아 앞을 막으면 옮긴다
+        nxt = min((s for s in ships.values() if s["departure_s"] > base), key=lambda s: s["departure_s"], default=None)
+        ships = {nxt["ship"]: nxt} if nxt else {}
     detail = {"unknown_slots": unknown, "faults": len(fault_list), "closures": [len(c[0]) for c in closes]}
     if unknown_ships:
         detail["unknown_ships"] = unknown_ships
