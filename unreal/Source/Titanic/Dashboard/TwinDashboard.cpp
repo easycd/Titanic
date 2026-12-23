@@ -895,10 +895,6 @@ void STwinDashboard::OpenEventInput(int32 Kind)
 	}
 	Draft.Kind = static_cast<EDashEvent>(FMath::Clamp(Kind, 0, 2));
 	Draft.StartS = (F ? F->GetSimTime() : 0.0) + Draft.LeadS;
-	if (Draft.Kind == EDashEvent::AmrFault && Draft.Amrs.IsEmpty() && !Snap().Robots.IsEmpty())
-	{
-		Draft.Amrs.Add(Snap().Robots[0].Id);
-	}
 	ImpactRead = -1.0;
 	SetMode(EDashMode::EventInput);
 }

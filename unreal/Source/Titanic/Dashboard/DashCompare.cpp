@@ -73,7 +73,7 @@ FString PeriodText(const FDashEventInput& E, double T)
 	{
 		return TEXT("종료 시까지");
 	}
-	return FString::Printf(TEXT("%s · %s까지"), *Dur(E.DurationS), *TimeOfDay(T + E.DurationS));
+	return FString::Printf(TEXT("%s · %s까지"), *Dur(E.DurationS), *Clock(T + E.DurationS, false));
 }
 
 FString TargetText(const FDashEventInput& E)
@@ -297,9 +297,9 @@ TSharedRef<SWidget> Slider(const FOwner& Owner, float Min, float Max, float Step
 		];
 }
 
-TSharedRef<SWidget> SliderValue(const FOwner& Owner, TFunction<FString(STwinDashboard&)> Fn)
+TSharedRef<SWidget> SliderValue(const FOwner& Owner, TFunction<FString(STwinDashboard&)> Fn, float Width = 180.0f)
 {
-	return SNew(SBox).WidthOverride(180.0f).HAlign(HAlign_Right)[Text(Of(Owner, Fn), 17.0f, FSlateColor(Ink()), true)];
+	return SNew(SBox).WidthOverride(Width).HAlign(HAlign_Right)[Text(Of(Owner, Fn), 17.0f, FSlateColor(Ink()), true)];
 }
 
 // AMR 고장: 로봇 단추. 아이디 차례로
@@ -422,7 +422,21 @@ TSharedRef<SWidget> EventFields(const FOwner& Owner)
 			]
 		]
 		// 시작: 지금 또는 몇 시간 뒤 (start_s = base_s + 고른 값)
-		+ SVerticalBox::Slot().AutoHeight()[Label(LOCTEXT("Start", "시작"))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 24.0f, 0.0f, 8.0f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				Text(Of(Owner, [](STwinDashboard& D)
+				{
+					return FString(D.Draft.Kind == EDashEvent::ZoneClosed ? TEXT("폐쇄 시작") : D.Draft.Kind == EDashEvent::AmrFault ? TEXT("고장 시작") : TEXT("지연 시작"));
+				}), 12.5f, FSlateColor(Sub()))
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.0f, 0.0f, 0.0f, 0.0f)
+			[
+				Text(Of(Owner, [](STwinDashboard& D) { return Clock(D.Snap().T + D.Draft.LeadS, false); }), 13.5f, FSlateColor(Ink()), true)
+			]
+		]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
 			Choices<double>(Owner, {{TEXT("지금"), 0.0}, {TEXT("1시간 뒤"), 3600.0}, {TEXT("2시간 뒤"), 7200.0}, {TEXT("3시간 뒤"), 3.0 * 3600.0}, {TEXT("6시간 뒤"), 6.0 * 3600.0}, {TEXT("12시간 뒤"), 12.0 * 3600.0}},
@@ -436,17 +450,12 @@ TSharedRef<SWidget> EventFields(const FOwner& Owner)
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 14.0f)
 			[
 				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)[Text(LOCTEXT("StartAt", "시작"), 13.5f)]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 28.0f, 0.0f)
-				[
-					Text(Of(Owner, [](STwinDashboard& D) { return TimeOfDay(D.Snap().T + D.Draft.LeadS); }), 13.5f, FSlateColor(Ink()), true)
-				]
 				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
 				[
 					Slider(Owner, 3600.0f, LongestS, 3600.0f, [](STwinDashboard& D) { return D.Draft.DurationS < 0.0 ? 12.0f * 3600.0f : static_cast<float>(D.Draft.DurationS); },
 						[](STwinDashboard& D, float V) { D.Draft.DurationS = FMath::RoundToDouble(V / 3600.0) * 3600.0; })
 				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SliderValue(Owner, [](STwinDashboard& D) { return PeriodText(D.Draft, D.Snap().T + D.Draft.LeadS); })]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SliderValue(Owner, [](STwinDashboard& D) { return PeriodText(D.Draft, D.Snap().T + D.Draft.LeadS); }, 250.0f)]
 			]
 			+ SVerticalBox::Slot().AutoHeight()
 			[
@@ -701,7 +710,7 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 						{
 							const FDash D = Owner.Pin();
 							const FDashGain G = D.IsValid() ? CardGain(*D, Level) : FDashGain();
-							return FSlateColor(G.IsWorse() ? Late() : IsPicked() ? Accent() : Level == 0 ? Hex(0x8D95A1) : FLinearColor::White);
+							return FSlateColor(D.IsValid() && G.By == CardBy(*D) && G.IsWorse() ? Late() : IsPicked() ? Accent() : Level == 0 ? Hex(0x8D95A1) : FLinearColor::White);
 						}))
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(10.0f, 0.0f, 0.0f, 8.0f)
@@ -905,7 +914,7 @@ TSharedRef<SWidget> EventSummary(const FOwner& Owner)
 					Row(LOCTEXT("Start2", "시작"), [](STwinDashboard& D)
 					{
 						const FDashOrder& O = D.GetOrder();
-						return FString::Printf(TEXT("%s · %s 뒤"), *TimeOfDay(O.Event.StartS), *Dur(O.Event.StartS - O.BaseS));
+						return FString::Printf(TEXT("%s · %s 뒤"), *Clock(O.Event.StartS, false), *Dur(O.Event.StartS - O.BaseS));
 					})
 				]
 			]
