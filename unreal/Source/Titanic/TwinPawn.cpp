@@ -372,7 +372,7 @@ void ATwinPawn::SpeedDown()
 
 void ATwinPawn::ToggleDigital()
 {
-	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
+	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()); Factory && !Factory->IsHeld())
 	{
 		Factory->SetDigitalView(!Factory->IsDigitalView());
 	}
@@ -418,7 +418,7 @@ const float TimeScales[] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 30.0f, 6
 
 void ATwinPawn::Faster()
 {
-	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
+	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()); Factory && !Factory->IsHeld())
 	{
 		for (const float Scale : TimeScales)
 		{
@@ -433,7 +433,7 @@ void ATwinPawn::Faster()
 
 void ATwinPawn::Slower()
 {
-	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
+	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()); Factory && !Factory->IsHeld())
 	{
 		for (int32 I = UE_ARRAY_COUNT(TimeScales) - 1; I >= 0; --I)
 		{

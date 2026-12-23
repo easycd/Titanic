@@ -36,7 +36,7 @@ using namespace Dash;
 
 namespace
 {
-constexpr double WorkBudget = 0.025;                       // 되감는 동안 한 프레임에 기록을 쌓는 실제 시간 (초)
+constexpr double WorkBudget = 0.1;                         // 되감는 동안 한 프레임에 기록을 쌓는 실제 시간 (초). 짧으면 부드럽지만 그리는 시간이 더해져 오래 걸린다
 
 enum class EIcon : uint8 { Restart, Play, Pause, End };
 
@@ -279,7 +279,11 @@ void STwinDashboard::FinishRun(bool bPartial)
 	}
 	F->bPaused = true;
 	bPausedBefore = true;
-	Results.Remove(Run);
+	// 되감았다가 다시 끝까지 가면 같은 대응안을 새로 잰다. 새 것만 남긴다
+	Results.RemoveAll([this](const TSharedPtr<FDashRun>& R)
+	{
+		return R == Run || (R->Order.OrderId == Run->Order.OrderId && R->Level == Run->Level && FMath::IsNearlyEqual(R->T0, Run->T0, 0.5));
+	});
 	Results.Insert(Run, 0);
 	Results.SetNum(FMath::Min(Results.Num(), MaxResults));
 	Viewed = Run;
@@ -1635,7 +1639,7 @@ struct FDashScript
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 	TEXT("Titanic.Dashboard"),
-	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | undo | dump | finish | summary [번호] | close | export | rerun | new | play | amr | run <명령; wait 초; shot 이름; quit>"),
+	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | undo | dump | finish | summary [번호] | close | seek <초> | export | rerun | new | play | amr | run <명령; wait 초; shot 이름; quit>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
@@ -1789,6 +1793,14 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 			if (Args.Num() > 1)
 			{
 				Dashboard->ViewResult(FCString::Atoi(*Args[1]) - 1);
+			}
+		}
+		else if (Verb == TEXT("seek") && Args.Num() > 1)
+		{
+			// 타임라인을 누른 것과 같다
+			if (Dashboard->BeginDrive())
+			{
+				Dashboard->SeekTo(FCString::Atod(*Args[1]));
 			}
 		}
 		else if (Verb == TEXT("close"))

@@ -72,7 +72,7 @@ public:
 	// 이 안에서 부른 운영 이벤트는 대시보드가 되감을 때 다시 적용한다. 밖에서 (콘솔로) 부르면 그 뒤로는 저장하지 않아서 되감으면 예전처럼 사라진다
 	struct FPlanned
 	{
-		explicit FPlanned(ATwinFactory& F) : Guard(F.bPlanned, true) {}
+		explicit FPlanned(ATwinFactory& F) : Guard(F.bFromDashboard, true) {}
 		TGuardValue<bool> Guard;
 	};
 
@@ -393,8 +393,8 @@ private:
 	struct FSaved;
 	TArray<TSharedPtr<FSaved>> Saves;                      // 시각 순서
 	void KeepState(double T);                              // 지금 상태를 T 의 저장본으로
-	void Touch() { bDirty |= OpsNow < 0.0 && !bPlanned; }  // 되감을 때 다시 하지 않을 일을 했다
+	void Touch() { bDirty |= OpsNow < 0.0 && !bFromDashboard; }  // 되감을 때 다시 하지 않을 일을 했다
 	int32 SaveTag = 0;
 	double NextSave = 0.0, LogTime = 0.0;
-	bool bDirty = false, bPlanned = false, bHeld = false;
+	bool bDirty = false, bFromDashboard = false, bHeld = false;
 };
