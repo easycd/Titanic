@@ -59,12 +59,14 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `ZONE_CLOSED` 야적장 사용 불가 | `target`: 구역 하나 (`B1`) | `amount`: 막는 열의 비율 0.25, 0.5, 0.75, 1 | B1 구역 50%, 12시간 |
 | `AMR_FAULT` AMR 고장 | `targets`: AMR 목록 (`AMR-B17`) | 없음 | AMR-B17 외 2대, 3시간 |
 | `DELIVERY_DELAY` 출고 지연 | `target`: 공장 (`F2`), `count`: 대수 | `delay_s`: 늦어지는 초 | F2 38대, 2시간 지연 |
+| `SHIP_DELAY` 배 지연 **(제안)** | `target`: 배 (`S1`, `yard.ships` 의 `ship`) | `delay_s`: 늦어지는 초 | S1 6시간 지연 |
 
-`duration_s` 는 끝까지 이어지면 비운다(`null`). 출고 지연은 한 번에 끝나는 종류라 `duration_s` 를 쓰지 않는다.
+`duration_s` 는 끝까지 이어지면 비운다(`null`). 출고 지연과 배 지연은 한 번에 끝나는 종류라 `duration_s` 를 쓰지 않는다.
 
 - `start_s` 는 입력 창의 `시작` 으로 고른다: 지금(`base_s`) 또는 1, 2, 3, 6시간 뒤. `duration_s` 는 `start_s` 부터 잰다.
 - 야적장 사용 불가: 막힌 칸에는 새로 세울 수 없고, 서 있던 차도 꺼내 싣지 못한다. 풀리는 시각 뒤에 다시 쓴다. 그래서 막힌 칸의 차를 미리 옮기는 재배치는 `start_s` 전에 끝나야 뜻이 있다.
 - 출고 지연: `start_s` 뒤 그 공장에서 나오는 첫 `count` 대만 `delay_s` 만큼 늦게 나오고, 그 뒤 차는 계획대로 나온다. 시연 값은 첫날 10:00(`36000`), F2 38대, 2시간이다. F2 는 첫날 14:13(`51170`) 뒤로는 남은 차가 38대가 안 된다.
+- 배 지연 **(제안)**: 그 배의 출항(`departure_s`)이 `delay_s` 만큼 늦어진다. 선적 시작(`load_start_s`)은 `start_s` 에 아직 시작 전이면 같이 늦어지고, 이미 싣고 있으면 그대로 두고 계속 싣는다. `yard.ships` 에 없는 배면 아무것도 바꾸지 않고 계산 서버 `detail.unknown_ships` 에 적는다. 결과의 `ships[]` 에서 `expected_s` 는 늦춰진 출항부터 보고, `planned_s` 와 `on_time` 은 늦춰진 출항을 기준으로 한다(Unreal 도 운항 계획의 출항으로 정시를 판정, 2026-12-22 재원). 이번 시연에는 넣지 않고 확장으로 둔다(Unreal 은 아직 이 이벤트를 받지 않음).
 
 ### 429 `QUEUE_FULL`
 
@@ -188,7 +190,7 @@ Unreal 시뮬레이션의 주차 규칙이다. 지키지 않은 항목은 Unreal
 
 | 항목 | 명세 | 대시보드 | 처리 |
 | --- | --- | --- | --- |
-| 이벤트 종류 | `PRODUCTION_DELAY`, `QUALITY_HOLD`, `SHIP_DELAY`, `ROBOT_DOWN` | `ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY` | 명세에 세 종류를 넣자고 제안 |
+| 이벤트 종류 | `PRODUCTION_DELAY`, `QUALITY_HOLD`, `SHIP_DELAY`, `ROBOT_DOWN` | `ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY`, `SHIP_DELAY`(제안) | 명세에 넣자고 제안. `SHIP_DELAY` 는 명세의 이름 그대로 |
 | 이벤트 대상 | `target` 글자 하나와 `amount` 수 하나 | AMR 고장은 `targets` 목록, 출고 지연은 `count` 와 `delay_s` 를 더 쓴다 | 명세에 제안 |
 | 운항 계획, 사용 불가 칸, 칸 구조 판 | 없음 | `yard.ships`, `yard.closed_slots`, `yard.layout` | 명세에 넣을 것 (확정) |
 | 요약 숫자 | 6.4 의 여덟 가지 | `ships`, `amr_work_s`, `amr_distance_m`, `not_loaded`(M4 와 M5 에만) 를 더 쓴다 | 명세에 제안 |

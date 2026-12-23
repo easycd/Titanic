@@ -247,6 +247,8 @@ def test_exit_wait_grows_with_fewer_park_pairs():
     (dict(type="ZONE_CLOSED", amount=0.5, duration_s=43200), "target"),
     (dict(type="AMR_FAULT", duration_s=21600), "targets"),
     (dict(type="AMR_FAULT", targets=[], duration_s=21600), "targets"),
+    (dict(type="SHIP_DELAY", delay_s=21600), "target"),
+    (dict(type="SHIP_DELAY", target="S1"), "delay_s"),
 ])
 def test_event_required_fields(client, m3, event, field):
     """종류마다 꼭 있어야 하는 칸이 빠지면 400 MISSING_FIELD (예전에는 출고 지연이 500)."""

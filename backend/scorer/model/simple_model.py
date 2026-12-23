@@ -58,6 +58,7 @@ PARAMS = dict(
     rolling_loading=True,                           # 배마다 선적 시작부터 load_batch_s 마다 새로 선 차를 더 넣는다 (Unreal 9da9429)
     load_batch_s=1800,                              # 더 넣는 간격 (Unreal: 30분)
     load_cutoff_h=2.0,                              # 선적 마감: 출항 이 시간 전 (Unreal LoadCutoffHours)
+    ship_delay_on_time="delayed",                   # 배 지연 때 정시 기준: "delayed" 늦춰진 출항(Unreal 과 같음, 2026-12-22 재원), "original" 원래 출항
     # 재배치 전용 조 {"B": n, "C": m}. 예전 시험용 칸(run_grid.py --reloc-pairs). 이제는 evaluate 의 robots_plan 의 relocate 와 같다.
     # robots_plan 에 그 구역의 relocate 가 있으면 그쪽을 쓴다
     reloc_pairs=None,
@@ -159,6 +160,27 @@ def faults(events):
             for t in e.get("targets", []):
                 out.append((t.split("-")[1][0], *window(e)))
     return out
+
+
+def delay_ships(ships, events):
+    """SHIP_DELAY: target 배의 출항(departure_s)을 delay_s 만큼 미룬다. 선적 시작(load_start_s)은 이벤트 시각(start_s)에
+    아직 시작 전이면 같이 미루고, 이미 싣고 있으면 그대로 둔다(싣던 배는 계속 싣고 늦게 떠난다).
+    ships 를 고치고, 배마다 원래 출항 시각과 yard.ships 에 없는 배 이름 목록을 돌려준다.
+    줄임: 입항은 따로 보지 않는다. 선적 시작이 곧 배가 부두에 있는 때다"""
+    original = {k: s["departure_s"] for k, s in ships.items()}
+    unknown = []
+    for e in events:
+        if e.get("type") != "SHIP_DELAY":
+            continue
+        s = ships.get(e.get("target"))
+        if s is None:
+            unknown.append(e.get("target"))
+            continue
+        d = float(e.get("delay_s") or 0)
+        if s.get("load_start_s") is not None and s["load_start_s"] >= e.get("start_s", 0):
+            s["load_start_s"] = s["load_start_s"] + d
+        s["departure_s"] = s["departure_s"] + d
+    return original, unknown
 
 
 def robots_at(robots, fault_list, hub, t):
@@ -401,7 +423,12 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
     for k, r in sailing.items():                    # yard.ships 가 없거나 load_start_s 가 빠졌으면 운항 계획에서 채운다
         s = ships.setdefault(k, dict(ship=k, departure_s=int(float(r["departure_s"])), capacity=int(r["capacity"]), loaded=0))
         s.setdefault("load_start_s", int(float(r["load_start_s"])))
+    first_dep, unknown_ships = delay_ships(ships, events)
+    # 정시 기준: 늦춰진 출항(기본, Unreal 도 운항 계획의 출항으로 판정, 2026-12-22 재원) 또는 원래 출항
+    on_time_dep = {k: (first_dep[k] if p["ship_delay_on_time"] == "original" else s["departure_s"]) for k, s in ships.items()}
     detail = {"unknown_slots": unknown, "faults": len(fault_list), "closures": [len(c[0]) for c in closes]}
+    if unknown_ships:
+        detail["unknown_ships"] = unknown_ships
 
     # 미리 알린 사용 불가(start_s > base_s)에 무대응이 아닌 단계를 적용하면, 그때부터 막힐 칸에 새 차를 세우지 않는다.
     # 무대응은 사용 불가가 시작될 때까지 그 칸에도 세운다 (api.md "재배치가 지켜야 할 조건")
@@ -719,8 +746,10 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         departures=sum(1 for k in ships if k in done_ship and not not_loaded[k]),   # 대상 차를 모두 실은 배
         moved=moved,
         # 정시: 출항 계획까지 대상 차를 모두 실었다. 갇혀서 못 실은 차가 있으면 시각과 상관없이 정시가 아니다 (팀 확인 전의 제안, 2026-12-21)
-        ships=[dict(ship=k, planned_s=s["departure_s"], expected_s=round(max(done_ship.get(k, base), s["departure_s"])),
-                    on_time=done_ship.get(k, base) <= s["departure_s"] and not not_loaded[k]) for k, s in sorted(ships.items())],
+        # 배 지연(SHIP_DELAY)이 있으면 planned_s 는 정시 기준(ship_delay_on_time)의 출항, expected_s 는 늦춰진 출항부터 본다
+        ships=[dict(ship=k, planned_s=round(on_time_dep[k]), expected_s=round(max(done_ship.get(k, base), s["departure_s"])),
+                    on_time=max(done_ship.get(k, base), s["departure_s"]) <= on_time_dep[k] and not not_loaded[k])
+               for k, s in sorted(ships.items())],
         not_loaded=sum(not_loaded.values()),        # 명세에 없는 칸(제안). 끝까지 막힌 칸에 갇혀 싣지 못한 대상 차
         amr_work_s=round(amr_work),
         amr_distance_m=round(amr_dist),             # 계산값. Unreal 측정과 아직 맞춰 보지 않았다 (MODEL.md)

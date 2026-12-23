@@ -49,7 +49,7 @@ class Event(Loose):
     @model_validator(mode="after")
     def _required_by_type(self):
         need = {"ZONE_CLOSED": ("target",), "DELIVERY_DELAY": ("target", "count", "delay_s"),
-                "AMR_FAULT": ("targets",)}.get(self.type, ())
+                "AMR_FAULT": ("targets",), "SHIP_DELAY": ("target", "delay_s")}.get(self.type, ())
         for name in need:
             if getattr(self, name) in (None, []):
                 raise PydanticCustomError("missing", "{type} 에는 {field} 이 있어야 합니다", dict(type=self.type, field=name))

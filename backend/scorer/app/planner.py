@@ -83,6 +83,7 @@ def ship_windows(req: dict) -> dict[str, tuple[float, float]]:
     for k, r in _sailing().items():
         s = ships.setdefault(k, dict(ship=k, departure_s=int(float(r["departure_s"]))))
         s.setdefault("load_start_s", int(float(r["load_start_s"])))
+    simple_model.delay_ships(ships, req.get("events", []))          # 배 지연(SHIP_DELAY)은 모형과 같이 미룬다
     return {k: (max(base, s.get("load_start_s", base)), s["departure_s"] - P["load_cutoff_h"] * 3600)
             for k, s in ships.items()}
 
