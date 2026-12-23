@@ -34,9 +34,9 @@ TAutoConsoleVariable<float> CVarTwilight(TEXT("Titanic.Sky.Twilight"), 12.0f, TE
 TAutoConsoleVariable<float> CVarFog(TEXT("Titanic.Sky.Fog"), 0.012f, TEXT("밤 안개의 밝기 (낮에 대한 비율)"));
 TAutoConsoleVariable<float> CVarExposure(TEXT("Titanic.Sky.Exposure"), -2.5f, TEXT("밤에 자동 노출이 밝힐 수 있는 끝 (EV). 낮을수록 밤이 밝다"));
 TAutoConsoleVariable<float> CVarGround(TEXT("Titanic.Sky.Ground"), 0.012f, TEXT("등이 비추는 바닥의 밝기 (1 lux 당)"));
-TAutoConsoleVariable<float> CVarRoad(TEXT("Titanic.Sky.Road"), 4.0f, TEXT("가로등이 비추는 길의 밝기 배율"));
-TAutoConsoleVariable<float> CVarPool(TEXT("Titanic.Sky.Pool"), 1.5f, TEXT("가로등 아래 밝은 자리의 또렷함. 크면 등 아래만 밝고, 작으면 길 전체가 고르다"));
-TAutoConsoleVariable<float> CVarRoadMax(TEXT("Titanic.Sky.RoadMax"), 180.0f, TEXT("가로등 아래가 하얗게 날아가지 않게 누르는 끝 밝기"));
+TAutoConsoleVariable<float> CVarRoad(TEXT("Titanic.Sky.Road"), 14.0f, TEXT("가로등이 비추는 길의 밝기 배율"));
+TAutoConsoleVariable<float> CVarPool(TEXT("Titanic.Sky.Pool"), 2.5f, TEXT("가로등 아래 밝은 자리의 또렷함. 크면 등 아래만 밝고, 작으면 길 전체가 고르다"));
+TAutoConsoleVariable<float> CVarRoadMax(TEXT("Titanic.Sky.RoadMax"), 260.0f, TEXT("가로등 아래가 하얗게 날아가지 않게 누르는 끝 밝기"));
 TAutoConsoleVariable<float> CVarLowSun(TEXT("Titanic.Sky.LowSun"), 2.2f, TEXT("해가 낮을 때 하늘빛을 키우는 배율. 산그늘에 든 바닥이 새까매지지 않는다"));
 TAutoConsoleVariable<float> CVarCloudShadow(TEXT("Titanic.Sky.CloudShadow"), 0.8f, TEXT("밤 구름이 스스로 드리우는 그늘의 길이 (km). 길면 달 옆의 두꺼운 구름 가운데가 검게 뚫려 보인다"));
 TAutoConsoleVariable<float> CVarShadow(TEXT("Titanic.Sky.Shadow"), 0.6f, TEXT("등 아래 물체가 바닥에 닿는 그늘의 진하기 0~1. 0 이면 계산하지 않는다"));

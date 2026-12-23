@@ -37,7 +37,7 @@
 
 namespace
 {
-const TCHAR* NightVersion = TEXT("// TwinNight 12");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
+const TCHAR* NightVersion = TEXT("// TwinNight 13");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
 
 // 별과 하늘. 메시 하나에 둥근 하늘과 별(작은 사각형)이 함께 있다. 색은 UV1 과 UV2 에, 별 안의 자리(-1~1)는 UV0 에 들어 있다.
 // 하늘빛은 엔진의 대기에서 읽으므로 별이 없는 곳은 원래 하늘과 같다.
@@ -102,8 +102,9 @@ float4 M = Map.SampleLevel(MapSampler, UVm, 0);
 float Top = lerp(Range.y, Range.z, M.a);
 float White = saturate((Top - P.z - 9.0) / 8.0);           // 1 = 높은 조명탑, 0 = 가로등
 // 노출이 밝은 야적장에 맞춰져 있어 가로등만 있는 길은 실제보다 밝게 한다. Road: x 배율, y 등 아래의 또렷함, z 끝 밝기
-float E = Range.x * pow(M.b, lerp(Road.y, 1.24, White)) * lerp(Road.x, 1.0, White) * saturate(M.b * 10.0);
-E = lerp(E / sqrt(1.0 + E * E / (Road.z * Road.z)), E, White);       // 등 바로 아래와 투광등 앞이 하얗게 타지 않게 누른다
+float Low = Range.x * pow(M.b, Road.y) * Road.x, Cap = lerp(110.0, Road.z, saturate(N0.z));
+Low /= sqrt(1.0 + Low * Low / (Cap * Cap));                // 등 바로 아래와 투광등 앞의 벽이 하얗게 타지 않게 누른다
+float E = lerp(Low, Range.x * pow(M.b, 1.24), White) * saturate(M.b * 10.0);
 E *= saturate((Top - P.z) * 0.4);                          // 지붕과 갑판처럼 높은 곳에는 닿지 않는다
 if (E < 0.02)
 {
@@ -144,7 +145,8 @@ float A = max(Rough.r * Rough.r, 0.03);
 float NoH = saturate(dot(N0, Mid));
 float Ggx = A * A / (3.14159 * pow(NoH * NoH * (A * A - 1.0) + 1.0, 2.0));
 float Gloss = min(Ggx * 0.012, 0.35) * saturate(dot(N0, L));       // 차 지붕의 번들거림
-return Scene.rgb + Light * Energy * (Base.rgb * (Side / 3.14159) + Gloss);
+float3 Paint = pow(max(Base.rgb, 1e-4), lerp(0.75, 1.0, White));       // 가로등만 있는 길에서는 검은 아스팔트도 빛이 닿은 것이 보이게 한다
+return Scene.rgb + Light * Energy * (Paint * (Side / 3.14159) + Gloss);
 )HLSL");
 
 // 등 둘레에 번지는 빛. 정점은 한 점에 모여 있고 셰이더가 카메라를 보는 사각형으로 편다.
@@ -405,7 +407,7 @@ bool FTwinBuilder::BuildNight()
 			{TEXT("Pos"), Node<UMaterialExpressionWorldPosition>(Mat)}, {TEXT("Cam"), Node<UMaterialExpressionCameraPositionWS>(Mat)},
 			{TEXT("Map"), Texture}, {TEXT("Area"), Vector(Mat, TEXT("MapArea"), FLinearColor(0.0f, 0.0f, 1.0f, 1.0f))},
 			{TEXT("Range"), Vector(Mat, TEXT("MapRange"), FLinearColor(0.0f, 0.0f, 1.0f))},
-			{TEXT("Road"), Vector(Mat, TEXT("Road"), FLinearColor(4.0f, 1.5f, 180.0f))},
+			{TEXT("Road"), Vector(Mat, TEXT("Road"), FLinearColor(14.0f, 2.5f, 260.0f))},
 			{TEXT("Power"), Scalar(Mat, TEXT("Power"), 0.0f)}, {TEXT("Shadow"), Scalar(Mat, TEXT("Shadow"), 0.0f)}}));
 	}
 
