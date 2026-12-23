@@ -88,6 +88,7 @@ public:
 	void ShowSummary();                                    // 다 잰 결과 요약을 다시 연다
 	bool CanUndo() const;                                  // 적용한 대응안을 재는 중이라 취소할 수 있다
 	void UndoApply();                                      // 마지막으로 적용한 대응안이 없던 상태로, 적용한 시각에 멈춘다. 앞서 적용한 것은 남는다
+	bool IsSettling() const;                               // 적용 취소로 되감은 직후. 멈춘 동안 쌓인 누름을 받지 않는다
 	void Rerun();                                          // 이벤트를 넣은 시각으로 돌아가 대응안 비교 화면을 다시 연다
 	void NewScenario();                                    // 처음부터 다시 재생한다
 
@@ -145,7 +146,8 @@ private:
 	void ResetRun();
 	TArray<FDashApplied> Applied;                          // 지금 기록에 적용한 대응안. 시각 순서
 	void Start(const FDashApplied& Item);
-	double UndoneAt = -1.0;                                // 적용 취소를 마친 실제 시각. 되감는 동안 쌓인 누름을 버린다
+	int32 SettleIn = 0;                                    // 적용 취소 뒤 화면이 다시 돌 때까지 남은 프레임
+	double SettledAt = -1.0;                               // 그 프레임들이 지난 실제 시각
 	void Replay(double T, int32 Count);                    // 처음부터 다시 쌓아 T 로. T 까지의 앞 Count 개를 다시 적용한다
 	int32 RevealIn = 0;                                    // 이만큼 프레임 뒤에 고른 칸이 보이게 격자를 옮긴다
 	FString Amr;

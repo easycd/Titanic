@@ -726,7 +726,9 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 								[
 									Button(LOCTEXT("OpenSummary", "결과 요약"), [Owner]()
 									{
-										if (const TSharedPtr<STwinDashboard> D = Owner.Pin())
+										// 적용 취소와 같은 자리라, 두 번 누른 것이 여기로 들어올 수 있다
+										const TSharedPtr<STwinDashboard> D = Owner.Pin();
+										if (D.IsValid() && !D->IsSettling())
 										{
 											D->ShowSummary();
 										}

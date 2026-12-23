@@ -173,6 +173,10 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 		Model->Refresh(Owner->GetWorld(), CurrentTime);
 	}
 	Client->Tick(FPlatformTime::Seconds());
+	if (SettleIn > 0 && --SettleIn == 0)
+	{
+		SettledAt = FPlatformTime::Seconds();
+	}
 	if (RevealIn > 0 && --RevealIn == 0 && RevealSlot && MapSlot != INDEX_NONE)
 	{
 		RevealSlot(MapSlot);
@@ -300,11 +304,17 @@ bool STwinDashboard::CanUndo() const
 	return Run->bActive && !Run->bDone && !Applied.IsEmpty() && CanDrive() && !Snap().bDigitalChanging;
 }
 
+bool STwinDashboard::IsSettling() const
+{
+	// 쌓인 누름은 되감은 다음 프레임에 들어온다. 그 프레임이 늦을 수 있어 시각은 프레임이 지난 뒤부터 잰다
+	return SettleIn > 0 || FPlatformTime::Seconds() - SettledAt < 0.5;
+}
+
 void STwinDashboard::UndoApply()
 {
 	ATwinFactory* F = Factory();
-	// 되감는 동안 화면이 멈춰서 그때 더 누른 것이 뒤늦게 들어온다. 받으면 앞서 적용한 대응안까지 취소된다
-	if (!F || !CanUndo() || FPlatformTime::Seconds() - UndoneAt < 0.5)
+	// 받으면 앞서 적용한 대응안까지 취소된다
+	if (!F || !CanUndo() || IsSettling())
 	{
 		return;
 	}
@@ -314,7 +324,7 @@ void STwinDashboard::UndoApply()
 	Replay(Base, Applied.Num() - 1);
 	F->bPaused = true;
 	SetMode(EDashMode::Play);
-	UndoneAt = FPlatformTime::Seconds();
+	SettleIn = 3;
 	UE_LOG(LogTitanic, Display, TEXT("적용 취소: %.0f s 로 돌아가 멈췄습니다. 남은 대응안 %d건"), F->GetSimTime(), Applied.Num());
 }
 
