@@ -79,6 +79,7 @@ const FScenario Scenarios[] = {
 	{TEXT("look_f4_roof"), TEXT("at"), Early, 1.0f, false, false, {2300.0, -60.0, 55.0}, {2240.0, 250.0, 15.0}},
 	{TEXT("look_f5_wall"), TEXT("at"), Early, 1.0f, false, false, {2470.0, -85.0, 4.0}, {2540.0, -50.0, 8.0}},
 	{TEXT("look_f5_east"), TEXT("at"), Early, 1.0f, false, false, {2625.0, -40.0, 8.0}, {2590.0, 200.0, 8.0}},
+	{TEXT("look_yard"), TEXT("at"), Early, 1.0f, false, false, {3372.0, -212.0, 16.0}, {3520.0, -120.0, 0.0}},
 	{TEXT("look_back"), TEXT("at"), Early, 1.0f, false, false, {2010.0, 640.0, 60.0}, {1850.0, 300.0, 5.0}},
 	{TEXT("look_street"), TEXT("at"), Early, 1.0f, false, false, {1535.0, 30.0, 4.0}, {1560.0, 200.0, 6.0}},
 };

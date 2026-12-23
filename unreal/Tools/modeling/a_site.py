@@ -1050,7 +1050,8 @@ def _building_hull(p, z0, z1, lanes):
     return K.obb_hull(p, z0, z1)
 
 
-PLANT_AREA = (-400.0, -400.0, 3200.0, 1300.0)       # 이 안의 큰 공장 건물은 siteplant 가 벽과 지붕을 세운다
+PLANT_AREA = (-400.0, -400.0, 3200.0, 1300.0)       # 공장 지대. 맨홀과 가로수를 자세히 놓는 범위
+BUILDING_AREA = (-400.0, -1800.0, 5500.0, 1300.0)   # 이 안의 공장 건물은 siteplant 가 벽과 지붕을 세운다. 야적장과 부두에서 보이는 데까지
 
 
 def build_town(a, G, data, R):
@@ -1081,7 +1082,7 @@ def build_town(a, G, data, R):
         deck = R.top.deck(shapely.Polygon(p).buffer(0)) if b["k"] != "roof" else None
         if deck is not None and z0 + h > deck - 1.6:                # 고가 상판이 뚫고 지나가는 건물은 그리지 않는다 (지도의 건물과 고가가 겹친 자리)
             continue
-        if b["id"] in siteplant.FACTORY or (wall == "b_panel" and area > 200.0 and in_rect(PLANT_AREA, *c)):
+        if b["id"] in siteplant.FACTORY or (wall == "b_panel" and area > 200.0 and in_rect(BUILDING_AREA, *c)):
             plants.append((b, p, z0, zb, h))
             continue
         cen, u, hu, hw = K.obb(p)
@@ -1256,7 +1257,7 @@ def build_plants(a, G, R, data, plants, roads=None):
         siteplant.building(buf, p, z0, zb, h, st, rng, keep, [((0.0, 0.0, 1.0, 1.0), st["kind"], "u" if b["id"] % 2 else "v")], G.z, busy, detail=False)
         buf.hulls.append(_building_hull(p, zb, z0 + h, tree))
     for (i, j), buf in sorted(near.items()):
-        buf.into(a.part(f"factories_{i + 1}{j + 1}"))
+        buf.into(a.part(f"factories_{i + 1}{'s' if j < -1 else ''}{abs(j + 1)}"))
 
     polys = [shapely.Polygon(p).buffer(0) for _, p, _, _, _ in plants]
     polys = [q for q in polys if q.geom_type == "Polygon"]
