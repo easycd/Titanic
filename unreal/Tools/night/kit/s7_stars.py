@@ -1,4 +1,4 @@
-"""별: 둥근 하늘(은하수의 옅은 빛)과 별마다 작은 사각형을 한 겹으로 이은 공. 적도 좌표: +X 적경 0시, +Y 적경 6시, +Z 하늘의 북극.
+"""별: 둥근 하늘(은하수의 옅은 빛)과 별마다 작은 사각형을 한 겹으로 이은 공. 별의 UV 가로에는 그 자리의 은하수 밝기를 4 단위로 얹는다. 적도 좌표: +X 적경 0시, +Y 적경 6시, +Z 하늘의 북극.
 밝은 별 92개는 실제 자리(stars.csv), 나머지 2,600개는 은하수 쪽에 촘촘하게 뿌린다.
 """
 import random
@@ -95,7 +95,7 @@ for t in tris:
         verts.append(v)
         if star:
             p, u, w, s, tint = stars[star - 1]
-            uvs.append((max(-1, min(1, round(v.dot(u) / s))), max(-1, min(1, round(v.dot(w) / s)))))
+            uvs.append((max(-1, min(1, round(v.dot(u) / s))) + 4 * round(milky(p) * .016 / .0005), max(-1, min(1, round(v.dot(w) / s)))))
             cols.append(tint)
         else:
             m = milky(v) * .016

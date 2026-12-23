@@ -31,7 +31,7 @@ TAutoConsoleVariable<float> CVarFloor(TEXT("Titanic.Sky.Floor"), 0.45f, TEXT("�
 TAutoConsoleVariable<float> CVarAmbient(TEXT("Titanic.Sky.Ambient"), 3.0f, TEXT("밤에 하늘빛을 키우는 배율"));
 TAutoConsoleVariable<float> CVarTwilight(TEXT("Titanic.Sky.Twilight"), 12.0f, TEXT("해가 진 뒤 노을을 키우는 배율"));
 TAutoConsoleVariable<float> CVarFog(TEXT("Titanic.Sky.Fog"), 0.012f, TEXT("밤 안개의 밝기 (낮에 대한 비율)"));
-TAutoConsoleVariable<float> CVarExposure(TEXT("Titanic.Sky.Exposure"), -2.0f, TEXT("밤에 자동 노출이 밝힐 수 있는 끝 (EV). 낮을수록 밤이 밝다"));
+TAutoConsoleVariable<float> CVarExposure(TEXT("Titanic.Sky.Exposure"), -2.5f, TEXT("밤에 자동 노출이 밝힐 수 있는 끝 (EV). 낮을수록 밤이 밝다"));
 TAutoConsoleVariable<float> CVarGround(TEXT("Titanic.Sky.Ground"), 0.012f, TEXT("등이 비추는 바닥의 밝기 (1 lux 당)"));
 TAutoConsoleVariable<float> CVarShadow(TEXT("Titanic.Sky.Shadow"), 0.6f, TEXT("등 아래 물체가 바닥에 닿는 그늘의 진하기 0~1. 0 이면 계산하지 않는다"));
 TAutoConsoleVariable<float> CVarLens(TEXT("Titanic.Sky.Lens"), 5.0f, TEXT("켜진 등 렌즈의 밝기"));
@@ -232,6 +232,11 @@ void UTwinSkySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	DomeSkin = LoadSkin(TEXT("M_TwinStars"), this);
 	MoonSkin = LoadSkin(TEXT("M_TwinMoon"), this);
 	Dome = Body(TEXT("sky__stars"), DomeSkin);
+	if (Dome)
+	{
+		Dome->bVisibleInRealTimeSkyCaptures = true;          // 하늘 재질이 하나도 없으면 엔진이 화면에 경고를 띄운다
+		Dome->MarkRenderStateDirty();
+	}
 	Moon = Body(TEXT("sky__moon"), MoonSkin);
 	PlaceLamps();
 
@@ -460,7 +465,7 @@ void UTwinSkySubsystem::Update(double Time)
 	}
 	if (Fog)
 	{
-		Fog->GetComponent()->SetFogInscatteringColor(FogColor * FMath::Lerp(1.0f, CVarFog.GetValueOnGameThread(), Smooth(4.0, -9.0, High)));
+		Fog->GetComponent()->SetFogInscatteringColor(FogColor * FMath::Lerp(1.0f, CVarFog.GetValueOnGameThread(), Smooth(5.0, -4.0, High)));
 	}
 
 	// 별과 달. 낮에는 그리지 않는다. 별 메시의 축은 적도 좌표라 하늘의 축에 맞춰 돌리면 제자리에 뜬다
@@ -491,7 +496,7 @@ void UTwinSkySubsystem::Update(double Time)
 			Moon->SetWorldRotation(FRotationMatrix::MakeFromXZ(-MoonDir, Facing(Sky.AxisZ)).ToQuat());
 			Moon->SetWorldScale3D(FVector(SkyRadius * 0.9 * FMath::Tan(FMath::DegreesToRadians(Diameter * 0.5)) / 100.0));
 			MoonSkin->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(FVector3f(SunDir)));
-			MoonSkin->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(0.02f, 0.35f, Night));
+			MoonSkin->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(0.02f, 0.5f, Night));
 			MoonSkin->SetScalarParameterValue(TEXT("Low"), 1.0f - Smooth(0.0, 15.0, MoonHigh));      // 낮게 뜬 달은 붉다
 		}
 	}
@@ -517,7 +522,7 @@ void UTwinSkySubsystem::Update(double Time)
 		}
 		// 어두울 때 자동 노출이 끝없이 밝히지 않게 막는다. 실내는 이 값보다 밝아서 영향이 없다
 		Post->Settings.bOverride_AutoExposureMinBrightness = Night > 0.0f;
-		Post->Settings.AutoExposureMinBrightness = FMath::Lerp(-5.0f, CVarExposure.GetValueOnGameThread(), Night);
+		Post->Settings.AutoExposureMinBrightness = FMath::Lerp(-5.0f, CVarExposure.GetValueOnGameThread(), Smooth(-0.5, -6.0, High));
 	}
 
 	// 시각을 건너뛰면 노출도 바로 맞춘다. 서서히 따라오면 몇 초 동안 새까맣거나 하얗다

@@ -37,12 +37,14 @@
 
 namespace
 {
-const TCHAR* NightVersion = TEXT("// TwinNight 2");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
+const TCHAR* NightVersion = TEXT("// TwinNight 4");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
 
 // 별과 하늘. 메시 하나에 둥근 하늘과 별(작은 사각형)이 함께 있다. 색은 UV1 과 UV2 에, 별 안의 자리(-1~1)는 UV0 에 들어 있다.
 // 하늘빛은 엔진의 대기에서 읽으므로 별이 없는 곳은 원래 하늘과 같다.
 const TCHAR* StarsCode = TEXT(R"HLSL(
 float3 Dir = normalize(WP - Cam);
+float Milk = round(UV.x * 0.25);                            // 별이 놓인 자리의 은하수 밝기. 가로 자리에 4 단위로 얹혀 있다
+UV.x -= Milk * 4.0;
 float3 Tint = float3(C0.x, C0.y, C1.x);
 float Soft = exp(-4.0 * dot(UV, UV));
 float Air = smoothstep(0.01, 0.30, Dir.z);                 // 지평선 가까이에서는 공기에 묻힌다
@@ -50,7 +52,7 @@ float Away = length(Dir - MoonDir.xyz);
 float Ring = Halo * (0.030 * exp(-max(Away - MoonEdge, 0.0) / 0.045) + 0.010 * exp(-Away / 0.22));
 float Wash = 1.0 - 0.8 * Halo * exp(-Away / 0.16);         // 달 가까이의 별은 달빛에 묻힌다
 Mask = MoonEdge > 0.0 && Away < MoonEdge * 0.97 ? 0.0 : 1.0;    // 달이 있는 자리는 비운다
-return Sky + Tint * (Soft * Air * Wash * Stars) + float3(0.70, 0.82, 1.0) * (Ring * Air);
+return Sky + (Tint * Soft + float3(0.86, 0.92, 1.0) * Milk * 0.0005) * (Air * Wash * Stars) + float3(0.70, 0.82, 1.0) * (Ring * Air);
 )HLSL");
 
 // 달. 무늬는 정점 색, 굴곡은 법선에서 온다. 해가 비추는 쪽만 밝아서 날짜에 맞는 모양이 저절로 나온다.
@@ -81,8 +83,10 @@ if (any(UVm < 0.0) || any(UVm > 1.0))
 	return Scene.rgb;
 }
 float4 M = Map.SampleLevel(MapSampler, UVm, 0);
-float E = M.b * M.b * Range.x;
 float Top = lerp(Range.y, Range.z, M.a);
+float White = saturate((Top - P.z - 9.0) / 8.0);           // 1 = 높은 조명탑, 0 = 가로등
+// 노출이 밝은 야적장에 맞춰져 있어 가로등만 있는 길은 실제 비율보다 밝게 편다
+float E = Range.x * pow(M.b, lerp(0.8, 1.24, White)) * lerp(1.7, 1.0, White) * saturate(M.b * 10.0);
 E *= saturate((Top - P.z) * 0.4);                          // 지붕과 갑판처럼 높은 곳에는 닿지 않는다
 if (E < 0.02)
 {
@@ -115,7 +119,7 @@ if (Shadow > 0.0 && D0 < 15000.0)
 	}
 	Shade = 1.0 - Shadow * Hit * saturate(2.0 - D0 / 7500.0);
 }
-float3 Light = lerp(float3(1.0, 0.76, 0.48), float3(0.92, 0.97, 1.0), saturate((Top - P.z - 9.0) / 8.0));     // 높은 조명탑은 흰빛, 가로등은 누런빛
+float3 Light = lerp(float3(1.0, 0.76, 0.48), float3(0.92, 0.97, 1.0), White);     // 높은 조명탑은 흰빛, 가로등은 누런빛
 float Energy = E * Power / max(L.z, 0.35) * Shade;
 float3 Eye = normalize(Cam - Pos);
 float3 Mid = normalize(Eye + L);
