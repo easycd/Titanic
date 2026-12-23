@@ -19,6 +19,7 @@
 #include "SceneViewExtension.h"
 #include "Titanic.h"
 #include "TwinData.h"
+#include "TwinSky.h"
 #include "TwinUnit.h"
 #include "TwinVehicleLog.h"
 #include "TwinYard.h"
@@ -45,8 +46,10 @@ namespace
 {
 const FName WipeName(TEXT("Wipe")), DimName(TEXT("Dim")), ClipEyeName(TEXT("ClipEye")), ClipSideName(TEXT("ClipSide"));
 const float Darken = 3.0f;                                 // 면에 남기는 원래 화면의 밝기를 낮추는 단계
+const float DarkenNight = 1.0f;                            // 밤에는 원래 화면이 어두우므로 덜 낮춰서 면이 낮과 비슷하게 보인다
 const float WipeOff = -0.05f, WipeOn = 1.05f;              // 경계의 밝은 띠가 화면 밖으로 완전히 나가는 값
 const float SeenOutside = 0.6f, SeenInside = 1.7f;         // 아직 가 보지 않은 자리의 노출 (재 본 값)
+const float SeenNightOutside = 4.0f;                       // 밤의 바깥. Titanic.Sky.Exposure 의 끝(EV -2)과 같다
 const double RoadLine = 0.3, RoadLift = 0.10;              // 도로 선의 폭과 노면에서 띄우는 높이 (m)
 
 bool IsWorker(const AActor* Actor)
@@ -469,7 +472,20 @@ void FTwinDigitalView::Expose()
 	{
 		return;
 	}
-	float& Exposure = Seen[Hall.IsInside(FVector2D(Player->PlayerCameraManager->GetCameraLocation())) ? 1 : 0];
+	// 켜 둔 채로 낮과 밤이 바뀌면 붙잡아 둔 노출도 그만큼 옮긴다. 건물 안은 천장 조명이라 그대로다
+	const UTwinSkySubsystem* Sky = W->GetSubsystem<UTwinSkySubsystem>();
+	const float Night = Sky ? FMath::Max(Sky->GetNight(), 0.0f) : 0.0f;
+	const bool bInside = Hall.IsInside(FVector2D(Player->PlayerCameraManager->GetCameraLocation()));
+	if (Night != SeenNight)
+	{
+		Seen[0] *= FMath::Pow(SeenNightOutside / SeenOutside, Night - SeenNight);
+		SeenNight = Night;
+	}
+	if (Screen.IsValid())
+	{
+		Screen->SetScalarParameterValue(DimName, FMath::Pow(2.0f, -FMath::Lerp(Darken, DarkenNight, bInside ? 0.0f : Night)));
+	}
+	float& Exposure = Seen[bInside ? 1 : 0];
 	const float Now = Reader->Exposure;
 	if (Progress <= 0.0f && !bTarget)
 	{

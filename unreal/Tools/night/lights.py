@@ -326,7 +326,7 @@ def old_flood():
 
 
 # ---- 빛 지도 -----------------------------------------------------------------
-def light_map(road, mast, street, flood):
+def light_map(road, mast, street, flood, ships):
     nx, ny = MAPN
     G = Grid(*MAP0, nx, ny, TEXEL)
     solid = G.top(names("plant", "f", "factories", "town"))                 # 지붕 높이. 빛을 가리고, 건물 안에는 빛을 두지 않는다
@@ -392,6 +392,10 @@ def light_map(road, mast, street, flood):
     lit = np.maximum(E, 1e-6)
     d, h = D / lit[..., None], H / lit
     inside = ndi.binary_opening(np.isfinite(solid), iterations=2)     # 처마나 배관처럼 가는 것은 지붕으로 치지 않는다
+    for s in ships:                                                 # 배 안의 갑판에도 새지 않게 배가 있는 자리를 비운다
+        gx, gy = np.meshgrid(G.x0 + (np.arange(nx) + 0.5) * TEXEL - s["x"], G.y0 + (np.arange(ny) + 0.5) * TEXEL - s["y"])
+        c, k = math.cos(math.radians(s["yaw"])), math.sin(math.radians(s["yaw"]))
+        inside |= (np.abs(gx * c + gy * k) < s["length"] / 2) & (np.abs(gy * c - gx * k) < s["beam"] / 2)
     E = np.where(inside, 0.0, E)                                    # 지붕 밑
     # 빛이 없는 화소의 방향과 높이는 가까운 밝은 화소의 값으로 채운다. 화소 사이를 이어 읽을 때 튀지 않는다
     k = tuple(ndi.distance_transform_edt(E < 0.02, return_distances=False, return_indices=True))
@@ -432,7 +436,7 @@ def main():
     road, missed = road_lamps(S, old, mast)
     print("새 가로등", len(road), "조명탑", len(mast), "자리를 못 찾은 곳", len(missed), missed[:12])
     good = check(S, road, mast)
-    G, E = light_map(road, mast, street, flood)
+    G, E = light_map(road, mast, street, flood, S.yard["ships"])
     p = dense(S.yard["route"], 4.0)
     v = G.at(E, p[:, 0], p[:, 1])
     v = v[np.isfinite(v)]
