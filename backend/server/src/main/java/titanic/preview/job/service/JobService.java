@@ -20,6 +20,7 @@ import titanic.preview.job.dto.LastAttempt;
 import titanic.preview.job.entity.Attempt;
 import titanic.preview.job.entity.AttemptStatus;
 import titanic.preview.job.repository.AttemptRepository;
+import titanic.preview.order.dto.OrderCancelled;
 import titanic.preview.order.repository.OrderRepository;
 import titanic.preview.scorer.dto.EvaluateResult;
 import titanic.preview.scorer.dto.RecommendRequest.LevelSummary;
@@ -102,6 +103,23 @@ public class JobService {
     }
 
     /**
+     * 요청의 남은 작업을 취소한다. 끝난 작업은 그대로 두고, 이미 끝났거나 취소된 요청이면 바꾸는 것 없이 지금 상태를 돌려준다.
+     * 돌고 있던 계산은 끊지 않는다. 결과가 오면 RUNNING 이 아니라서 markDone, markFailed 가 0행을 바꾸고 버려진다.
+     */
+    @Transactional
+    public OrderCancelled cancel(UUID orderId) {
+        // complete, fail 과 같은 순서(요청 행 → 시도 행)로 잠근다
+        if (orders.lock(orderId) == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "그런 번호의 요청이 없습니다.", "order_id");
+        }
+        int cancelled = attempts.cancelUnfinished(orderId, Instant.now());
+        AttemptStatus status = AttemptStatus.ofOrder(
+                attempts.findLastAttempts(orderId).stream().map(LastAttempt::getStatus).toList());
+        log.info("요청 취소. order={} cancelled={} status={}", orderId, cancelled, status);
+        return new OrderCancelled(orderId, status);
+    }
+
+    /**
      * 실패한 작업을 다시 줄 세운다. 앞 시도는 고치지 않고 새 시도를 만든다.
      * complete, fail 처럼 요청 행을 먼저 잠근다. 그래서 일꾼이 FAILED 로 바꾸는 중이면 그 커밋을 기다렸다가 읽고,
      * 같은 단계에 동시에 온 요청도 한 번에 하나씩만 지나간다.
@@ -112,13 +130,18 @@ public class JobService {
             throw new ApiException(ErrorCode.NOT_FOUND, "그런 번호의 요청이 없습니다.", "order_id");
         }
         // 잠근 뒤에 읽어야 한다. 잠그기 전에 읽은 상태는 기다리는 동안 바뀌었을 수 있다
-        LastAttempt last = attempts.findLastAttempts(orderId).stream()
+        List<LastAttempt> all = attempts.findLastAttempts(orderId);
+        LastAttempt last = all.stream()
                 .filter(attempt -> attempt.getJobId().equals(jobId))
                 .findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "그 요청에 없는 단계입니다.", "job_id"));
         // 받으면 실제값을 기록한 뒤에 예상치와 추천이 바뀐다. 실제값 저장도 요청 행을 잠그므로 겹치지 않는다
         if (orders.existsByIdAndActualLevelIsNotNull(orderId)) {
             throw conflict("이미 실제값이 기록된 요청입니다.");
+        }
+        // 취소된 단계는 다시 돌리지 않으므로 넷이 다 DONE 이 될 수 없다. 실패한 단계만 다시 계산해도 추천이 나오지 않는다
+        if (all.stream().anyMatch(attempt -> attempt.getStatus() == AttemptStatus.CANCELLED)) {
+            throw conflict("취소된 요청입니다. 새로 요청해 주세요.");
         }
         if (last.getStatus() == AttemptStatus.DONE) {
             throw conflict("이미 계산이 끝난 단계입니다.");

@@ -18,6 +18,7 @@ import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import titanic.preview.job.service.JobService;
 import titanic.preview.order.controller.OrderController;
 import titanic.preview.order.service.OrderService;
 
@@ -29,7 +30,7 @@ class UnexpectedErrorTest {
     void 명세의_500으로_답하고_예외_내용은_로그에만_남긴다(CapturedOutput output) throws Exception {
         OrderService orders = mock(OrderService.class);
         when(orders.find(any())).thenThrow(new IllegalStateException("DB 주소 10.0.0.1"));
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(new OrderController(orders))
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new OrderController(orders, mock(JobService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         String path = "/api/orders/" + UUID.randomUUID();
 
@@ -51,7 +52,7 @@ class UnexpectedErrorTest {
         OrderService orders = mock(OrderService.class);
         when(orders.find(any())).thenThrow(
                 new HttpMessageNotReadableException("I/O error", new MockHttpInputMessage(new byte[0])));
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(new OrderController(orders))
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new OrderController(orders, mock(JobService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
 
         mvc.perform(get("/api/orders/" + UUID.randomUUID()))

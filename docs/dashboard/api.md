@@ -10,6 +10,7 @@
 | 2 | 네 단계의 계산이 끝날 때까지 조회한다 | `GET /api/orders/{order_id}` | M5 |
 | 3 | 실패한 단계 카드의 `다시 계산` | `POST /api/orders/{order_id}/jobs/{job_id}/attempts` | 202 |
 | 4 | 단계 하나를 골라 이어서 재생하고, 끝나면 실제값을 보낸다 | `POST /api/orders/{order_id}/actual` | M6 → 200 |
+| 5 | 계산 중 `취소` | `POST /api/orders/{order_id}/cancel`, 본문 없음 | 200 `{"order_id", "status"}`. 남은 단계만 `CANCELLED`. 이미 끝난 요청은 `DONE` |
 
 AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시뮬레이션이 직접 계산하므로 서버 API 가 필요 없다. 고른 단계는 따로 보내지 않고 M6 의 `level` 로 남는다.
 
@@ -82,9 +83,9 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 
 | 칸 | 화면 |
 | --- | --- |
-| `status` | `RUNNING` 이면 계산 중 표시, `DONE` 이면 비교 화면 |
+| `status` | `RUNNING` 이면 계산 중 표시, `DONE` 이면 비교 화면, `CANCELLED` 이면 취소된 요청(다시 계산할 수 없음) |
 | `actual` | M6 으로 실제값을 받기 전에는 `null`, 받은 뒤에는 M6 본문 그대로 `{level, summary}` |
-| `jobs[].level`, `status` | 카드 넷: 무대응, 덜 바꿈, 중간, 많이 바꿈 |
+| `jobs[].level`, `status` | 카드 넷: 무대응, 덜 바꿈, 중간, 많이 바꿈. 취소된 단계는 `CANCELLED` |
 | `jobs[].summary` | 카드의 숫자 (아래 요약 숫자) |
 | `jobs[].moves` | 재배치 미리 보기의 실선(서 있는 차)과 재배치 차량 목록 |
 | `jobs[].assignments` | 재배치 미리 보기의 점선(아직 주차하지 않은 차가 갈 칸) |

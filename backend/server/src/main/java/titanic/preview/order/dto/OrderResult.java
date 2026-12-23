@@ -49,13 +49,7 @@ public record OrderResult(
                 : new Recommendation(order.getRecommendedLevel(), order.getRecommendationReason());
         Actual actual = order.getActualLevel() == null ? null
                 : new Actual(order.getActualLevel(), order.getActualSummary());
-        return new OrderResult(order.getOrderId(), order.getBaseS(), statusOf(jobs), jobs, recommendation, actual);
-    }
-
-    /** 하나라도 안 끝났으면 RUNNING, 모두 끝났으면 실패가 섞여도 DONE. 실패가 섞인 경우는 명세에 아직 없다 */
-    private static AttemptStatus statusOf(List<JobResult> jobs) {
-        boolean unfinished = jobs.stream().anyMatch(
-                job -> job.status() == AttemptStatus.QUEUED || job.status() == AttemptStatus.RUNNING);
-        return unfinished ? AttemptStatus.RUNNING : AttemptStatus.DONE;
+        AttemptStatus status = AttemptStatus.ofOrder(jobs.stream().map(JobResult::status).toList());
+        return new OrderResult(order.getOrderId(), order.getBaseS(), status, jobs, recommendation, actual);
     }
 }
