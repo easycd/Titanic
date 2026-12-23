@@ -83,6 +83,7 @@ private:
 	int32 ParkedPass = 0;
 	bool bRepaint = false;
 	int32 ParkedStamp = -1, ParkedCount = 0, MovingCars = 0;
+	uint64 ParkedFrame = MAX_uint64;                       // 칸에 선 차를 마지막으로 바꾼 프레임
 	TWeakObjectPtr<UStaticMesh> CarMesh;
 	// 갈 칸의 표시. 차가 오는 중이면 빨간 차, 로봇이 들고 가는 중이면 초록 차와 거기까지의 유도선이다. 물체가 아니라서 충돌은 없다
 	TWeakObjectPtr<AActor> MarkActor;

@@ -474,8 +474,11 @@ void FTwinYardView::Update(const Twin::FScene& Scene, const Twin::FYardFlow& Flo
 		Place(Drivers[D], Twin::Pose(State.X, State.Y, State.Z, State.Yaw), Worlds.data(), static_cast<int32>(Worlds.size()), true);
 	}
 
-	if (Frame.ParkedStamp != ParkedStamp)
+	// 한 프레임에 한 번만 바꾼다. 처음으로 되돌리면 같은 프레임에 두 번 불리는데, 수천 대를 두 번 빼고 넣으면 엔진이 거리장을 고치다
+	// 위치가 NaN 인 행렬을 만나 오류(ensure)를 적느라 약 8초 멈춘다. 남은 것은 다음 프레임에 바꾼다
+	if (Frame.ParkedStamp != ParkedStamp && ParkedFrame != GFrameCounter)
 	{
+		ParkedFrame = GFrameCounter;
 		ParkedStamp = Frame.ParkedStamp;
 		RebuildParked(Flow, Clock, ColorOf, KindOf);
 	}
