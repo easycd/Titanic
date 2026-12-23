@@ -169,7 +169,7 @@ void LogState(UWorld* World)
 	UE_LOG(LogTitanic, Display, TEXT("[상태] 화면=%s 시각=%.0f 멈춤=%d 배속=%g 패널숨김=%d 디지털=%d 자리=%d 카메라=(%.0f,%.0f,%.0f) 이벤트=%d 적용=%d 끝=%d 단계=%d 미리보기=%d 요청=%d 구역=%d 칸=%d 차=%s AMR=%s 대상=%d/%s/%.2f/%d대/%s/%d/%.0f/시작%.0f/기간%.0f 꼬리6=%d 지역=%d%d%d 재배치표시=%d 표시=%d 모두=%d 찾기=%s 재배치=%d/%d 포커스=%s 내보내기=%s"),
 		Modes[static_cast<int32>(D->GetMode())], F->GetSimTime(), F->bPaused, F->TimeScale, D->ArePanelsHidden(), F->IsDigitalView(), S.Place, Eye.X, Eye.Y, Eye.Z,
 		S.Events.Num(), R.bActive, R.bDone, R.Level, D->GetPreview(), static_cast<int32>(D->GetOrder().Status), D->GetMapZone(), D->GetMapSlot(), S.Vehicle.bValid ? *S.Vehicle.Vin.Right(6) : TEXT("-"), *D->GetAmr(),
-		static_cast<int32>(D->Draft.Kind), *D->Draft.Zone, D->Draft.Amount, D->Draft.Amrs.Num(), *D->Draft.Factory, D->Draft.Count, D->Draft.DelayS, D->Draft.LeadS, D->Draft.DurationS,
+		static_cast<int32>(D->Draft.Kind), *FString::Join(D->Draft.Zones, TEXT("+")), D->Draft.Amount, D->Draft.Amrs.Num(), *FString::Join(D->Draft.Factories, TEXT("+")), D->Draft.Count, D->Draft.DelayS, D->Draft.LeadS, D->Draft.DurationS,
 		D->bTail6, D->bRegionOn[0], D->bRegionOn[1], D->bRegionOn[2], D->bShowRelocated, D->MapLabel, D->bAllMoves, *D->FindText, S.RelocDone, S.RelocTotal,
 		Focus.IsValid() ? *Focus->GetTypeAsString() : TEXT("-"), *R.ExportText);
 }

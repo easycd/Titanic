@@ -932,9 +932,11 @@ bool STwinDashboard::CanRequest() const
 	}
 	switch (Draft.Kind)
 	{
-	case EDashEvent::ZoneClosed: return Impact.Slots > 0;
+	case EDashEvent::ZoneClosed: return !Draft.Zones.IsEmpty() && Impact.Slots > 0;
 	case EDashEvent::AmrFault: return !Draft.Amrs.IsEmpty();
-	default: return Impact.Factories.Contains(Draft.Factory) && !Impact.bDelayLeft && Draft.Count > 0;
+	default:
+		return !Draft.Factories.IsEmpty() && Impact.DelayLeft.IsEmpty() && Draft.Count > 0
+			&& !Draft.Factories.ContainsByPredicate([this](const FString& Id) { return !Impact.Factories.Contains(Id); });
 	}
 }
 
@@ -992,14 +994,14 @@ void STwinDashboard::Apply(int32 Level)
 	switch (E.Kind)
 	{
 	case EDashEvent::ZoneClosed:
-		Event.Target = FString::Printf(TEXT("%s 구역 %s면"), *E.Zone, *Num(Factory() ? FDashClient::ClosedSlots(*Factory(), E).Num() : 0));
+		Event.Target = FString::Printf(TEXT("%s 구역 %s면"), *FDashEventInput::Names(E.Zones), *Num(Factory() ? FDashClient::ClosedSlots(*Factory(), E).Num() : 0));
 		break;
 	case EDashEvent::AmrFault:
 		Event.Target = E.Amrs.Num() > 1 ? FString::Printf(TEXT("%s 외 %d대"), *E.Amrs[0], E.Amrs.Num() - 1) : E.Amrs.Num() == 1 ? E.Amrs[0] : FString();
 		break;
 	default:
-		Event.Target = FString::Printf(TEXT("%s %d대 · %s"), *E.Factory, E.Count, *Duration(E.DelayS));
-		Event.Count = E.Count;
+		Event.Target = FString::Printf(TEXT("%s %s%d대 · %s"), *FDashEventInput::Names(E.Factories), E.Factories.Num() > 1 ? TEXT("각 ") : TEXT(""), E.Count, *Duration(E.DelayS));
+		Event.Count = E.Count * E.Factories.Num();
 		break;
 	}
 	if (ATwinFactory* F = Factory())
@@ -1711,9 +1713,23 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 		}
 		else if (Verb == TEXT("event"))
 		{
-			// event zone A4 [비율] [시간] | event amr AMR-B17 [AMR-B18 ...] | event delay F2 [대수] [지연 시간]. 시작은 lead <시간 뒤>
+			// event zone A4 [비율] [시간] | event amr AMR-B17 [AMR-B18 ...] | event delay F2 [대수] [지연 시간]. 구역과 공장은 B1,B2 처럼 여러 개. 시작은 lead <시간 뒤>
 			const FString Kind = Args.Num() > 1 ? Args[1].ToLower() : FString(TEXT("zone"));
 			FDashEventInput& D = Dashboard->Draft;
+			const auto Ids = [&Args](TArray<FString>& Out)
+			{
+				if (Args.Num() > 2)
+				{
+					TArray<FString> Parts;
+					Args[2].ToUpper().ParseIntoArray(Parts, TEXT(","), true);
+					Out.Reset();
+					for (const FString& Id : Parts)
+					{
+						Out.AddUnique(Id);
+					}
+					Out.Sort();
+				}
+			};
 			if (Kind == TEXT("amr"))
 			{
 				D.Amrs.Reset();
@@ -1725,14 +1741,14 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 			}
 			else if (Kind == TEXT("delay"))
 			{
-				D.Factory = Args.Num() > 2 ? Args[2].ToUpper() : D.Factory;
+				Ids(D.Factories);
 				D.Count = Args.Num() > 3 ? FCString::Atoi(*Args[3]) : D.Count;
 				D.DelayS = Args.Num() > 4 ? FCString::Atof(*Args[4]) * 3600.0 : D.DelayS;
 				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::DeliveryDelay));
 			}
 			else
 			{
-				D.Zone = Args.Num() > 2 ? Args[2].ToUpper() : D.Zone;
+				Ids(D.Zones);
 				D.Amount = Args.Num() > 3 ? FCString::Atof(*Args[3]) : D.Amount;
 				D.DurationS = Args.Num() > 4 ? FCString::Atof(*Args[4]) * 3600.0 : D.DurationS;
 				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::ZoneClosed));

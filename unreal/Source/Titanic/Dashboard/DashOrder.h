@@ -7,19 +7,24 @@
 
 class ATwinFactory;
 
-// 입력 창에서 만든 이벤트 하나 (api.md 의 events[])
+// 입력 창에서 만든 이벤트. 구역이나 공장을 여러 개 고르면 api.md 의 events[] 에 하나씩 넣는다 (나머지 값은 모두 같다)
 struct FDashEventInput
 {
 	EDashEvent Kind = EDashEvent::ZoneClosed;
-	FString Zone = TEXT("B1");                             // 야적장 사용 불가 (시작 상태에서 S1 차가 가장 많은 구역)
-	float Amount = 1.0f;                                   // 막는 열의 비율 0.25, 0.5, 0.75, 1
+	TArray<FString> Zones = {TEXT("B1")};                  // 야적장 사용 불가 (시작 상태에서 S1 차가 가장 많은 구역)
+	float Amount = 1.0f;                                   // 구역마다 막는 열의 비율 0.25, 0.5, 0.75, 1
 	TArray<FString> Amrs;                                  // AMR 고장 (AMR-B17)
-	FString Factory = TEXT("F2");                          // 출고 지연
-	int32 Count = 38;
+	TArray<FString> Factories = {TEXT("F2")};              // 출고 지연
+	int32 Count = 38;                                      // 공장마다 늦는 대수
 	double DelayS = 2.0 * 3600.0;
 	double LeadS = 0.0;                                    // 몇 초 뒤부터. start_s = base_s + LeadS
 	double StartS = 0.0;
 	double DurationS = 6.0 * 3600.0;                       // 음수면 끝까지 (null)
+
+	// 골라 있으면 빼고 없으면 넣는다. 고른 차례와 상관없이 이름 차례로 둔다
+	static void Flip(TArray<FString>& Ids, const FString& Id);
+	// B1, B1 · B2, B1 외 3곳
+	static FString Names(const TArray<FString>& Ids);
 };
 
 // 단계: NONE, SMALL, MEDIUM, LARGE 차례
@@ -33,6 +38,7 @@ struct FDashShipEta
 {
 	FString Ship;
 	double PlannedS = 0.0, ExpectedS = 0.0;
+	double DoneS = -1.0;                                   // 그 배의 차를 모두 실은 시각. 칸이 없거나 null 이면 -1
 	bool bOnTime = true;
 };
 
@@ -40,7 +46,7 @@ struct FDashShipEta
 struct FDashSummary
 {
 	int32 Relocations = 0, OutOfOrder = 0, Blocked = 0, Departures = 0, Moved = 0;
-	int32 NotLoaded = -1;                                  // 끝까지 막힌 칸에 갇혀 못 싣는 차. 칸이 없거나 null 이면 -1 (0 과 다르다)
+	int32 NotLoaded = -1;                                  // 미선적 차량: 끝까지 막힌 칸에 갇혀 배에 싣지 못하는 차. 칸이 없거나 null 이면 -1 (0 과 다르다)
 	double LoadTimeS = 0.0, ExitWaitAvgS = 0.0, ExitWaitMaxS = 0.0, AmrWorkS = 0.0, AmrDistanceM = 0.0;   // 서버가 null 로 준 ExitWait*, AmrDistanceM 은 -1 (값 없음)
 	TArray<FDashShipEta> Ships;
 };
@@ -75,9 +81,10 @@ struct FDashImpact
 	double ToDeparture = -1.0;                             // 출항까지 남은 초
 	int32 HubRobots = 0, HubLeft = 0;                      // AMR 고장: 그 인계 구역의 AMR 과 남는 AMR
 	FString Hub;
-	int32 FactoryCars = 0;                                 // 출고 지연: 그 공장에서 아직 라인에 있는 차
+	TMap<FString, int32> ParkedOf;                         // 사용 불가: 구역마다 Parked
+	int32 FactoryCars = 0;                                 // 출고 지연: 고른 공장에서 아직 라인에 있는 차
 	TArray<FString> Factories;                             // 공장 id (출고 지연의 대상)
-	bool bDelayLeft = false;                               // 고른 공장에 앞선 출고 지연이 남아 있다
+	TArray<FString> DelayLeft;                             // 고른 공장 가운데 앞선 출고 지연이 남아 있는 곳
 };
 
 enum class EDashJob : uint8 { Queued, Running, Done, Failed };
