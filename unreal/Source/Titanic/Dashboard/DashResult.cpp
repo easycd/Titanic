@@ -256,14 +256,22 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 	}
 	default:
 	{
-		int32 Source = INDEX_NONE;
-		for (int32 I = 0; Flow.IsReady() && I < Flow.NumSources(); ++I)
+		TArray<FString> Missed;
+		for (const FString& Id : E.Factories)
 		{
-			Source = ResultUtf8(Flow.Source(I).Id) == E.Factory ? I : Source;
+			int32 Source = INDEX_NONE;
+			for (int32 I = 0; Flow.IsReady() && I < Flow.NumSources(); ++I)
+			{
+				Source = ResultUtf8(Flow.Source(I).Id) == Id ? I : Source;
+			}
+			if (!Factory.DelaySource(Source, E.Count, E.DelayS, Begins))
+			{
+				Missed.Add(Id);
+			}
 		}
-		if (!Factory.DelaySource(Source, E.Count, E.DelayS, Begins))
+		if (!Missed.IsEmpty())
 		{
-			Run.Note = FString::Printf(TEXT("%s 공장의 출고 지연은 적용하지 못했습니다 (EV 공장은 라인과 묶여 있어 늦출 수 없습니다)."), *E.Factory);
+			Run.Note = FString::Printf(TEXT("%s 공장의 출고 지연은 적용하지 못했습니다 (EV 공장은 라인과 묶여 있어 늦출 수 없습니다)."), *FDashEventInput::Names(Missed));
 		}
 		break;
 	}
@@ -707,13 +715,13 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 		switch (E.Kind)
 		{
 		case EDashEvent::ZoneClosed:
-			Target = (E.Amount >= 1.0f ? E.Zone : FString::Printf(TEXT("%s %d%%"), *E.Zone, FMath::RoundToInt32(E.Amount * 100.0f))) + TEXT(" 사용 불가") + (E.DurationS < 0.0 ? FString() : TEXT(" ") + Span(E.DurationS));
+			Target = FDashEventInput::Names(E.Zones) + (E.Amount >= 1.0f ? FString() : FString::Printf(TEXT(" %d%%"), FMath::RoundToInt32(E.Amount * 100.0f))) + TEXT(" 사용 불가") + (E.DurationS < 0.0 ? FString() : TEXT(" ") + Span(E.DurationS));
 			break;
 		case EDashEvent::AmrFault:
 			Target = E.Amrs.IsEmpty() ? FString(TEXT("AMR 고장")) : FString::Printf(TEXT("%s%s 고장"), *E.Amrs[0], E.Amrs.Num() > 1 ? *FString::Printf(TEXT(" 외 %d대"), E.Amrs.Num() - 1) : TEXT(""));
 			break;
 		default:
-			Target = FString::Printf(TEXT("%s %d대 %s 지연"), *E.Factory, E.Count, *Span(E.DelayS));
+			Target = FString::Printf(TEXT("%s %s%d대 %s 지연"), *FDashEventInput::Names(E.Factories), E.Factories.Num() > 1 ? TEXT("각 ") : TEXT(""), E.Count, *Span(E.DelayS));
 			break;
 		}
 		const FString Partial = Run.bPartial ? TEXT("중간 측정 · ") : Run.bFinished ? TEXT("") : TEXT("선적 미완료 · ");

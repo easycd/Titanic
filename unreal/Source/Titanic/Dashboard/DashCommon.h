@@ -123,6 +123,7 @@ inline bool InsideConvex(const TArray<FVector2f>& Poly, const FVector2f& At)
 struct FYardMapStyle
 {
 	int32 Focus = INDEX_NONE;                              // 노란 테두리를 두를 구역
+	TArray<int32> More;                                    // 테두리를 두를 구역이 더 있으면
 	const TArray<int32>* Closing = nullptr;                // 사용 불가로 고른 칸
 	bool bPaths = true;                                    // 이송 경로와 인계 구역
 	bool bNames = true;                                    // 구역 이름. 아니면 Focus 만

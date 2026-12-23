@@ -81,11 +81,11 @@ FString TargetText(const FDashEventInput& E)
 	switch (E.Kind)
 	{
 	case EDashEvent::ZoneClosed:
-		return E.Amount >= 1.0f ? FString::Printf(TEXT("%s 구역 전체"), *E.Zone) : FString::Printf(TEXT("%s 구역 %d%%"), *E.Zone, FMath::RoundToInt32(E.Amount * 100.0f));
+		return FDashEventInput::Names(E.Zones) + (E.Amount >= 1.0f ? FString(TEXT(" 구역 전체")) : FString::Printf(TEXT(" 구역 %d%%"), FMath::RoundToInt32(E.Amount * 100.0f)));
 	case EDashEvent::AmrFault:
 		return E.Amrs.IsEmpty() ? FString(TEXT("-")) : E.Amrs.Num() == 1 ? E.Amrs[0] : FString::Printf(TEXT("%s 외 %d대"), *E.Amrs[0], E.Amrs.Num() - 1);
 	default:
-		return FString::Printf(TEXT("%s 공장 %d대"), *E.Factory, E.Count);
+		return FString::Printf(TEXT("%s 공장 %s%d대"), *FDashEventInput::Names(E.Factories), E.Factories.Num() > 1 ? TEXT("각 ") : TEXT(""), E.Count);
 	}
 }
 
@@ -131,6 +131,16 @@ TArray<int32> ClosedOf(const FDashSnapshot& S, const FString& ZoneId, float Amou
 	return Out;
 }
 
+TArray<int32> ClosedOf(const FDashSnapshot& S, const FDashEventInput& E)
+{
+	TArray<int32> Out;
+	for (const FString& Zone : E.Zones)
+	{
+		Out.Append(ClosedOf(S, Zone, E.Amount));
+	}
+	return Out;
+}
+
 // 야적장 그림. 이벤트 대상을 강조한다
 TSharedRef<SWidget> TargetMap(const FOwner& Owner)
 {
@@ -147,9 +157,15 @@ TSharedRef<SWidget> TargetMap(const FOwner& Owner)
 			const FDashSnapshot& S = D->Snap();
 			const FDashEventInput& E = D->Draft;
 			const bool bZone = E.Kind == EDashEvent::ZoneClosed;
-			const TArray<int32> Closing = bZone ? ClosedOf(S, E.Zone, E.Amount) : TArray<int32>();
+			const TArray<int32> Closing = bZone ? ClosedOf(S, E) : TArray<int32>();
 			FYardMapStyle Style;
-			Style.Focus = bZone ? S.Zones.IndexOfByPredicate([&E](const FDashZone& Zone) { return Zone.Id == E.Zone; }) : INDEX_NONE;
+			for (int32 Z = 0; bZone && Z < S.Zones.Num(); ++Z)
+			{
+				if (E.Zones.Contains(S.Zones[Z].Id))
+				{
+					Style.More.Add(Z);
+				}
+			}
 			Style.Closing = &Closing;
 			DrawYard(P, S, *View, Style);
 			if (E.Kind != EDashEvent::AmrFault)
@@ -209,7 +225,7 @@ TSharedRef<SWidget> ZoneButtons(const FOwner& Owner)
 			const FString Id = FString::Printf(TEXT("%s%d"), Lots[L], N);
 			Row->AddSlot().FillWidth(1.0f).Padding(0.0f, 0.0f, N < 6 ? 6.0f : 0.0f, 0.0f)
 				[
-					Choice(FText::FromString(Id), Do(Owner, [Id](STwinDashboard& D) { D.Draft.Zone = Id; }), On(Owner, [Id](STwinDashboard& D) { return D.Draft.Zone == Id; }), 30.0f, 13.0f, 4.0f)
+					Choice(FText::FromString(Id), Do(Owner, [Id](STwinDashboard& D) { FDashEventInput::Flip(D.Draft.Zones, Id); }), On(Owner, [Id](STwinDashboard& D) { return D.Draft.Zones.Contains(Id); }), 30.0f, 13.0f, 4.0f)
 				];
 		}
 		Rows->AddSlot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, L < 2 ? 6.0f : 0.0f)[Row];
@@ -344,7 +360,7 @@ TSharedRef<SWidget> FactoryButtons(const FOwner& Owner)
 			[
 				SNew(SBox).Visibility(When(Owner, [IdAt](STwinDashboard& D) { return !IdAt(D).IsEmpty(); }))
 				[
-					Choice(Of(Owner, IdAt), Do(Owner, [IdAt](STwinDashboard& D) { D.Draft.Factory = IdAt(D); }), On(Owner, [IdAt](STwinDashboard& D) { return D.Draft.Factory == IdAt(D); }), 30.0f, 13.0f, 4.0f)
+					Choice(Of(Owner, IdAt), Do(Owner, [IdAt](STwinDashboard& D) { FDashEventInput::Flip(D.Draft.Factories, IdAt(D)); }), On(Owner, [IdAt](STwinDashboard& D) { return D.Draft.Factories.Contains(IdAt(D)); }), 30.0f, 13.0f, 4.0f)
 				]
 			];
 	}
@@ -374,7 +390,7 @@ TSharedRef<SWidget> EventFields(const FOwner& Owner)
 				[
 					SliderValue(Owner, [](STwinDashboard& D)
 					{
-						return FString::Printf(TEXT("%s %s면"), D.Draft.Amount >= 1.0f ? TEXT("구역 전체") : TEXT("앞쪽 열"), *Num(ClosedOf(D.Snap(), D.Draft.Zone, D.Draft.Amount).Num()));
+						return FString::Printf(TEXT("%s %s면"), D.Draft.Amount >= 1.0f ? TEXT("구역 전체") : TEXT("앞쪽 열"), *Num(ClosedOf(D.Snap(), D.Draft).Num()));
 					})
 				]
 			]
@@ -453,13 +469,21 @@ TSharedRef<SWidget> ImpactRows(const FOwner& Owner)
 	const auto Amr = [](STwinDashboard& D) { return D.Draft.Kind == EDashEvent::AmrFault; };
 	const auto Delay = [](STwinDashboard& D) { return D.Draft.Kind == EDashEvent::DeliveryDelay; };
 	const auto Ship = [](STwinDashboard& D) { return !D.GetImpact().Ship.IsEmpty(); };
+	const auto Named = [](const TArray<FString>& Ids, const TCHAR* None) { return Ids.IsEmpty() ? FString(None) : FDashEventInput::Names(Ids); };
 	return SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.Draft.Zone + TEXT(" 주차 차량"); }, [](STwinDashboard& D) { return Num(D.GetImpact().Parked) + TEXT("대"); }, Zone)]
-		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.Draft.Zone + TEXT(" 입고 예정 차량"); }, [](STwinDashboard& D) { return Num(D.GetImpact().Incoming) + TEXT("대"); }, Zone)]
+		+ SVerticalBox::Slot().AutoHeight()[Row([Named](STwinDashboard& D) { return Named(D.Draft.Zones, TEXT("선택한 구역")) + TEXT(" 주차 차량"); }, [](STwinDashboard& D) { return Num(D.GetImpact().Parked) + TEXT("대"); }, Zone)]
+		+ SVerticalBox::Slot().AutoHeight()[Row([Named](STwinDashboard& D) { return Named(D.Draft.Zones, TEXT("선택한 구역")) + TEXT(" 입고 예정 차량"); }, [](STwinDashboard& D) { return Num(D.GetImpact().Incoming) + TEXT("대"); }, Zone)]
 		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.GetImpact().Hub.IsEmpty() ? FString(TEXT("선택한 AMR")) : D.GetImpact().Hub + TEXT(" 구역 AMR"); },
 			[](STwinDashboard& D) { return D.GetImpact().Hub.IsEmpty() ? FString(TEXT("없음")) : FString::Printf(TEXT("%d대 → %d대"), D.GetImpact().HubRobots, D.GetImpact().HubLeft); }, Amr)]
-		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.Draft.Factory + TEXT(" 지연 차량"); },
-			[](STwinDashboard& D) { return D.GetImpact().bDelayLeft ? FString(TEXT("앞선 지연 진행 중")) : FString::Printf(TEXT("%d대 · %s"), D.Draft.Count, *Dur(D.Draft.DelayS)); }, Delay)]
+		+ SVerticalBox::Slot().AutoHeight()[Row([Named](STwinDashboard& D) { return Named(D.Draft.Factories, TEXT("선택한 공장")) + TEXT(" 지연 차량"); },
+			[](STwinDashboard& D)
+			{
+				const TArray<FString>& Left = D.GetImpact().DelayLeft;
+				const int32 N = D.Draft.Factories.Num();
+				return N == 0 ? FString(TEXT("없음"))
+					: !Left.IsEmpty() ? (N > 1 ? FDashEventInput::Names(Left) + TEXT(" ") : FString()) + TEXT("앞선 지연 진행 중")
+					: FString::Printf(TEXT("%s%d대 · %s"), N > 1 ? TEXT("각 ") : TEXT(""), D.Draft.Count, *Dur(D.Draft.DelayS));
+			}, Delay)]
 		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.GetImpact().Ship + TEXT(" 선적 차량"); },
 			[](STwinDashboard& D) { return Num(D.GetImpact().ShipCars) + TEXT("대"); }, [Ship, Zone](STwinDashboard& D) { return Ship(D) && Zone(D); })]
 		+ SVerticalBox::Slot().AutoHeight()[Row([](STwinDashboard& D) { return D.GetImpact().Ship + TEXT(" 출항까지"); }, [](STwinDashboard& D) { return Dur(D.GetImpact().ToDeparture); }, Ship)];
@@ -541,12 +565,13 @@ FString SubTitle(STwinDashboard& D, int32 Level)
 {
 	const FDashEventInput& E = D.GetOrder().Event;
 	const bool bZone = E.Kind == EDashEvent::ZoneClosed;
+	const FString Zone = FDashEventInput::Names(E.Zones);
 	switch (Level)
 	{
 	case 0: return TEXT("재배치 없음");
-	case 1: return (bZone ? E.Zone + TEXT("의 ") : FString()) + (D.GetImpact().Ship.IsEmpty() ? FString(TEXT("먼저 떠나는 배")) : D.GetImpact().Ship) + TEXT(" 선적 차량");
-	case 2: return bZone ? E.Zone + TEXT(" 주차 차량 + 입고 예정 차량") : FString(TEXT("영향받는 차량 전체"));
-	default: return bZone ? E.Zone + TEXT(" 차량 + 앞을 막는 차량") : FString(TEXT("영향받는 차량 + 앞을 막는 차량"));
+	case 1: return (bZone ? Zone + TEXT("의 ") : FString()) + (D.GetImpact().Ship.IsEmpty() ? FString(TEXT("먼저 떠나는 배")) : D.GetImpact().Ship) + TEXT(" 선적 차량");
+	case 2: return bZone ? Zone + TEXT(" 주차 차량 + 입고 예정 차량") : FString(TEXT("영향받는 차량 전체"));
+	default: return bZone ? Zone + TEXT(" 차량 + 앞을 막는 차량") : FString(TEXT("영향받는 차량 + 앞을 막는 차량"));
 	}
 }
 
@@ -822,7 +847,7 @@ TSharedRef<SWidget> EventSummary(const FOwner& Owner)
 			+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("Target2", "대상"), [](STwinDashboard& D)
 			{
 				const FDashEventInput& E = D.GetOrder().Event;
-				return E.Kind == EDashEvent::ZoneClosed ? FString::Printf(TEXT("%s %s면"), *TargetText(E), *Num(ClosedOf(D.Snap(), E.Zone, E.Amount).Num())) : TargetText(E);
+				return E.Kind == EDashEvent::ZoneClosed ? FString::Printf(TEXT("%s %s면"), *TargetText(E), *Num(ClosedOf(D.Snap(), E).Num())) : TargetText(E);
 			})]
 			+ SVerticalBox::Slot().AutoHeight()
 			[
@@ -1113,10 +1138,11 @@ TSharedRef<SWidget> Arcs(const FOwner& Owner)
 				P.Box(FVector2f(FMath::RoundToFloat(At.X) - 1.0f, BoxAt.Y + Extent.Y + 6.0f), FVector2f(2.0f, At.Y - BoxAt.Y - Extent.Y - 6.0f), Line, 6);
 			};
 
-			FSpread Closed;
-			if (O.Event.Kind == EDashEvent::ZoneClosed)
+			for (int32 Z = 0; O.Event.Kind == EDashEvent::ZoneClosed && Z < O.Event.Zones.Num(); ++Z)
 			{
-				for (const int32 Slot : ClosedOf(S, O.Event.Zone, O.Event.Amount))
+				const FString& Id = O.Event.Zones[Z];
+				FSpread Closed;
+				for (const int32 Slot : ClosedOf(S, Id, O.Event.Amount))
 				{
 					Closed.Add(S.SlotPos[Slot]);
 					Closed.Zone = S.SlotZones[Slot];
@@ -1124,8 +1150,8 @@ TSharedRef<SWidget> Arcs(const FOwner& Owner)
 				if (Closed.Num > 0)
 				{
 					Oval(Closed, Fault(), 0.22f, true);
-					const int32 Cars = O.Event.Amount >= 1.0f && S.Zones.IsValidIndex(Closed.Zone) ? S.Zones[Closed.Zone].Parked : D->GetImpact().Parked;
-					Tag(Closed, FString::Printf(TEXT("%s 사용 불가 · %s대"), *O.Event.Zone, *Num(Cars)), true);
+					const int32 Cars = O.Event.Amount >= 1.0f && S.Zones.IsValidIndex(Closed.Zone) ? S.Zones[Closed.Zone].Parked : D->GetImpact().ParkedOf.FindRef(Id);
+					Tag(Closed, FString::Printf(TEXT("%s 사용 불가 · %s대"), *Id, *Num(Cars)), true);
 				}
 			}
 			const FDashJob* Job = PreviewJob(*D);

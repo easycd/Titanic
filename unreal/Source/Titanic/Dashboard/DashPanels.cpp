@@ -69,7 +69,7 @@ void DrawYard(const FDashPainter& P, const FDashSnapshot& S, FMapView& View, con
 		{
 			continue;
 		}
-		const bool bFocus = Z == Style.Focus;
+		const bool bFocus = Z == Style.Focus || Style.More.Contains(Z);
 		const float Fill = Zone.Slots > 0 ? static_cast<float>(Zone.Parked) / Zone.Slots : 0.0f;
 		if (Zone.bClosed && Zone.Closed >= Zone.Slots)
 		{
