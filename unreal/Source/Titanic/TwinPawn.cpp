@@ -2,6 +2,7 @@
 
 #include "Components/InputComponent.h"
 #include "Engine/World.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/FloatingPawnMovement.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
@@ -14,7 +15,7 @@
 
 namespace
 {
-const float MinSpeed = 2.0f, MaxSpeed = 400.0f, DefaultSpeed = 25.0f;      // m/s. 공장 안은 느리게, 3.6 km 떨어진 야적장까지는 빠르게
+const float MinSpeed = 2.0f, MaxSpeed = 400.0f, DefaultSpeed = 25.0f, Boost = 3.0f;      // m/s. 공장 안은 느리게, 3.6 km 떨어진 야적장까지는 빠르게
 
 struct FPlaceView
 {
@@ -64,6 +65,13 @@ void ATwinPawn::Follow(int64 Sequence)
 void ATwinPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	const APlayerController* Keys = Cast<APlayerController>(GetController());
+	const bool bFast = Keys && (Keys->IsInputKeyDown(EKeys::LeftShift) || Keys->IsInputKeyDown(EKeys::RightShift)) && CanLift();
+	if (bFast != bBoost)
+	{
+		bBoost = bFast;
+		ApplySpeed();
+	}
 	const ATwinFactory* Factory = bFollowing ? ATwinFactory::Find(GetWorld()) : nullptr;
 	AController* Player = GetController();
 	FVector Center;
@@ -244,10 +252,16 @@ void ATwinPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 
 void ATwinPawn::SetCameraSpeed(float MetersPerSecond)
 {
+	BaseSpeed = FMath::Clamp(MetersPerSecond, MinSpeed, MaxSpeed);
+	ApplySpeed();
+}
+
+void ATwinPawn::ApplySpeed()
+{
 	if (UFloatingPawnMovement* Movement = Cast<UFloatingPawnMovement>(GetMovementComponent()))
 	{
 		// 가속과 감속도 같이 키워야 빠른 속도에서 굼뜨지 않다
-		const float Speed = FMath::Clamp(MetersPerSecond, MinSpeed, MaxSpeed) * 100.0f;
+		const float Speed = BaseSpeed * (bBoost ? Boost : 1.0f) * 100.0f;
 		Movement->MaxSpeed = Speed;
 		Movement->Acceleration = Speed * 3.2f;
 		Movement->Deceleration = Speed * 4.8f;
@@ -256,8 +270,7 @@ void ATwinPawn::SetCameraSpeed(float MetersPerSecond)
 
 float ATwinPawn::GetCameraSpeed() const
 {
-	const UFloatingPawnMovement* Movement = Cast<UFloatingPawnMovement>(GetMovementComponent());
-	return Movement ? Movement->MaxSpeed * 0.01f : 0.0f;
+	return BaseSpeed;
 }
 
 void ATwinPawn::GoToPlace(ETwinPlace Place)
@@ -301,6 +314,25 @@ void ATwinPawn::LookFrom(double EyeX, double EyeY, double EyeZ, double X, double
 	if (AController* Player = GetController())
 	{
 		Player->SetControlRotation((Target - Eye).Rotation());
+	}
+}
+
+bool ATwinPawn::CanLift() const
+{
+	if (!CanMove())
+	{
+		return false;
+	}
+	// 글 칸이 받지 않은 키는 화면까지 올라온다. 적는 동안 카메라가 움직이지 않게
+	const TSharedPtr<SWidget> Focus = FSlateApplication::IsInitialized() ? FSlateApplication::Get().GetKeyboardFocusedWidget() : nullptr;
+	return !Focus.IsValid() || !Focus->GetTypeAsString().Contains(TEXT("EditableText"));
+}
+
+void ATwinPawn::MoveUp_World(float Val)
+{
+	if (Val != 0.0f && CanLift())
+	{
+		Super::MoveUp_World(Val);
 	}
 }
 

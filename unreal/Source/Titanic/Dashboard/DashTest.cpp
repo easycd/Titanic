@@ -229,8 +229,13 @@ void Run(const TArray<FString>& Args, UWorld* World)
 	{
 		const FKey Key(*Args[1]);
 		const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
-		const bool bDown = App.ProcessKeyDownEvent(Event);
-		App.ProcessKeyUpEvent(Event);
+		// key C down, key C up 이면 누른 채 두거나 떼기만 한다
+		const FString How = Args.Num() > 2 ? Args[2].ToLower() : FString();
+		const bool bDown = How == TEXT("up") ? App.ProcessKeyUpEvent(Event) : App.ProcessKeyDownEvent(Event);
+		if (How.IsEmpty())
+		{
+			App.ProcessKeyUpEvent(Event);
+		}
 		UE_LOG(LogTitanic, Display, TEXT("[점검] 키 %s: %s"), *Args[1], bDown ? TEXT("받음") : TEXT("받는 곳 없음"));
 	}
 	else if (Verb == TEXT("type") && Args.Num() > 1)
@@ -246,6 +251,16 @@ void Run(const TArray<FString>& Args, UWorld* World)
 		if (APlayerController* Player = World->GetFirstPlayerController())
 		{
 			Player->SetControlRotation(Player->GetControlRotation() + FRotator(0.0, FCString::Atod(*Args[1]), 0.0));
+		}
+	}
+	else if (Verb == TEXT("camera"))
+	{
+		const APlayerController* Player = World->GetFirstPlayerController();
+		const ATwinPawn* Pawn = Player ? Cast<ATwinPawn>(Player->GetPawnOrSpectator()) : nullptr;
+		if (Pawn)
+		{
+			const FVector P = Pawn->GetActorLocation() * 0.01;
+			UE_LOG(LogTitanic, Display, TEXT("[점검] 카메라 (%.2f, %.2f, %.2f) m, 지금 %.1f m/s, 맞춘 속도 %.1f m/s"), P.X, P.Y, P.Z, Pawn->GetVelocity().Size() * 0.01, Pawn->GetCameraSpeed());
 		}
 	}
 	else if (Verb == TEXT("focus"))
