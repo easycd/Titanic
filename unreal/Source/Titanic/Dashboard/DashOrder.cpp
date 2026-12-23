@@ -765,8 +765,24 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 	Out.Status = EDashOrder::Done;
 }
 
+bool FDashClient::CanSend(const ATwinFactory* Factory)
+{
+	return Factory && Factory->IsSimulation();
+}
+
 void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Event)
 {
+	if (!CanSend(&Factory))
+	{
+		Order = FDashOrder();
+		Order.Event = Event;
+		Order.Status = EDashOrder::Failed;
+		Order.Error = NoSend();
+		IdempotencyKey.Reset();                             // 앞선 요청의 응답은 버린다
+		bWaiting = false;
+		UE_LOG(LogTitanic, Warning, TEXT("계산 요청을 보내지 않았습니다: %s"), NoSend());
+		return;
+	}
 	Order = FDashOrder();
 	Order.Status = EDashOrder::Sending;
 	Order.Event = Event;
@@ -976,6 +992,7 @@ void FDashClient::Parse(const FString& Body)
 				Out.Relocations = static_cast<int32>(Number(S, TEXT("relocations")));
 				Out.OutOfOrder = static_cast<int32>(Number(S, TEXT("out_of_order")));
 				Out.Blocked = static_cast<int32>(Number(S, TEXT("blocked")));
+				Out.NotLoaded = FMath::RoundToInt32(Maybe(S, TEXT("not_loaded")));
 				Out.LoadTimeS = Number(S, TEXT("load_time_s"));
 				Out.ExitWaitAvgS = Maybe(S, TEXT("exit_wait_avg_s"));
 				Out.ExitWaitMaxS = Maybe(S, TEXT("exit_wait_max_s"));
@@ -1071,6 +1088,12 @@ void FDashClient::Retry(int32 Level)
 {
 	if (Level < 0 || Level >= DashLevels || Order.Jobs[Level].Status != EDashJob::Failed)
 	{
+		return;
+	}
+	if (!CanSend(FactoryRef.Get()))
+	{
+		Order.Error = NoSend();
+		UE_LOG(LogTitanic, Warning, TEXT("계산 요청을 보내지 않았습니다: %s"), NoSend());
 		return;
 	}
 	if (Order.bFake)

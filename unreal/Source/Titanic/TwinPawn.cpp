@@ -8,6 +8,7 @@
 #include "TwinData.h"
 #include "TwinFactory.h"
 #include "TwinHUD.h"
+#include "TwinUnit.h"
 #include "Dashboard/DashModel.h"
 #include "Dashboard/TwinDashboard.h"
 
@@ -151,6 +152,7 @@ bool ATwinPawn::PickAt(const FVector2D& Screen, int64& OutSequence) const
 	double Reach = 600000.0;
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TwinPick), false, this);
+	UTwinPart::SyncAll();
 	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Direction * Reach, ECC_Visibility, Params))
 	{
 		Reach = Hit.Distance + 150.0;
@@ -170,6 +172,7 @@ FString ATwinPawn::PickAmrAt(const FVector2D& Screen) const
 	double Reach = 600000.0;
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TwinPickAmr), false, this);
+	UTwinPart::SyncAll();
 	if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Direction * Reach, ECC_Visibility, Params))
 	{
 		Reach = Hit.Distance + 300.0;
@@ -282,9 +285,14 @@ void ATwinPawn::GoToPlace(ETwinPlace Place)
 
 void ATwinPawn::LookAtGround(double X, double Y, double Z, double Distance)
 {
+	LookFrom(X, Y - Distance * 0.75, Z + Distance * 0.65, X, Y, Z);
+}
+
+void ATwinPawn::LookFrom(double EyeX, double EyeY, double EyeZ, double X, double Y, double Z)
+{
 	StopFollowing();
 	const FVector Target = TwinData::ToPoint(X, Y, Z);
-	const FVector Eye = TwinData::ToPoint(X, Y - Distance * 0.75, Z + Distance * 0.65);
+	const FVector Eye = TwinData::ToPoint(EyeX, EyeY, EyeZ);
 	SetActorLocation(Eye, false, nullptr, ETeleportType::TeleportPhysics);
 	if (UPawnMovementComponent* Movement = GetMovementComponent())
 	{

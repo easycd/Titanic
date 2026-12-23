@@ -325,6 +325,7 @@ private:
 	TArray<int32> Cars;                                    // 차량 묶음 번호
 	double SimTime = 0.0;
 	double EvaluateMs = 0.0, ApplyMs = 0.0;
+	uint32 ApplyCount = 0;
 	bool bReady = false;
 	Twin::FSailingPlan Sailing;
 

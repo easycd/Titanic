@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 import titanic.preview.job.dto.JobWork;
+import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * 일꾼 스레드를 JOB_MAX_CONCURRENCY 개 띄운다. 일꾼마다 "하나 꺼내기 → 계산"을 되풀이한다.
@@ -86,6 +87,19 @@ public class JobRunner implements SmartLifecycle {
             } catch (InterruptedException e) {
                 return; // stop() 이 깨웠다
             }
+        }
+    }
+
+    /** 30초마다 오래된 RUNNING 을 정리한다. DB 가 끊겨 있으면 이번엔 실패하고 다음에 다시 한다 */
+    @Scheduled(fixedDelay = 30_000)
+    public void sweepStale() {
+        try {
+            int n = jobs.interruptStale();
+            if (n > 0) {
+                log.warn("오래 멈춘 시도 {}개를 INTERRUPTED 로 바꿨습니다", n);
+            }
+        } catch (RuntimeException e) {
+            log.error("멈춘 시도 정리 실패. 다음에 다시 합니다", e);
         }
     }
 }

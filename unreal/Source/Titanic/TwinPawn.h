@@ -48,6 +48,7 @@ public:
 
 	// 공장 좌표 (m) 의 그 자리를 남쪽 위에서 내려다본다
 	void LookAtGround(double X, double Y, double Z, double Distance = 60.0);
+	void LookFrom(double EyeX, double EyeY, double EyeZ, double X, double Y, double Z);
 
 	// 카메라가 나는 속도 (m/s). 2 에서 400 사이로 맞춘다.
 	UFUNCTION(BlueprintCallable, Category = "Twin")

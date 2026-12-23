@@ -189,6 +189,52 @@ struct FYardTotals
 	int Exits = 0;                                         // 그 시간대에 출구에 나온 차
 };
 
+// 한 시간대에 로봇 조 하나가 일 종류마다 쓴 시간과 건수. 0 주차, 1 선적, 2 옮겨 세움, 3 재배치 목록
+struct FPairUse
+{
+	double WorkS[4] = {0.0, 0.0, 0.0, 0.0};                // 그 시간대와 겹친 만큼 (대기 자리를 나서서 돌아올 때까지)
+	int Jobs[4] = {0, 0, 0, 0};                            // 그 시간대에 시작한 일
+	double DownS = 0.0;                                    // 그 시간대에 고장으로 선 시간
+};
+
+// 공장 출구에 나온 차 한 대가 출발하기까지 기다린 시간
+struct FExitWait
+{
+	long long Sequence = 0;
+	int Source = 0, Pair = -1, Slot = -1;                  // 공장, 그 차를 세운 조와 칸
+	double TOff = 0.0, TDepart = 0.0, WaitS = 0.0;         // 출구에 나온 때, 출발한 때, 기다린 시간 (타는 시간을 뺀 값)
+};
+
+// 배에 실은 차 한 대
+struct FLoadRow
+{
+	long long Sequence = 0;
+	int Ship = -1, Rank = 0, Pair = -1, From = -1;         // 배, 선적 차례(지역), 실은 조, 꺼낸 칸
+	double TQueued = -1.0;                                 // 선적 줄에 들어간 때. 줄 밖에서 실렸으면(막고 있어 차례를 어기고 실음) 음수
+	double TStart = 0.0, TLift = 0.0, TDrop = 0.0;         // 조가 대기 자리를 나선 때, 차를 든 때, 갑판에 놓은 때
+};
+
+// 칸에서 꺼내는 일 하나 (선적, 옮겨 세움, 재배치 목록). 조가 일 사이에 쉰 시간을 까닭별로 가르는 데 쓴다
+struct FMoveRow
+{
+	int Kind = 1, Pair = -1, From = -1;
+	long long Sequence = 0;
+	double TPrevFree = 0.0;                                // 앞일을 마치고 비는 때
+	double TPlan = 0.0;                                    // 이 일을 정한 때
+	double TFirst = 0.0;                                   // 조가 비고, 일이 정해지고, 꺼낼 열이 비어 나설 수 있는 가장 이른 때
+	double TStart = 0.0, TLift = 0.0, TDrop = 0.0, TFree = 0.0;   // 실제로 나선 때(다른 조의 길을 비켜 더 늦을 수 있다), 든 때, 놓은 때, 돌아온 때
+};
+
+// 선적 조가 비었는데 다음 선적 일을 정하지 못한 때. 15초 뒤에 다시 본다
+struct FLoadStall
+{
+	double T = 0.0;
+	int Hub = 0;
+	int Why = 0;                                           // 0 배로 가는 길에 앞 조와 간격이 모자람, 1 차례인 차가 옮겨지는 중, 2 차례인 차의 앞을 막은 차가 아직 오는 중, 3 차례인 차가 사용 불가 칸에 있음
+	int FreePairs = 0;                                     // 그때 일이 없던 선적 조 수
+	int Queued = 0;                                        // 그 인계 구역의 선적 줄에 있던 차
+};
+
 class FYardFlow;
 
 // 세울 칸을 정하는 쪽. 주차 최적화 로직은 이 인터페이스로 끼운다.
@@ -221,7 +267,7 @@ public:
 	bool Preload(long long Sequence, int Slot, double T);
 
 	// 선적. 지금 칸에 서 있는 차들을 Rank 순서로 싣기 시작한다. 받아들인 대수를 돌려준다.
-	int StartLoading(const std::vector<FLoadCar>& Cars, double T);
+	int StartLoading(const std::vector<FLoadCar>& Cars, double T, std::vector<long long>* Taken = nullptr);   // Taken: 줄에 들어간 차. 옮겨 세우는 중인 차는 들어가지 않는다
 	// T 까지 정할 수 있는 선적 작업을 정한다. 시각 순서대로 불러야 한다.
 	void PumpLoading(double T, std::vector<FYardEvent>& Events);
 	bool CanLoad() const { return bReady && !LoadShips.empty(); }
@@ -310,6 +356,11 @@ public:
 	int RelocSkipWhy(int Why) const { return Why >= 0 && Why < 5 ? RelocWhy[Why] : 0; }   // 0 떠남, 1 칸 참, 2 다른 주차장, 3 오래 막힘, 4 사용 불가
 	double LastRelocDrop() const { return RelocLastDrop; } // 재배치로 마지막 차를 내려놓는 시각
 	void Totals(double T0, double T1, FYardTotals& Out) const;
+	void PairUse(int Pair, double T0, double T1, FPairUse& Out) const;
+	void LoadRows(double T0, double T1, std::vector<FLoadRow>& Out) const;       // 그 시간대에 갑판에 놓은 차
+	const std::vector<FLoadStall>& LoadStalls() const { return Stalls; }
+	void MoveRows(double T0, double T1, std::vector<FMoveRow>& Out) const;       // 그 시간대에 나선 일
+	void ExitWaits(double T0, double T1, std::vector<FExitWait>& Out) const;      // 그 시간대에 출구에 나온 차 (Totals 의 출구 대기와 같은 차)
 	// 로봇 배분 (대응안이 정한다). 그 인계 구역에서 선적하는 동안 주차를 맡는 조 수 Park 와 재배치 전용 조 수 Reloc.
 	// Park 가 음수면 기본 규칙(들어오는 간격으로 어림)이다. 전용 조는 그 구역의 끝 번호부터이고, 그 구역의 재배치 목록이 남아 있는 동안
 	// 재배치만 한다(주차·선적 일을 받지 않는다). 목록이 끝나면 선적 조로 돌아간다. 주차와 선적에 한 조씩은 남도록 줄여서 받는다
@@ -357,6 +408,7 @@ private:
 		FWalk ToCar, ToWait;
 		// 칸에서 꺼내는 일 (Moves). Kind 1 은 배에 싣고, 2 는 Slot 으로 옮겨 세운다
 		int Kind = 0, From = -1, Ship = 0;
+		double TPrevFree = 0.0, TFirst = 0.0;               // 이 일을 받기 전에 그 조가 비는 때, 열이 비어 나설 수 있는 가장 이른 때 (TOff 는 일을 정한 때)
 		std::vector<std::pair<double, double>> Cross;      // 완성차 도로 위에 있는 동안 (Keys 의 시각). CrossLot 주차장의 건너가는 길
 		int CrossLot = -1;
 	};
@@ -539,6 +591,8 @@ private:
 	double ShipToRoad(FTrack& R, int Ship, double U) const;
 	void PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom, int To, int Ship, int Rank, double P, std::vector<FYardEvent>& Events);
 	void CountWaiting();
+	int LoadingRank() const;
+	bool CutsReserved(int Slot);
 	void MoveCarAt(const FJob& Move, double T, FYardCarState& Out) const;
 	bool RouteOpen(int Ship, double P, int Hub) const;     // 지금 출발하면 경사로가 비어 있을 때 닿는가
 	int PickLane(int Ship) const;                          // 자리가 남은 줄. 없으면 -1
@@ -626,6 +680,9 @@ private:
 	std::vector<double> ColumnBusy;                        // 열마다 먼저 정한 일을 마치고 로봇이 통로로 나오는 시각
 	std::vector<double> LiftTimes, AboardTimes;            // 오름차순
 	std::vector<int> Waiting;                              // 열마다 실을 차가 몇 대 남았나
+	std::unordered_map<long long, double> QueuedAt;        // 차마다 선적 줄에 들어간 때
+	std::vector<FLoadStall> Stalls;
+	int StallWhy = 0;                                      // PlanNext 가 일을 정하지 못한 까닭
 	std::vector<FLoadCar> Queue;                           // 실을 차. Rank 순
 	double LoadNow = 0.0, LastAboard = 0.0, MoveSpan = 0.0;  // LoadNow: 마지막으로 선적 일을 정한 시각. 그보다 앞선 때의 일은 정하지 않는다
 	int Loads = 0, Rehandles = 0, OutOfOrder = 0;

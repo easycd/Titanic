@@ -17,10 +17,11 @@ class FTwinBuilder
 public:
 	// bMeshes: SourceArt/Models 의 GLB 를 /Game/Meshes 로 임포트한다 (재질은 /Game/Materials)
 	// bLevel:  /Game/Maps/Factory 에 건물과 고정 설비, 조명, TwinFactory 를 놓는다
-	bool Run(bool bMeshes, bool bLevel);
+	// Only:    비어 있지 않으면 이름에 이 글자가 들어간 GLB 만 임포트한다 (쉼표로 여러 개). 나머지 메시는 그대로 둔다
+	bool Run(bool bMeshes, bool bLevel, const FString& Only = FString());
 
 private:
-	bool ImportMeshes();
+	bool ImportMeshes(const FString& Only);
 	bool BuildLevel();
 
 	// bClip: 디지털 보기로 바뀌는 동안 경계선의 한쪽만 그리는 판 (이름 끝에 Clip)
@@ -31,6 +32,7 @@ private:
 	UMaterialInterface* Material(const FTwinGlbMaterial& Source);
 	UStaticMesh* ImportMesh(const FString& MeshName, const FTwinGlb& Glb, const Twin::FPartDef* Part);
 	void PlaceStatics(UWorld* World);
+	void PlaceTrees(UWorld* World);
 	void PlaceEnvironment(UWorld* World);
 
 	Twin::FScene Scene;

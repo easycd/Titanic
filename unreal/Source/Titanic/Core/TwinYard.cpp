@@ -911,6 +911,8 @@ bool FYardFlow::Load(const JValue& Yard, const JValue& GroundJson, const std::ve
 void FYardFlow::Reset()
 {
 	Jobs.clear();
+	QueuedAt.clear();
+	Stalls.clear();
 	EvJobs.clear();
 	JobIndex.clear();
 	JobsKept = MovesKept = 0;
@@ -2090,7 +2092,7 @@ int FYardFlow::NumFreeSlots() const
 	return N;
 }
 
-int FYardFlow::StartLoading(const std::vector<FLoadCar>& Cars, double T)
+int FYardFlow::StartLoading(const std::vector<FLoadCar>& Cars, double T, std::vector<long long>* Taken)
 {
 	if (!CanLoad())
 	{
@@ -2110,12 +2112,30 @@ int FYardFlow::StartLoading(const std::vector<FLoadCar>& Cars, double T)
 			Car.Ship = DefaultShip;
 		}
 		Queue.push_back(Car);
+		QueuedAt[Car.Sequence] = T;
+		if (Taken)
+		{
+			Taken->push_back(Car.Sequence);
+		}
 		++Added;
 	}
 	std::stable_sort(Queue.begin(), Queue.end(), [](const FLoadCar& A, const FLoadCar& B) { return A.Rank < B.Rank; });
 	LoadNow = std::max(LoadNow, T);
 	CountWaiting();
 	return Added;
+}
+
+// 지금 실을 차례. 사용 불가 칸에 갇힌 차는 꺼낼 수 없으므로 건너뛴다. 그 차를 기다리면 뒤의 차례와 다음 배까지 모두 멈춘다
+int FYardFlow::LoadingRank() const
+{
+	for (const FLoadCar& Car : Queue)                       // 차례 순서로 놓여 있다
+	{
+		if (!IsClosed(StayOf(Car.Sequence)->Slot))
+		{
+			return Car.Rank;
+		}
+	}
+	return Queue.front().Rank;
 }
 
 void FYardFlow::CountWaiting()
@@ -2125,13 +2145,14 @@ void FYardFlow::CountWaiting()
 	{
 		Hub.Queued = Hub.Front = 0;
 	}
+	const int Rank = Queue.empty() ? 0 : LoadingRank();
 	for (const FLoadCar& Car : Queue)
 	{
 		const int Column = Access[static_cast<size_t>(StayOf(Car.Sequence)->Slot)].Column;
 		FHub& Hub = Hubs[static_cast<size_t>(Lots[static_cast<size_t>(Columns[static_cast<size_t>(Column)].Lot)].Hub)];
 		++Waiting[static_cast<size_t>(Column)];
 		++Hub.Queued;
-		Hub.Front += Car.Rank == Queue.front().Rank ? 1 : 0;
+		Hub.Front += Car.Rank == Rank ? 1 : 0;
 	}
 }
 
@@ -2163,6 +2184,20 @@ void FYardFlow::PumpLoading(double T, std::vector<FYardEvent>& Events)
 		}
 		LoadNow = P;
 		const bool bPlanned = PlanNext(Best, P, Events);
+		if (!bPlanned)
+		{
+			const FHub& Hub = Hubs[static_cast<size_t>(Best)];
+			FLoadStall Stall;
+			Stall.T = P;
+			Stall.Hub = Best;
+			Stall.Why = StallWhy;
+			Stall.Queued = Hub.Queued;
+			for (int I = Hub.FirstPair + ParkingPairs(Best); I < Hub.FirstPair + Hub.NumPairs - RelocHold(Best); ++I)
+			{
+				Stall.FreePairs += PairFree[static_cast<size_t>(I)] <= P + Lead ? 1 : 0;
+			}
+			Stalls.push_back(Stall);
+		}
 		Hubs[static_cast<size_t>(Best)].LoadClock = bPlanned ? P : P + 15.0;     // 지금 움직일 수 있는 차가 없으면 조금 뒤에 다시 본다
 	}
 }
@@ -2181,23 +2216,31 @@ bool FYardFlow::PlanNext(int HubIndex, double P, std::vector<FYardEvent>& Events
 	{
 		return true;
 	}
-	const int Rank = Queue.front().Rank;
+	const int Rank = LoadingRank();
 	int Best = -1, Stuck = -1, StuckCount = 1 << 30, Outer = -1;
+	int Moving = 0, Shut = 0, Blocked = 0;                 // 일을 정하지 못했을 때 까닭을 적으려고 센다
 	bool bBestNorth = false, bStuckNorth = false;
 	double BestReady = Never, BestX = Never;
-	for (size_t Q = 0; Q < Queue.size() && Queue[Q].Rank == Rank; ++Q)
+	for (size_t Q = 0; Q < Queue.size() && Queue[Q].Rank <= Rank; ++Q)
 	{
-		const FStay& Stay = *StayOf(Queue[Q].Sequence);
-		if (Stay.TIn > P || IsClosed(Stay.Slot))
+		if (Queue[Q].Rank != Rank)
 		{
-			continue;                                       // 옮겨 세우는 중이거나 사용 불가 칸에 있다
+			continue;                                       // 앞 차례인데 사용 불가 칸에 갇힌 차
 		}
+		const FStay& Stay = *StayOf(Queue[Q].Sequence);
 		const FAccess& A = Access[static_cast<size_t>(Stay.Slot)];
 		const FColumn& Col = Columns[static_cast<size_t>(A.Column)];
 		if (Lots[static_cast<size_t>(Col.Lot)].Hub != HubIndex)
 		{
 			continue;
 		}
+		if (Stay.TIn > P || IsClosed(Stay.Slot))
+		{
+			Moving += Stay.TIn > P ? 1 : 0;
+			Shut += Stay.TIn > P ? 0 : 1;
+			continue;                                       // 옮겨 세우는 중이거나 사용 불가 칸에 있다
+		}
+		++Blocked;
 		const int N = static_cast<int>(Col.Rows.size());
 		for (int Side = 0; Side < 2; ++Side)
 		{
@@ -2245,6 +2288,7 @@ bool FYardFlow::PlanNext(int HubIndex, double P, std::vector<FYardEvent>& Events
 	{
 		if (!RouteOpen(Queue[static_cast<size_t>(Best)].Ship, P, HubIndex))
 		{
+			StallWhy = 0;
 			return false;                                   // 일찍 꺼내 두면 그 열과 로봇이 오래 묶인다
 		}
 		const FLoadCar Car = Queue[static_cast<size_t>(Best)];
@@ -2255,6 +2299,7 @@ bool FYardFlow::PlanNext(int HubIndex, double P, std::vector<FYardEvent>& Events
 	}
 	if (Stuck < 0)
 	{
+		StallWhy = Blocked > 0 ? 2 : Moving > 0 ? 1 : 3;
 		return false;
 	}
 	const long long Who = Held[static_cast<size_t>(Outer)];
@@ -2473,6 +2518,8 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 
 	// 차를 집은 칸 안과 내려놓은 자리에서는 길이 빌 때까지 서서 기다릴 수 있다. First 는 칸까지 가는 구간, Earliest 는 차를 들고 가는 구간의 아래 끝
 	const double First = std::max(std::max(PairFree[static_cast<size_t>(Job.Pair)], P), ColumnBusy[static_cast<size_t>(ColumnA)] + 1.0 - TEnterA);
+	Job.TPrevFree = PairFree[static_cast<size_t>(Job.Pair)];
+	Job.TFirst = First;
 	double Earliest = -Never;
 	double TDrop = 0.0, TExitB = 0.0, AisleB = AisleA;
 	int ColumnB = -1, DeckLane = -1, DeckIndex = -1;
@@ -3777,6 +3824,10 @@ void FYardFlow::SetClosed(const std::vector<int>& SlotIds, bool bClosed)
 			}
 		}
 	}
+	if (!Queue.empty())
+	{
+		CountWaiting();                                     // 지금 실을 차례가 바뀔 수 있다
+	}
 }
 
 void FYardFlow::SetNoPark(const std::vector<int>& SlotIds, bool bOn)
@@ -3842,6 +3893,28 @@ int FYardFlow::QueueRelocations(const std::vector<FYardRelocation>& List, double
 	return Added;
 }
 
+// 그 칸에 차를 세우면, 지금은 닿을 수 있는 같은 열의 잡아 둔 칸에 닿을 수 없게 되는가
+bool FYardFlow::CutsReserved(int Slot)
+{
+	const auto Reachable = [this](int Row) { return Reach(Row, true) || Reach(Row, false); };
+	for (const int Row : Columns[static_cast<size_t>(Access[static_cast<size_t>(Slot)].Column)].Rows)
+	{
+		if (Row == Slot || Reserved[static_cast<size_t>(Row)] == 0 || !Reachable(Row))
+		{
+			continue;
+		}
+		const long long Was = Held[static_cast<size_t>(Slot)];
+		Held[static_cast<size_t>(Slot)] = 0;                // 잠깐 세워 본다 (Free 가 아니면 된다)
+		const bool bCuts = !Reachable(Row);
+		Held[static_cast<size_t>(Slot)] = Was;
+		if (bCuts)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void FYardFlow::PumpRelocations(double T, std::vector<FYardEvent>& Events)
 {
 	const double Lead = 20.0;                               // 로봇이 비기 이만큼 전에 다음 일을 정한다
@@ -3863,8 +3936,9 @@ void FYardFlow::PumpRelocations(double T, std::vector<FYardEvent>& Events)
 		}
 		// 목록 차례대로 보되, 앞이 막혔거나 아직 오는 중인 차는 뒤로 미룬다
 		// 같은 열의 차를 잇따라 맡기면 앞 로봇이 열을 비울 때까지 로봇이 서서 기다린다. 열이 비어 있는 줄을 먼저 맡기고, 없으면 목록에서 가장 앞선 줄을 맡긴다
-		int Pick = -1, Later = -1;
-		bool bPickNorth = false, bLaterNorth = false;
+		// 옮겨 세우면 같은 열의 더 안쪽에 잡아 둔 칸으로 갈 길이 막히는 줄은 안쪽부터 채우도록 미룬다. 그런 줄만 남아 한참 멈추면 그때 맡긴다
+		int Pick = -1, Later = -1, Cut = -1;
+		bool bPickNorth = false, bLaterNorth = false, bCutNorth = false;
 		for (size_t I = 0; I < RelocQueue.size() && Pick < 0; ++I)
 		{
 			FYardRelocation& R = RelocQueue[I];
@@ -3888,6 +3962,12 @@ void FYardFlow::PumpRelocations(double T, std::vector<FYardEvent>& Events)
 			if (bOut && bIn && Held[static_cast<size_t>(R.To)] == Free && !IsClosed(R.From) && !IsClosed(R.To))
 			{
 				const bool bNorth = Reach(R.From, A.bFromNorth) ? A.bFromNorth : !A.bFromNorth;
+				if (CutsReserved(R.To))
+				{
+					bCutNorth = Cut < 0 ? bNorth : bCutNorth;
+					Cut = Cut < 0 ? static_cast<int>(I) : Cut;
+					continue;
+				}
 				const double Busy = std::max(ColumnBusy[static_cast<size_t>(A.Column)], ColumnBusy[static_cast<size_t>(Access[static_cast<size_t>(R.To)].Column)]);
 				if (Busy <= P + ColumnSoon)
 				{
@@ -3905,6 +3985,11 @@ void FYardFlow::PumpRelocations(double T, std::vector<FYardEvent>& Events)
 		{
 			Pick = Later;
 			bPickNorth = bLaterNorth;
+		}
+		if (Pick < 0 && P - RelocProgress > GiveUp / 2)
+		{
+			Pick = Cut;
+			bPickNorth = bCutNorth;
 		}
 		// 더 옮길 수 없는 줄을 지운다
 		const size_t Before = RelocQueue.size();
@@ -4005,6 +4090,93 @@ void FYardFlow::Totals(double T0, double T1, FYardTotals& Out) const
 		Add(Move);
 	}
 	Out.ExitWaitAvgS = Out.Exits > 0 ? WaitSum / Out.Exits : 0.0;
+}
+
+void FYardFlow::PairUse(int Pair, double T0, double T1, FPairUse& Out) const
+{
+	Out = FPairUse();
+	if (!bReady || Pair < 0 || Pair >= NumPairs())
+	{
+		return;
+	}
+	for (const int Ref : PairJobs[static_cast<size_t>(Pair)])
+	{
+		const FJob& Job = Work(Ref);
+		const int Kind = Ref >= 0 ? 0 : std::min(3, std::max(1, Job.Kind));
+		Out.WorkS[Kind] += std::max(0.0, std::min(Job.TFree, T1) - std::max(Job.TStart, T0));
+		Out.Jobs[Kind] += Job.TStart >= T0 && Job.TStart <= T1 ? 1 : 0;
+	}
+	if (static_cast<size_t>(Pair) < PairDown.size())
+	{
+		const std::pair<double, double>& Down = PairDown[static_cast<size_t>(Pair)];
+		Out.DownS = std::max(0.0, std::min(Down.second, T1) - std::max(Down.first, T0));
+	}
+}
+
+void FYardFlow::LoadRows(double T0, double T1, std::vector<FLoadRow>& Out) const
+{
+	Out.clear();
+	for (const FJob& Job : Moves)
+	{
+		if (Job.Kind == 1 && Job.TDrop >= T0 && Job.TDrop <= T1)
+		{
+			FLoadRow Row;
+			Row.Sequence = Job.Sequence;
+			Row.Ship = Job.Ship;
+			Row.Pair = Job.Pair;
+			Row.From = Job.From;
+			const std::unordered_map<long long, double>::const_iterator Found = QueuedAt.find(Job.Sequence);
+			Row.TQueued = Found == QueuedAt.end() ? -1.0 : Found->second;
+			Row.TStart = Job.TStart;
+			Row.TLift = Job.TLift;
+			Row.TDrop = Job.TDrop;
+			Out.push_back(Row);
+		}
+	}
+}
+
+void FYardFlow::MoveRows(double T0, double T1, std::vector<FMoveRow>& Out) const
+{
+	Out.clear();
+	for (const FJob& Job : Moves)
+	{
+		if (Job.TStart >= T0 && Job.TStart <= T1)
+		{
+			FMoveRow Row;
+			Row.Kind = Job.Kind;
+			Row.Pair = Job.Pair;
+			Row.From = Job.From;
+			Row.Sequence = Job.Sequence;
+			Row.TPrevFree = Job.TPrevFree;
+			Row.TPlan = Job.TOff;
+			Row.TFirst = Job.TFirst;
+			Row.TStart = Job.TStart;
+			Row.TLift = Job.TLift;
+			Row.TDrop = Job.TDrop;
+			Row.TFree = Job.TFree;
+			Out.push_back(Row);
+		}
+	}
+}
+
+void FYardFlow::ExitWaits(double T0, double T1, std::vector<FExitWait>& Out) const
+{
+	Out.clear();
+	for (const FJob& Job : Jobs)
+	{
+		if (Job.TOff >= T0 && Job.TOff <= T1)
+		{
+			FExitWait W;
+			W.Sequence = Job.Sequence;
+			W.Source = Job.Source;
+			W.Pair = Job.Slot >= 0 ? Job.Pair : -1;
+			W.Slot = Job.Slot;
+			W.TOff = Job.TOff;
+			W.TDepart = Job.TDepart;
+			W.WaitS = std::max(0.0, Job.TDepart - (Job.TOff + Sources[static_cast<size_t>(Job.Source)].Board));
+			Out.push_back(W);
+		}
+	}
 }
 
 bool FYardFlow::Preload(long long Sequence, int Slot, double T)

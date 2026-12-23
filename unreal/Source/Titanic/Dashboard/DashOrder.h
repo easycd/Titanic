@@ -40,6 +40,7 @@ struct FDashShipEta
 struct FDashSummary
 {
 	int32 Relocations = 0, OutOfOrder = 0, Blocked = 0, Departures = 0, Moved = 0;
+	int32 NotLoaded = -1;                                  // 끝까지 막힌 칸에 갇혀 못 싣는 차. 칸이 없거나 null 이면 -1 (0 과 다르다)
 	double LoadTimeS = 0.0, ExitWaitAvgS = 0.0, ExitWaitMaxS = 0.0, AmrWorkS = 0.0, AmrDistanceM = 0.0;   // 서버가 null 로 준 ExitWait*, AmrDistanceM 은 -1 (값 없음)
 	TArray<FDashShipEta> Ships;
 };
@@ -122,6 +123,10 @@ public:
 	// 이벤트가 사용 불가로 만드는 칸
 	static TArray<int32> ClosedSlots(const ATwinFactory& Factory, const FDashEventInput& Event);
 	static FDashImpact Impact(const ATwinFactory& Factory, const FDashEventInput& Event);
+
+	// 실시간 모드의 차에는 생산계획서의 seq 와 배가 없어 계산할 수 없다
+	static bool CanSend(const ATwinFactory* Factory);
+	static const TCHAR* NoSend() { return TEXT("시뮬레이션 모드에서만 계산 가능"); }
 
 	// 요청을 보낸다. 서버 주소는 UTwinDashboardSettings::ServerUrl
 	void Submit(const ATwinFactory& Factory, const FDashEventInput& Event);

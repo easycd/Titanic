@@ -85,4 +85,12 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
             WHERE status = 'RUNNING'
             """, nativeQuery = true)
     int interruptAllRunning(Instant now);
+
+    /** 시작한 지 오래된 RUNNING 을 INTERRUPTED 로 바꾼다. 일꾼이 저장하다 DB 오류로 놓친 시도를 정리한다 */
+    @Modifying
+    @Query(value = """
+            UPDATE attempts SET status = 'FAILED', finished_at = :now, failure_reason = 'INTERRUPTED'
+            WHERE status = 'RUNNING' AND started_at < :startedBefore
+            """, nativeQuery = true)
+    int interruptStaleRunning(Instant now, Instant startedBefore);
 }

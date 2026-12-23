@@ -179,4 +179,6 @@ class JobRunTest extends IntegrationTest {
             return new Recommendation(Level.SMALL, "이유");
         }
     }
+
+
 }

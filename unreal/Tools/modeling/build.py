@@ -1,6 +1,8 @@
 """모델을 만들어 GLB 와 assets.json, 미리보기를 내보낸다.
 
-    python Tools/modeling/build.py [에셋 이름 일부 ...]
+    python Tools/modeling/build.py [에셋 이름 일부 ...] [--module a_site]
+
+--module 을 주면 그 모듈만 불러 만든다. 이름 일부와 같이 쓴다 (쉼표로 여러 개).
 """
 import importlib
 import json
@@ -21,9 +23,9 @@ OUT_PREVIEW = os.path.join(ROOT, "..", "docs", "previews")
 OUT_JSON = os.path.join(ROOT, "Content", "Data", "assets.json")
 
 
-def collect(filters=()):
+def collect(filters=(), modules=None):
     assets = []
-    for name in MODULES:
+    for name in modules or MODULES:
         for a in importlib.import_module(name).assets():
             if not filters or any(f in a.name for f in filters):
                 assets.append(a)
@@ -31,11 +33,18 @@ def collect(filters=()):
 
 
 def main():
-    filters = [a for a in sys.argv[1:] if not a.startswith("-")]
+    argv, modules = sys.argv[1:], None
+    if "--module" in argv:
+        i = argv.index("--module")
+        modules = argv[i + 1].split(",")
+        del argv[i:i + 2]
+    filters = [a for a in argv if not a.startswith("-")]
+    if modules and not filters:
+        sys.exit("--module 은 에셋 이름과 같이 써야 한다 (전체를 다시 쓰면 나머지 모델이 지워진다)")
     preview = "--no-preview" not in sys.argv
     os.makedirs(OUT_GLB, exist_ok=True)
     os.makedirs(OUT_PREVIEW, exist_ok=True)
-    assets = collect(filters)
+    assets = collect(filters, modules)
     table = {}
     if filters and os.path.exists(OUT_JSON):
         table = json.load(open(OUT_JSON, encoding="utf-8"))

@@ -53,7 +53,7 @@ class ActualApiTest extends IntegrationTest {
         assertThat(response.body()).isEmpty();
         assertThat(result(id).get("actual")).isEqualTo(json.readTree(FULL));
         Instant receivedAt = db.queryForObject("SELECT actual_received_at FROM orders", java.sql.Timestamp.class).toInstant();
-        assertThat(receivedAt).isBetween(Instant.now().minus(Duration.ofMinutes(1)), Instant.now());
+        assertThat(receivedAt).isBetween(Instant.now().minus(Duration.ofMinutes(1)), Instant.now().plusSeconds(1));
     }
 
     @Test

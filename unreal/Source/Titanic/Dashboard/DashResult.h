@@ -26,6 +26,7 @@ struct FDashRun
 	double LoadStart = 0.0;                                // 그 배의 선적을 시작한 시각
 	int32 Rehandles0 = 0, OutOfOrder0 = 0, Relocated0 = 0, Skipped0 = 0, Misses0 = 0;
 	int32 ClosedSkipped0 = 0, ClosedSkipped = 0;            // 막힌 칸이라 꺼내지 못해 건너뛴 재배치 줄
+	TMap<FString, FIntPoint> Split;                        // 적용한 때 인계 구역마다 주차 조 수(X)와 재배치 전용 조 수(Y). 기본 규칙의 주차 조 수는 그 뒤로 바뀔 수 있다
 	double EventStart = 0.0;                               // 이벤트가 시작한 시각 (start_s)
 	int32 Rejected = 0;                                    // 적용할 때 받지 못한 줄 (모르는 VIN·칸, 이미 공장을 나온 차의 칸 배정)
 	int32 Assigned = 0;                                    // 받아들인 칸 배정
@@ -46,6 +47,7 @@ void Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Level, FDashRun
 bool Tick(const ATwinFactory& Factory, FDashRun& Run);
 // T 로 건너뛴다. 가는 길에 측정이 끝나면 거기서 멈추고 true
 bool Seek(ATwinFactory& Factory, FDashRun& Run, double T);
+double Deadline(const ATwinFactory& Factory, const FDashRun& Run);   // 재던 배의 출항이 지났으면 늦어도 측정을 끝내는 시각, 아니면 음수
 int32 NumMoved(const ATwinFactory& Factory, const FDashRun& Run);      // 적용한 뒤로 옮긴 차와 칸 배정대로 온 차
 void Measure(const ATwinFactory& Factory, FDashRun& Run);  // 지금까지로 실제값을 채운다
 // 실제값을 서버에 보낸다 (가짜 응답이었거나 끝까지 돌리지 않았으면 보내지 않는다)

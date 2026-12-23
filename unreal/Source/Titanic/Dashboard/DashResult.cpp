@@ -81,6 +81,48 @@ FString EtaText(const FDashShipEta* E)
 	return FString::Printf(TEXT("%s · %s"), *TimeOfDay(E->ExpectedS), E->bOnTime ? TEXT("정시") : TEXT("지연"));
 }
 
+// 배 하나의 선적 시간(base_s 부터). 응답에는 배별 끝난 시각이 없어, 정시인 배는 늦어도 언제까지인지만 안다
+struct FShipLoad
+{
+	double Seconds = -1.0;                                   // 음수면 모름
+	bool bWithin = false;                                    // Seconds 이내
+};
+
+FShipLoad ShipLoad(const FDashOrder& O, int32 Level, const FString& Ship)
+{
+	const FDashSummary& S = O.Jobs[Level].Summary;
+	const double BaseS = O.BaseS;
+	const FDashShipEta* E = EtaOf(S, Ship);
+	FShipLoad Out;
+	if (O.bFake)
+	{
+		Out.Seconds = S.LoadTimeS;                              // 가짜 응답의 load_time_s 는 먼저 떠나는 배만이다
+	}
+	else if (E && E->bOnTime)
+	{
+		Out.bWithin = S.Ships.Num() > 1;
+		Out.Seconds = Out.bWithin ? FMath::Min(E->PlannedS - BaseS, S.LoadTimeS) : S.LoadTimeS;
+	}
+	else if (E && E->ExpectedS > E->PlannedS)
+	{
+		Out.Seconds = E->ExpectedS - BaseS;
+	}
+	return Out;
+}
+
+// 잰 배(실제값이 없으면 먼저 떠나는 배). 실제값은 이 배만 재므로 예측값도 이 배끼리 견준다
+FString MeasuredShip(const FDashRun& Run)
+{
+	const FDashSummary& P = Run.Order.Jobs[FMath::Clamp(Run.Level, 0, DashLevels - 1)].Summary;
+	const FDashSummary& Names = P.Ships.IsEmpty() ? Run.Order.Jobs[0].Summary : P;
+	return !Run.Actual.Ships.IsEmpty() ? Run.Actual.Ships[0].Ship : !Names.Ships.IsEmpty() ? Names.Ships[0].Ship : FString();
+}
+
+FString ShipLoadText(const FShipLoad& L)
+{
+	return L.Seconds < 0.0 ? FString(TEXT("-")) : Span(L.Seconds) + (L.bWithin ? TEXT(" 이내") : TEXT(""));
+}
+
 // 결과 표의 한 줄. 지표, 미대응, 예측값, 실제값, 예측 오차, 미대응 대비
 struct FRow
 {
@@ -116,12 +158,25 @@ TArray<FRow> Rows(const FDashRun& Run)
 	{
 		const double Cut = N.LoadTimeS - A.LoadTimeS;
 		const bool bDone = Measured(Run);
+		const bool bSame = bDone && (O.bFake || P.Ships.Num() <= 1);   // 예측값이 여러 배면 잰 배와 견줄 수 없다
 		const FString None = TEXT("-");
 		Add(TEXT("선적 완료 시각"), Clock(O.BaseS + N.LoadTimeS, false), Clock(O.BaseS + P.LoadTimeS, false), bDone ? Clock(Run.LoadStart + A.LoadTimeS, false) : None,
-			bDone ? Signed(A.LoadTimeS - P.LoadTimeS) : None,
-			!bDone ? None : FMath::Abs(Cut) < 30.0 ? FString(TEXT("동일")) : Span(Cut) + (Cut > 0.0 ? TEXT(" 단축") : TEXT(" 늘어남")));
+			bSame ? Signed(A.LoadTimeS - P.LoadTimeS) : None,
+			!bSame ? None : FMath::Abs(Cut) < 30.0 ? FString(TEXT("동일")) : Span(Cut) + (Cut > 0.0 ? TEXT(" 단축") : TEXT(" 늘어남")));
 	}
 	const FDashSummary& Names = P.Ships.IsEmpty() ? N : P;
+	const FString First = MeasuredShip(Run);
+	if (!First.IsEmpty())
+	{
+		// 위의 선적 완료 시각은 예측값이 모든 배, 이 줄은 잰 배만이다
+		const FShipLoad LN = ShipLoad(O, 0, First), LP = ShipLoad(O, bLevel ? Run.Level : 0, First);
+		const bool bDone = Measured(Run);
+		const auto Exact = [bDone](const FShipLoad& L) { return bDone && L.Seconds >= 0.0 && !L.bWithin; };
+		const double Cut = LN.Seconds - A.LoadTimeS;
+		Add(First + TEXT(" 선적 시간"), ShipLoadText(LN), ShipLoadText(LP), bDone ? Span(A.LoadTimeS) : FString(TEXT("-")),
+			Exact(LP) ? Signed(A.LoadTimeS - LP.Seconds) : FString(TEXT("-")),
+			!Exact(LN) ? FString(TEXT("-")) : FMath::Abs(Cut) < 30.0 ? FString(TEXT("동일")) : Span(Cut) + (Cut > 0.0 ? TEXT(" 단축") : TEXT(" 늘어남")));
+	}
 	for (const FDashShipEta& Plan : Names.Ships)
 	{
 		const FDashShipEta* EN = EtaOf(N, Plan.Ship);
@@ -268,6 +323,11 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 		Run.Rejected += Slots.Num() - Run.Assigned;          // 이미 공장을 나와 칸이 정해진 차
 	}
 
+	for (int32 H = 0; Flow.IsReady() && H < Flow.NumHubs(); ++H)
+	{
+		Run.Split.Add(ResultUtf8(Flow.HubId(H)), FIntPoint(Flow.HubParkPairs(H), Flow.HubRelocPairs(H)));
+	}
+
 	// 지금까지의 수. 실제값은 여기서부터 늘어난 만큼이다 (재배치 목록이 건너뛴 줄은 받을 때 센 것까지 넣는다)
 	Run.Rehandles0 = Flow.NumRehandles();
 	Run.OutOfOrder0 = Flow.NumOutOfOrder();
@@ -300,6 +360,16 @@ bool DashResult::Tick(const ATwinFactory& Factory, FDashRun& Run)
 		return true;
 	}
 	return false;
+}
+
+double DashResult::Deadline(const ATwinFactory& Factory, const FDashRun& Run)
+{
+	if (!Run.bActive || Run.bDone || Run.Ship < 0)
+	{
+		return -1.0;
+	}
+	const double Departure = Factory.GetSailingPlan().Ships()[static_cast<size_t>(Run.Ship)].Departure;
+	return Factory.GetSimTime() >= Departure ? Departure + Overtime : -1.0;
 }
 
 bool DashResult::Seek(ATwinFactory& Factory, FDashRun& Run, double T)
@@ -630,7 +700,13 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 	{
 		const FDash D = Owner.Pin();
 		const FDashSummary* N = D.IsValid() ? LevelSummary(D->GetRun(), 0) : nullptr;
-		return !N || !Measured(D->GetRun()) ? TOptional<double>() : D->GetRun().Level == 0 ? 0.0 : N->LoadTimeS - D->GetRun().Actual.LoadTimeS;
+		if (!N || !Measured(D->GetRun()))
+		{
+			return TOptional<double>();
+		}
+		const FDashRun& Run = D->GetRun();
+		const FShipLoad None = ShipLoad(Run.Order, 0, MeasuredShip(Run));
+		return Run.Level == 0 ? TOptional<double>(0.0) : None.Seconds < 0.0 || None.bWithin ? TOptional<double>() : TOptional<double>(None.Seconds - Run.Actual.LoadTimeS);
 	};
 	const auto Count = [Owner](TFunction<int64(const FDashRun&)> Fn, const TCHAR* Unit)
 	{
@@ -662,7 +738,7 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 56.0f, 0.0f)
 						[
 							SNew(SVerticalBox)
-							+ SVerticalBox::Slot().AutoHeight()[Text(LOCTEXT("Saved", "단축 시간 · 미대응 대비"), 13.0f, FSlateColor(Sub()))]
+							+ SVerticalBox::Slot().AutoHeight()[Text(RunText(Owner, [](const FDashRun& Run) { const FString Ship = MeasuredShip(Run); return (Ship.IsEmpty() ? Ship : Ship + TEXT(" ")) + TEXT("단축 시간 · 미대응 대비"); }), 13.0f, FSlateColor(Sub()))]
 							+ SVerticalBox::Slot().AutoHeight()
 							[
 								BigTime(Cut, 72.0f, 30.0f, TAttribute<FSlateColor>::CreateLambda([Cut]() { return FSlateColor(Cut().Get(0.0) < -30.0 ? Late() : Accent()); }),
@@ -674,8 +750,15 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 								{
 									const FDashSummary* N = LevelSummary(Run, 0);
 									const FDashSummary* P = LevelSummary(Run, Run.Level);
-									const double S = N && P ? N->LoadTimeS - P->LoadTimeS : 0.0;
-									return N && P ? TEXT("예측값 ") + Span(S) + (S < -30.0 ? TEXT(" 늘어남") : TEXT("")) : FString();
+									if (!N || !P)
+									{
+										return FString();
+									}
+									const FShipLoad A = ShipLoad(Run.Order, 0, MeasuredShip(Run)), B = ShipLoad(Run.Order, Run.Level, MeasuredShip(Run));
+									const double S = A.Seconds - B.Seconds;
+									// 정시인 배는 언제까지인지만 알아서 "이상" 이다
+									return A.Seconds < 0.0 || B.Seconds < 0.0 || A.bWithin ? FString(TEXT("예측값 -"))
+										: TEXT("예측값 ") + Span(S) + (B.bWithin ? TEXT(" 이상") : S < -30.0 ? TEXT(" 늘어남") : TEXT(""));
 								}), 13.0f, FSlateColor(Sub()))
 							]
 						]

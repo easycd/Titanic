@@ -8,6 +8,8 @@ int32 UTitanicBuildCommandlet::Main(const FString& Params)
 	const bool bMeshes = FParse::Param(*Params, TEXT("meshes"));
 	const bool bLevel = FParse::Param(*Params, TEXT("level"));
 	const bool bAll = !bMeshes && !bLevel;
+	FString Only;
+	FParse::Value(*Params, TEXT("only="), Only, false);
 	FTwinBuilder Builder;
-	return Builder.Run(bAll || bMeshes, bAll || bLevel) ? 0 : 1;
+	return Builder.Run(bAll || bMeshes, bAll || bLevel, Only) ? 0 : 1;
 }

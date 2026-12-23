@@ -1,0 +1,1 @@
+{"level":"SMALL","summary":{"relocations":841,"out_of_order":0,"blocked":0,"load_time_s":92177,"exit_wait_avg_s":3,"exit_wait_max_s":123,"departures":1,"moved":0,"amr_work_s":0,"amr_distance_m":4073391,"ships":[{"ship":"S1","planned_s":127600,"expected_s":128177,"on_time":false}]}}
