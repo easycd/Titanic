@@ -465,7 +465,7 @@ void UTwinSkySubsystem::Update(double Time)
 	}
 	if (Fog)
 	{
-		Fog->GetComponent()->SetFogInscatteringColor(FogColor * FMath::Lerp(1.0f, CVarFog.GetValueOnGameThread(), Smooth(5.0, -4.0, High)));
+		Fog->GetComponent()->SetFogInscatteringColor(FogColor * FMath::Lerp(1.0f, CVarFog.GetValueOnGameThread(), Smooth(12.0, 0.0, High)));
 	}
 
 	// 별과 달. 낮에는 그리지 않는다. 별 메시의 축은 적도 좌표라 하늘의 축에 맞춰 돌리면 제자리에 뜬다

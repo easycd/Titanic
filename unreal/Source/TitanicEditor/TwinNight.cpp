@@ -37,7 +37,7 @@
 
 namespace
 {
-const TCHAR* NightVersion = TEXT("// TwinNight 4");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
+const TCHAR* NightVersion = TEXT("// TwinNight 6");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
 
 // 별과 하늘. 메시 하나에 둥근 하늘과 별(작은 사각형)이 함께 있다. 색은 UV1 과 UV2 에, 별 안의 자리(-1~1)는 UV0 에 들어 있다.
 // 하늘빛은 엔진의 대기에서 읽으므로 별이 없는 곳은 원래 하늘과 같다.
@@ -52,6 +52,9 @@ float Away = length(Dir - MoonDir.xyz);
 float Ring = Halo * (0.030 * exp(-max(Away - MoonEdge, 0.0) / 0.045) + 0.010 * exp(-Away / 0.22));
 float Wash = 1.0 - 0.8 * Halo * exp(-Away / 0.16);         // 달 가까이의 별은 달빛에 묻힌다
 Mask = MoonEdge > 0.0 && Away < MoonEdge * 0.97 ? 0.0 : 1.0;    // 달이 있는 자리는 비운다
+#if PIXELSHADER
+clip(Mask - 0.5);                                          // 하늘 단계에서는 마스크를 다시 보지 않아 달을 덮는다. 여기서 직접 뚫는다
+#endif
 return Sky + (Tint * Soft + float3(0.86, 0.92, 1.0) * Milk * 0.0005) * (Air * Wash * Stars) + float3(0.70, 0.82, 1.0) * (Ring * Air);
 )HLSL");
 
@@ -87,6 +90,7 @@ float Top = lerp(Range.y, Range.z, M.a);
 float White = saturate((Top - P.z - 9.0) / 8.0);           // 1 = 높은 조명탑, 0 = 가로등
 // 노출이 밝은 야적장에 맞춰져 있어 가로등만 있는 길은 실제 비율보다 밝게 편다
 float E = Range.x * pow(M.b, lerp(0.8, 1.24, White)) * lerp(1.7, 1.0, White) * saturate(M.b * 10.0);
+E = lerp(E / sqrt(1.0 + E * E / 12100.0), E, White);       // 벽을 비추는 투광등 앞이 하얗게 타지 않게 누른다
 E *= saturate((Top - P.z) * 0.4);                          // 지붕과 갑판처럼 높은 곳에는 닿지 않는다
 if (E < 0.02)
 {
@@ -246,6 +250,10 @@ bool FTwinBuilder::BuildNight()
 
 	// 바닥 빛 지도. 다시 계산했을 수 있어서 늘 새로 들여온다
 	const FString MapFile = FPaths::Combine(SourceDir, TEXT("LightMap.png"));
+	if (UTexture2D* Old = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Materials/T_TwinLightMap.T_TwinLightMap"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		Old->GetPackage()->FullyLoad();                    // 파일에 걸린 채로 덮어쓰면 저장에 실패한다
+	}
 	UTextureFactory* Factory = NewObject<UTextureFactory>();
 	Factory->AddToRoot();
 	Factory->SuppressImportOverwriteDialog();
