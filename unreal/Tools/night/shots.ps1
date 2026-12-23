@@ -1,5 +1,6 @@
 ﻿# 정해 둔 자리의 화면을 차례로 찍는다. 결과: Saved/Screenshots/Shots
 param([string]$List = "$PSScriptRoot\shots.txt", [string]$Extra = "")
+$List = (Resolve-Path $List -ErrorAction Stop).Path          # 앱은 다른 폴더에서 돌아 상대 경로를 못 읽는다
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $exe = "C:\Users\JAEWON\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 $log = "$root\Saved\shots.log"

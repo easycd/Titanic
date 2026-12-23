@@ -37,7 +37,7 @@
 
 namespace
 {
-const TCHAR* NightVersion = TEXT("// TwinNight 7");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
+const TCHAR* NightVersion = TEXT("// TwinNight 11");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
 
 // 별과 하늘. 메시 하나에 둥근 하늘과 별(작은 사각형)이 함께 있다. 색은 UV1 과 UV2 에, 별 안의 자리(-1~1)는 UV0 에 들어 있다.
 // 하늘빛은 엔진의 대기에서 읽으므로 별이 없는 곳은 원래 하늘과 같다.
@@ -55,7 +55,9 @@ Mask = (MoonEdge > 0.0 && Away < MoonEdge * 0.97) || (SunEdge > 0.0 && length(Di
 #if PIXELSHADER
 clip(Mask - 0.5);                                          // 하늘 단계에서는 마스크를 다시 보지 않아 달을 덮는다. 여기서 직접 뚫는다
 #endif
-return Sky + (Tint * Soft + float3(0.86, 0.92, 1.0) * Milk * 0.0005) * (Air * Wash * Stars) + float3(0.70, 0.82, 1.0) * (Ring * Air);
+// 해가 진 쪽 지평선에 남는 주황 띠
+float Band = Dusk * exp(-max(Dir.z, 0.0) / 0.20) * pow(saturate(dot(normalize(Dir.xy + 1e-5), normalize(SunDir.xy + 1e-5)) * 0.5 + 0.5), 4.0);
+return Sky * lerp(1.0, float3(3.2, 1.15, 0.40), Band) + (Tint * Soft + float3(0.86, 0.92, 1.0) * Milk * 0.0005) * (Air * Wash * Stars) + float3(0.70, 0.82, 1.0) * (Ring * Air);
 )HLSL");
 
 // 달. 색과 굴곡은 경위도로 펼친 그림에서 읽는다. 해가 비추는 쪽만 밝아서 날짜에 맞는 모양이 저절로 나온다.
@@ -69,7 +71,7 @@ float3 Bend = Texture2DSampleBias(Relief, ReliefSampler, At, -0.7).rgb * 2.0 - 1
 Bend = normalize(AxisX.xyz * Bend.x - AxisY.xyz * Bend.y + AxisZ.xyz * Bend.z);
 float Lit = saturate(dot(Bend, SunDir.xyz)) * smoothstep(-0.06, 0.08, dot(Out, SunDir.xyz));
 Lit = 2.0 * Lit / (Lit + saturate(dot(Out, AxisX.xyz)) + 0.02);
-return Sky + Albedo * Tint.rgb * ((Lit + 0.003) * Glow);
+return Sky + float3(0.75, 0.85, 1.0) * (0.026 * Halo * (1.0 - saturate(Lit * 1.5))) + Albedo * Tint.rgb * ((Lit + 0.003) * Glow);
 )HLSL");
 
 // 해. 가장자리로 갈수록 조금 어둡다
@@ -318,7 +320,7 @@ bool FTwinBuilder::BuildNight()
 			{TEXT("UV"), Coord(Mat, 0)}, {TEXT("C0"), Coord(Mat, 1)}, {TEXT("C1"), Coord(Mat, 2)},
 			{TEXT("Sky"), Node<UMaterialExpressionSkyAtmosphereViewLuminance>(Mat)},
 			{TEXT("MoonDir"), Vector(Mat, TEXT("MoonDir"), FLinearColor(0.0f, 0.0f, 1.0f))}, {TEXT("MoonEdge"), Scalar(Mat, TEXT("MoonEdge"), 0.0f)},
-			{TEXT("SunDir"), Vector(Mat, TEXT("SunDir"), FLinearColor(1.0f, 0.0f, 0.0f))}, {TEXT("SunEdge"), Scalar(Mat, TEXT("SunEdge"), 0.0f)},
+			{TEXT("SunDir"), Vector(Mat, TEXT("SunDir"), FLinearColor(1.0f, 0.0f, 0.0f))}, {TEXT("SunEdge"), Scalar(Mat, TEXT("SunEdge"), 0.0f)}, {TEXT("Dusk"), Scalar(Mat, TEXT("Dusk"), 0.0f)},
 			{TEXT("Halo"), Scalar(Mat, TEXT("Halo"), 0.0f)}, {TEXT("Stars"), Scalar(Mat, TEXT("Stars"), 1.0f)}});
 		FCustomOutput& Mask = Look->AdditionalOutputs.AddDefaulted_GetRef();
 		Mask.OutputName = TEXT("Mask");
@@ -344,7 +346,7 @@ bool FTwinBuilder::BuildNight()
 			{TEXT("Sky"), Node<UMaterialExpressionSkyAtmosphereViewLuminance>(Mat)},
 			{TEXT("AxisX"), Vector(Mat, TEXT("AxisX"), FLinearColor(1.0f, 0.0f, 0.0f))}, {TEXT("AxisY"), Vector(Mat, TEXT("AxisY"), FLinearColor(0.0f, 1.0f, 0.0f))},
 			{TEXT("AxisZ"), Vector(Mat, TEXT("AxisZ"), FLinearColor(0.0f, 0.0f, 1.0f))}, {TEXT("SunDir"), Vector(Mat, TEXT("SunDir"), FLinearColor(1.0f, 0.0f, 0.0f))},
-			{TEXT("Tint"), Vector(Mat, TEXT("Tint"), FLinearColor::White)}, {TEXT("Glow"), Scalar(Mat, TEXT("Glow"), 0.5f)}}));
+			{TEXT("Halo"), Scalar(Mat, TEXT("Halo"), 0.0f)}, {TEXT("Tint"), Vector(Mat, TEXT("Tint"), FLinearColor::White)}, {TEXT("Glow"), Scalar(Mat, TEXT("Glow"), 0.5f)}}));
 	}
 	if (UMaterial* Mat = Begin(TEXT("M_TwinSun")))
 	{
