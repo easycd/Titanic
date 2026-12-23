@@ -140,6 +140,20 @@ def test_no_move_when_closure_ends_before_loading(yard, demo):
         assert planner.propose(dict(level=level, base_s=state["base_s"], yard=y, events=[ev]), yard) == ([], [])
 
 
+@pytest.mark.parametrize("level", LEVELS)
+def test_short_time_lines_not_rejected(yard, plan, level):
+    """폐쇄가 곧 시작해 다 못 옮기는 안도 버리지 않고, 시간 안에 옮길 수 있는 만큼 옮긴다.
+    yard_1000 에서 1시간 뒤 B1 을 끝까지 막으면 예전에는 모든 안이 blocked 라 0대였다 (연창 12-23)."""
+    state = json.loads((DEMO / "yard_1000.json").read_text(encoding="utf-8"))
+    ev = dict(type="ZONE_CLOSED", target="B1", amount=1, start_s=state["base_s"] + 3600, duration_s=None)
+    req = dict(level=level, base_s=state["base_s"], yard=state["yard"], events=[ev])
+    moves, assignments = planner.propose(req, yard)
+    assert moves
+    s = summary_of(req, yard, plan, moves, assignments)
+    assert s["blocked"] == s["late_moves"]
+    assert key(s) < key(summary_of(req, yard, plan, [], []))
+
+
 def test_first_ship_skips_departed(demo):
     """다음에 떠날 배는 선적 마감이 기준 시각 뒤인 배 (우린 리뷰 1)."""
     state, _ = demo
@@ -217,3 +231,102 @@ def test_arrivals_match_model(demo, plan):
     assert sorted((t, seq, r["vin"]) for t, seq, r in got) == want
     late = [r["vin"] for r in plan if int(r["seq"]) >= y["next_seq"] and r["vin"] in parked]
     assert len(late) == 4 and not {r["vin"] for _, _, r in got} & set(late)
+
+
+B1_END = dict(type="ZONE_CLOSED", target="B1", amount=1, start_s=57600, duration_s=None)
+
+
+def b1_ships(state):
+    """B1 에 서 있는 차의 배: {칸: 배}"""
+    ship = {v["vin"]: v.get("ship") for v in state["yard"]["vehicles"]}
+    return {s["slot"]: ship.get(s["vin"]) for s in state["yard"]["slots"]
+            if s["slot"].startswith("B1") and s.get("state") == "occupied"}
+
+
+def test_ship_trap_takes_whole_next_ship(yard, plan, monkeypatch):
+    """배 단위 갇힘(SHIP_TRAP): B1 끝까지 폐쇄에서 차마다의 어림이 폐쇄 전에 실린다고 본 S1 도 목록에 넣는다
+    (B1_PLANNER.md: 끄면 SMALL 이 B1 의 S1 가운데 일부만 옮긴다)."""
+    state = json.loads((DEMO / "yard_1000.json").read_text(encoding="utf-8"))
+    req = dict(level="SMALL", base_s=state["base_s"], yard=state["yard"], events=[B1_END])
+    at = b1_ships(state)
+    s1 = {s for s, k in at.items() if k == "S1"}
+    vin_at = {s["slot"]: s["vin"] for s in state["yard"]["slots"]}
+    s1_vins = {vin_at[s] for s in s1}
+
+    off = {m["vin"] for m in planner.propose(req, yard)[0]} & s1_vins
+    monkeypatch.setattr(planner, "SHIP_TRAP", True)
+    moves, _ = planner.propose(req, yard)
+    on = {m["vin"] for m in moves} & s1_vins
+    assert len(off) < len(s1) * 0.5 < len(on), (len(off), len(on), len(s1))
+    ships = {v["vin"]: v.get("ship") for v in state["yard"]["vehicles"]}
+    order = [ships.get(m["vin"]) for m in moves]
+    last_s1 = max(i for i, k in enumerate(order) if k == "S1")
+    assert order[last_s1 + 1:].count("S1") == 0 and len(moves) - last_s1 - 1 < len(moves) * 0.1
+
+
+def test_dig_order_cheap_stacks_first(yard):
+    """dig_order: 먼저 떠나는 배부터, 같은 배에서는 한 대 꺼내는 데 덜 옮기는 줄부터."""
+    by_stack: dict = {}
+    for sl in yard.order:
+        if yard.slot[sl]["lot"].startswith("B"):
+            by_stack.setdefault(yard.slot[sl]["stack"], []).append(sl)
+    deep = [sorted(v, key=lambda s: len(yard.nearer(s))) for v in by_stack.values() if len(v) >= 3][:2]
+    a, b = deep
+    occ = {sl: f"v{sl}" for sl in a[:3] + b[:1]}
+    ship = {a[2]: "S1", b[0]: "S1", a[0]: "S2"}
+    targets = [a[2], a[0], b[0]]
+    got = planner.dig_order(targets, yard, occ, ship, {"S1": 100.0, "S2": 200.0}, {})
+    assert got == [b[0], a[2], a[0]]          # b 줄은 1대, a 줄은 바깥 2대 + 1대. S2 는 뒤
+
+
+def test_ship_trapped_overlap(yard):
+    """선적 기간이 막힘과 겹치면 갇힌다. 막힘이 선적 전에 끝나거나 다 실은 뒤에 시작하면 아니다."""
+    sl = next(iter(yard.order))
+    spans = {"S1": (36000.0, 112000.0), "S2": (127600.0, 215000.0)}
+    tr = [({sl}, 57600.0, float("inf"))]
+    assert planner.ship_trapped(sl, "S1", spans, tr) and planner.ship_trapped(sl, "S2", spans, tr)
+    early = [({sl}, 0.0, 30000.0)]
+    assert not planner.ship_trapped(sl, "S1", spans, early)
+    late = [({sl}, 120000.0, 125000.0)]
+    assert not planner.ship_trapped(sl, "S1", spans, late) and not planner.ship_trapped(sl, "S2", spans, late)
+    assert not planner.ship_trapped(sl, "S3", spans, tr)
+
+
+def test_destination_index_matches_fillable(yard, demo):
+    """받을 칸 찾기가 들고 있는 줄마다 다음 칸 목록이 차를 옮겨도 fillable 로 처음부터 훑은 것과 같다."""
+    req = request(demo, "LARGE")
+    closed = planner.closed_slots(req, yard)
+    state = planner._Plan(req, yard, closed)
+    lots = sorted(state.by_lot)
+
+    def check():
+        for lot in lots:
+            reach = planner._by_reach(yard, lot, None)
+            got = [sl for _, sl in state._candidates(lot, reach) if state.fillable(sl)]
+            assert got == [sl for sl in reach if state.fillable(sl)]
+
+    check()
+    parked = [sl for sl in yard.order if state.parked(sl)]
+    for sl in parked[::97][:40]:                # 여러 주차장에서 차를 빼고 다른 칸에 세운다
+        state.move(sl)
+        check()
+    assert state.moves
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_propose_scored_matches_fresh_evaluate(yard, demo, plan, level):
+    """main.run 은 propose_scored 가 고른 안을 평가한 summary 를 그대로 낸다. 다시 평가한 것과 같아야 한다."""
+    req = request(demo, level, BUSY)
+    moves, assignments, scored = planner.propose_scored(req, yard)
+    assert (moves, assignments) == planner.propose(req, yard)
+    assert scored is not None
+    summary, robots = scored
+    assert summary == summary_of(req, yard, plan, moves, assignments)
+    default_park = planner.baseline(req, yard, plan)[1]["reserve"]
+    assert robots == planner.robots(req, yard, moves, default_park)
+
+
+def test_propose_scored_none_when_not_scored(yard, demo):
+    """옮길 차를 찾지 않는 경우(무대응, 막히는 칸 없음)는 평가하지 않아 None. main.run 이 직접 평가한다."""
+    assert planner.propose_scored(request(demo, "NONE", BUSY), yard) == ([], [], None)
+    assert planner.propose_scored(request(demo, "LARGE", kind="AMR_FAULT"), yard) == ([], [], None)

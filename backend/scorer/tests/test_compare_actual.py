@@ -68,5 +68,22 @@ def test_folder_and_csv(tmp_path):
     assert len(got) == len(C.FIELDS) + 2 * 2                  # 칸 10개 + 배 2척 × (출항 시각, 정시)
 
 
+def test_folder_prefers_measured_ship(tmp_path, capsys):
+    """expected_next.json(잰 배만 센 예측)이 있으면 그것과 견주고, --all-ships 면 expected.json 과 견준다"""
+    pred = next(j for j in ORDER["jobs"] if j["level"] == "MEDIUM")["summary"]
+    nxt = dict(pred, load_time_s=ACTUAL["summary"]["load_time_s"])
+    (tmp_path / "MEDIUM").mkdir()
+    (tmp_path / "MEDIUM" / "expected.json").write_text(json.dumps(pred), encoding="utf-8")
+    (tmp_path / "MEDIUM" / "expected_next.json").write_text(json.dumps(nxt), encoding="utf-8")
+    (tmp_path / "MEDIUM" / "actual.json").write_text(json.dumps(ACTUAL), encoding="utf-8")
+    got = {r["field"]: r for r in C.load(tmp_path)}
+    assert got["load_time_s"]["diff"] == 0
+    assert C.window_note(tmp_path) is None
+    got = {r["field"]: r for r in C.load(tmp_path, all_ships=True)}
+    assert got["load_time_s"]["predicted"] == pred["load_time_s"]
+    assert C._main([str(tmp_path), "--all-ships"]) == 0
+    assert "구간이 달라요" in capsys.readouterr().out
+
+
 def test_empty_folder(tmp_path):
     assert C._main([str(tmp_path)]) == 1

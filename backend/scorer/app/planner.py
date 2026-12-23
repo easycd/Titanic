@@ -3,6 +3,7 @@
 계산 서버는 단계마다 이 함수로 재배치 목록을 받고, 간이 모형(model/simple_model.py, C-02)으로 그 결과를 어림한다.
 
     propose(req, yard) -> (moves, assignments)
+    propose_scored(req, yard) -> (moves, assignments, (summary, robots) 또는 None)   main.run 이 쓴다
 
 - req: M3 를 dict 로 푼 것 (base_s, level, yard, events). 값이 없는 칸은 빠져 있다
 - yard: simple_model.Yard. 여러 요청이 같이 쓰므로 고치지 않는다
@@ -40,6 +41,7 @@
 """
 from __future__ import annotations
 
+import bisect
 import copy
 import os
 import sys
@@ -83,6 +85,7 @@ def ship_windows(req: dict) -> dict[str, tuple[float, float]]:
     for k, r in _sailing().items():
         s = ships.setdefault(k, dict(ship=k, departure_s=int(float(r["departure_s"]))))
         s.setdefault("load_start_s", int(float(r["load_start_s"])))
+    simple_model.delay_ships(ships, req.get("events", []))          # 배 지연(SHIP_DELAY)은 모형과 같이 미룬다
     return {k: (max(base, s.get("load_start_s", base)), s["departure_s"] - P["load_cutoff_h"] * 3600)
             for k, s in ships.items()}
 
@@ -142,6 +145,26 @@ def _by_reach(yard, lot: str, ship: str | None) -> list[str]:
     return _REACH[key]
 
 
+_POS: dict = {}
+_STACKS: dict = {}
+
+
+def _reach_pos(reach: list[str]) -> dict[str, int]:
+    """_by_reach 목록의 칸 -> 차례. 목록이 요청마다 같으므로 한 번만 만든다."""
+    key = id(reach)
+    if key not in _POS:
+        _POS[key] = {sl: i for i, sl in enumerate(reach)}
+    return _POS[key]
+
+
+def _lot_stacks(yard, lot: str) -> list:
+    """주차장의 줄 목록."""
+    key = (id(yard), lot)
+    if key not in _STACKS:
+        _STACKS[key] = sorted({yard.slot[sl]["stack"] for sl in yard.order if yard.slot[sl]["lot"] == lot})
+    return _STACKS[key]
+
+
 def baseline(req: dict, yard, plan_rows):
     """무대응을 간이 모형으로 돌린 (summary, detail). req 의 단계와 상관없이 NONE 으로 돌린다
     (무대응이 아닌 단계는 막힐 칸에 새 차를 세우지 않아 결과가 다르다). main.run 과 같은 캐시를 쓰므로 고치지 않는다."""
@@ -193,6 +216,50 @@ def trapped(slot: str, when: float | None, tr) -> bool:
     return any(slot in sl and a - TRAP_MARGIN_S <= when < b + TRAP_MARGIN_S for sl, a, b in tr)
 
 
+# 배 단위 갇힘 (B1_PLANNER.md, 재원). 참이면 이미 서 있는 차는 차마다의 실을 차례 어림 대신, 그 배의 선적 기간
+# (기준 시각 또는 선적 시작 ~ 무대응에서 다 실린 시각)이 막힘과 겹치면 갇힌다고 보고, 다음 배 차부터, 같은 배에서는
+# 꺼내는 데 덜 옮기는 줄부터 옮긴다. 고르게 나눈 어림이 B1 의 앞 차례 S1 을 폐쇄 전에 실린다고 보지만 Core 에서는
+# 대부분 갇히기 때문이다. 다만 간이 모형도 그 차를 폐쇄 전에 싣는다고 보아 이 목록을 더 나쁘게 평가하므로
+# (yard_1000 B1 끝까지 MEDIUM 못 싣는 차 46 -> 221), 모형이 Core 와 맞을 때까지 끈다.
+# yardsim 으로 견줄 때는 환경 변수 PLANNER_SHIP_TRAP=1 로 켠다.
+SHIP_TRAP = os.environ.get("PLANNER_SHIP_TRAP") == "1"
+
+
+def ship_spans(req: dict, detail: dict) -> dict[str, tuple[float, float]]:
+    """배마다 (선적이 남은 기간의 시작, 무대응에서 다 실린 시각). 다 못 실으면 선적 마감."""
+    base = req.get("base_s", 0)
+    out = {}
+    for k, (a, b) in ship_windows(req).items():
+        done = detail.get("done_s", {}).get(k, b)
+        out[k] = (max(a, base), b if done > FOREVER_LIKE else done)
+    return out
+
+
+def ship_trapped(slot: str, ship: str | None, spans: dict, tr) -> bool:
+    """slot 에 선 ship 의 차가, 그 배를 싣는 기간 가운데 막힌 칸에 있게 되는가."""
+    if ship not in spans:
+        return False
+    lo, hi = spans[ship]
+    return any(slot in sl and lo < b + TRAP_MARGIN_S and a - TRAP_MARGIN_S <= hi for sl, a, b in tr)
+
+
+def dig_order(targets: list[str], yard, occ: dict, ship: dict[str, str | None], dep: dict[str, float],
+              est: dict[str, float]) -> list[str]:
+    """옮길 칸 차례: 먼저 떠나는 배의 차부터, 같은 배에서는 그 배의 차 한 대를 꺼내는 데 옮길 차(바깥 차 포함)가
+    적은 줄부터. 한 줄의 같은 배 차는 같이 꺼낸다. 폐쇄 전에 다 못 옮기면 꼬리가 잘리므로 싼 것을 앞에 둔다."""
+    groups: dict[tuple, list[str]] = {}
+    for sl in targets:
+        groups.setdefault((yard.slot[sl]["stack"], ship[sl]), []).append(sl)
+    cost = {}
+    for sls in groups.values():
+        deepest = max(sls, key=lambda s: len(yard.nearer(s)))
+        n_out = 1 + sum(1 for n in yard.nearer(deepest) if n in occ)
+        for sl in sls:
+            cost[sl] = n_out / len(sls)
+    return sorted(targets, key=lambda sl: (dep.get(ship[sl], FOREVER_LIKE), cost[sl], yard.slot[sl]["stack"],
+                                           est.get(occ[sl], 0.0)))
+
+
 class _Plan:
     """기준 시각의 칸 상태를 복사해 두고, 옮길 때마다 고친다. req 와 yard 는 고치지 않는다."""
 
@@ -207,10 +274,14 @@ class _Plan:
         self.reserved = {s["slot"] for s in y.get("slots", []) if s.get("state") == "reserved"}
         self.pending: set[str] = set()          # 아직 비울 차가 선 칸
         self.moves: list[dict] = []
-        self._skip: dict[int, int] = {}         # 칸 줄(_by_reach 목록) -> 그 앞은 찼거나 막힌 칸뿐인 자리
         self.by_lot: dict[str, list[str]] = {}
         for sl in yard.order:
             self.by_lot.setdefault(yard.slot[sl]["lot"], []).append(sl)
+        # 줄은 안쪽부터 차므로 세울 수 있는 칸은 줄마다 많아야 하나(안쪽부터 처음 빈 칸)다. 그 칸만 칸 차례대로 들고 있다가
+        # 칸이 차거나 빌 때 그 줄만 고친다. 전에는 받을 칸을 찾을 때마다 주차장의 칸을 처음부터 훑었다(대응안 생성 시간의 절반)
+        self._front: dict[tuple, str | None] = {}           # 줄 -> 다음에 세울 칸. 다 찼으면 None
+        self._cands: dict[int, list[tuple[int, str]]] = {}  # 칸 차례 목록(_by_reach) -> [(차례, 칸)] 막히지 않은 줄의 다음 칸
+        self._cand_lot: dict[int, tuple[str, dict]] = {}    # 칸 차례 목록 -> (주차장, 칸 -> 차례)
 
     def parked(self, slot: str) -> bool:
         vin = self.occ.get(slot)
@@ -225,6 +296,59 @@ class _Plan:
             return False                        # 비울 차가 남은 줄에 넣으면 다시 막는다
         return all(d in self.occ for d in y.deeper(slot))
 
+    def _frontier(self, stack) -> str | None:
+        """줄에서 다음에 세울 칸: 안쪽부터 처음 빈 칸. 그보다 안쪽은 모두 찼다(fillable 의 마지막 조건)."""
+        return next((sl for sl in self.yard.stacks[stack] if sl not in self.occ), None)
+
+    def _candidates(self, lot: str, reach: list[str]) -> list[tuple[int, str]]:
+        """주차장 lot 에서 세울 수 있을지 모르는 칸(줄마다 다음 칸, 막힌 칸 빼고)을 reach 차례로."""
+        key = id(reach)
+        if key not in self._cands:
+            pos = _reach_pos(reach)
+            out = []
+            for st in _lot_stacks(self.yard, lot):
+                if st not in self._front:
+                    self._front[st] = self._frontier(st)
+                f = self._front[st]
+                if f is not None and f not in self.closed:
+                    out.append((pos[f], f))
+            out.sort()
+            self._cands[key] = out
+            self._cand_lot[key] = (lot, pos)
+        return self._cands[key]
+
+    def _put(self, slot: str, vin) -> None:
+        """slot 에 vin 을 세운다(vin 이 None 이면 비운다). 그 줄의 다음 칸이 바뀌면 들고 있는 목록도 고친다."""
+        st = self.yard.slot[slot]["stack"]
+        known = st in self._front
+        old = self._front.get(st)
+        if vin is None:
+            self.occ.pop(slot, None)
+        else:
+            self.occ[slot] = vin
+        if not known:
+            return                              # 아직 아무 목록에도 들지 않은 줄
+        new = self._frontier(st)
+        self._front[st] = new
+        if new == old:
+            return
+        lot = self.yard.slot[slot]["lot"]
+        for key, (name, pos) in self._cand_lot.items():
+            if name != lot:
+                continue
+            c = self._cands[key]
+            if old is not None and old not in self.closed:
+                del c[bisect.bisect_left(c, (pos[old], old))]
+            if new is not None and new not in self.closed:
+                bisect.insort(c, (pos[new], new))
+
+    def relocate(self, slot: str, to: str) -> str:
+        """slot 의 차를 to 로 (occ 만 고친다). 옮긴 차의 vin"""
+        vin = self.occ[slot]
+        self._put(slot, None)
+        self._put(to, vin)
+        return vin
+
     def region_rank(self, vin: str | None) -> int:
         return RANK.get(self.vehicle.get(vin, {}).get("region"), NOT_TARGET)
 
@@ -236,21 +360,15 @@ class _Plan:
         """받을 칸. 새로 막는 차가 가장 적은 칸을, 같으면 배에 싣는 일 시간이 짧은(출구에 가까운) 칸을 고른다.
         칸을 일 시간 차례로 미리 줄 세워 두므로, 새로 막는 차가 없는 첫 칸이 답이다."""
         best, best_cost = None, None
+        y = self.yard
         for name in ([lot] if lot else sorted(self.by_lot)):
-            reach = _by_reach(self.yard, name, ship)
-            k = self._skip.get(id(reach), 0)
-            while k < len(reach) and (reach[k] in self.occ or reach[k] in self.closed):
-                k += 1                          # 찼거나 막힌 칸은 다시 보지 않는다 (칸이 비면 free 가 지운다)
-            self._skip[id(reach)] = k
-            for i in range(k, len(reach)):
-                sl = reach[i]
-                if sl == avoid or not self.fillable(sl):
-                    continue
+            reach = _by_reach(y, name, ship)
+            for _, sl in self._candidates(name, reach):     # 줄마다 다음 칸만, 칸 차례대로 (fillable 과 같은 칸)
+                if sl == avoid or any(p in self.pending for p in y.stacks[y.slot[sl]["stack"]]):
+                    continue                    # 비울 차가 남은 줄에 넣으면 다시 막는다
                 cost = self.blocks(sl, rank)
                 if cost == 0:
-                    if best_cost is None or best_cost > 0 or lot:
-                        return sl
-                    break
+                    return sl
                 if best_cost is None or cost < best_cost:
                     best, best_cost = sl, cost
         return best
@@ -267,11 +385,8 @@ class _Plan:
             to = self.destination(self.yard.slot[n]["lot"], n, self.region_rank(self.occ[n]), ship_of(v, ship_default))
             if to is None:
                 return False
-            vin = self.occ.pop(n)
-            if n not in self.closed:
-                self._skip.clear()              # 빈 칸이 앞쪽에 다시 생겼을 수 있다
+            vin = self.relocate(n, to)
             self.pending.discard(n)
-            self.occ[to] = vin
             self.moves.append(dict(vin=vin, from_slot=n, to_slot=to, order=len(self.moves) + 1))
         return True
 
@@ -342,29 +457,38 @@ def assign_arrivals(req: dict, yard, plan_rows, state: _Plan, tr, est, ships: se
 
 
 def score_key(summary: dict, n_moves: int) -> tuple:
-    """작을수록 좋다: (늦는 배, 못 싣는 차, 선적 시간, 옮긴 대수). 못 싣는 차를 선적 시간보다 먼저 본다.
-    덜 실으면 선적이 빨리 끝나므로, 안 보면 끝까지 폐쇄에서 무대응이 이긴다 (recommend.py 와 같은 차례)."""
+    """작을수록 좋다: (늦는 배, 못 싣는 차, 선적 시간, 시간이 모자라 못 옮길 줄, 옮긴 대수). 못 싣는 차를 선적 시간보다 먼저 본다.
+    덜 실으면 선적이 빨리 끝나므로, 안 보면 끝까지 폐쇄에서 무대응이 이긴다 (recommend.py 와 같은 차례).
+    못 옮길 줄은 그 차가 갇히면 이미 못 싣는 차로 들어가므로, 같을 때 헛 줄이 적은 안을 고르는 데만 쓴다."""
     late = sum(1 for x in summary.get("ships", []) if not x.get("on_time"))
-    return late, summary.get("not_loaded") or 0, summary["load_time_s"], n_moves
+    return late, summary.get("not_loaded") or 0, summary["load_time_s"], summary.get("late_moves") or 0, n_moves
 
 
 def _score(req: dict, plan_rows, yard, moves, assignments, default_park) -> tuple:
-    """main.run 과 같이 로봇 배분을 넣어 평가한다. (score_key, blocked, 사용 불가 전에 못 옮긴 수)"""
+    """main.run 과 같이 로봇 배분을 넣어 평가한다.
+    (score_key, blocked, 사용 불가 전에 못 옮긴 수, (summary, robots)). 마지막 것은 main.run 이 다시 평가하지 않게 넘긴다"""
     rb = robots(req, yard, moves, default_park)
     s, d = simple_model.evaluate(copy.deepcopy(req), plan_rows, moves, assignments, yard=yard, robots_plan=rb)
-    return score_key(s, len(moves)), s["blocked"], d.get("late_moves", 0)
+    return score_key(s, len(moves)), s["blocked"], d.get("late_moves", 0), (s, rb)
 
 
 MAX_TRIM = 3                                    # 사용 불가 전에 못 옮기는 꼬리를 잘라 다시 볼 횟수
 
 
 def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
+    moves, assignments, _ = propose_scored(req, yard)
+    return moves, assignments
+
+
+def propose_scored(req: dict, yard) -> tuple[list[dict], list[dict], tuple | None]:
+    """propose 와 같고, 고른 안을 평가한 (summary, robots) 를 같이 낸다. 평가하지 않았으면 None.
+    main.run 은 이 값을 그대로 써서 같은 안을 간이 모형으로 한 번 더 돌리지 않는다 (LARGE 에서 평가 5번 → 4번)."""
     level = req.get("level")
     if level == "NONE":
-        return [], []
+        return [], [], None
     closed = closed_slots(req, yard)
     if not closed:
-        return [], []                           # AMR_FAULT, DELIVERY_DELAY 는 아직 옮기지 않는다
+        return [], [], None                     # AMR_FAULT, DELIVERY_DELAY 는 아직 옮기지 않는다
     locked = closed_now(req, yard)              # 이미 막혀 꺼낼 수 없는 칸
     tr = traps(req, yard)
     plan_rows = get_plan(req)
@@ -375,13 +499,20 @@ def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
 
     probe = _Plan(req, yard, closed)
 
+    spans = ship_spans(req, none_detail) if SHIP_TRAP else {}
+
     def is_target(sl):
         v = probe.vehicle.get(probe.occ[sl], {})
+        caught = (ship_trapped(sl, ship_of(v, nxt), spans, tr) if SHIP_TRAP
+                  else trapped(sl, est.get(v.get("vin")), tr))
         return (sl not in locked and probe.parked(sl) and probe.region_rank(probe.occ[sl]) != NOT_TARGET
-                and (ships is None or ship_of(v, nxt) in ships) and trapped(sl, est.get(v.get("vin")), tr))
+                and (ships is None or ship_of(v, nxt) in ships) and caught)
 
     targets = sorted((sl for sl in probe.occ if sl in closed and is_target(sl)),
                      key=lambda sl: est.get(probe.occ[sl], 0.0))
+    if SHIP_TRAP:
+        ship_at = {sl: ship_of(probe.vehicle.get(probe.occ[sl], {}), nxt) for sl in targets}
+        targets = dig_order(targets, yard, probe.occ, ship_at, {k: b for k, (_, b) in ship_windows(req).items()}, est)
 
     built: dict[tuple, tuple] = {}
 
@@ -404,7 +535,7 @@ def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
                 if vin and trapped(sl, est.get(vin), tr):
                     to = state.destination(None, sl, state.region_rank(vin), ship_of(v, nxt))
                     if to:
-                        state.occ[to] = state.occ.pop(sl)
+                        state.relocate(sl, to)
                         assignments.append(dict(vin=vin, slot=to))
         assignments += assign_arrivals(req, yard, plan_rows, state, tr, est, ships, nxt)
         return state, state.moves, assignments
@@ -421,7 +552,8 @@ def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
     default_park = none_detail["reserve"]
     # 견줄 기준은 무대응이 아니라 이 단계에서 옮기지 않는 안이다. 무대응이 아닌 단계는 옮기는 차가 없어도
     # 막힐 칸에 새 차를 세우지 않아(간이 모형, api.md) 결과가 무대응과 다르고, 빈 목록을 내면 그 결과가 된다
-    best = (_score(req, plan_rows, yard, [], [], default_park)[0], [], [])
+    key, _, _, scored = _score(req, plan_rows, yard, [], [], default_park)
+    best = (key, [], [], scored)
     seen = set()
     for slots in tries:
         if tuple(slots) in seen:
@@ -431,13 +563,15 @@ def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
         if not mv and not asg:
             continue
         for _ in range(MAX_TRIM):
-            key, blocked, late_moves = _score(req, plan_rows, yard, mv, asg, default_park)
+            key, blocked, late_moves, scored = _score(req, plan_rows, yard, mv, asg, default_park)
             # 사용 불가가 시작되기 전에 다 못 옮기는 차만 걸렸으면 뒤에서부터 그만큼 잘라 다시 본다.
             # 전용 조는 order 차례로 옮기므로 못 옮기는 것은 목록의 꼬리다
             if blocked and blocked == late_moves and len(mv) > late_moves:
                 mv = mv[:len(mv) - late_moves]
                 continue
             break
-        if blocked == 0 and key < best[0]:
-            best = (key, mv, asg)
-    return best[1], best[2]
+        # 시간이 모자라 못 옮긴 줄(late_moves)은 막힘으로 치지 않는다. 그 줄의 차가 갇히면 not_loaded 로 점수에 들어간다.
+        # 길이 막히거나 받을 수 없는 칸처럼 규칙을 어긴 줄이 있는 안만 버린다 (연창 12-23: 순서를 바꾸면 그 줄은 꼬리의 S2)
+        if blocked - late_moves == 0 and key < best[0]:
+            best = (key, mv, asg, scored)
+    return best[1], best[2], best[3]

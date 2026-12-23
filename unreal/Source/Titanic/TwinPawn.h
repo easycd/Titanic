@@ -15,7 +15,7 @@ enum class ETwinPlace : uint8
 };
 
 // 공장 안팎을 날아다니며 둘러보는 카메라.
-// WASD 이동, 마우스 버튼을 누른 채 끌면 시점, 휠과 [ ] 로 카메라 속도, 1~4 로 장소 이동, G 디지털 보기, P 일시정지, - = 배속,
+// WASD 이동, Space 상승, C 하강, Shift 를 누르는 동안 세 배로, 마우스 버튼을 누른 채 끌면 시점, 휠과 [ ] 로 카메라 속도, 1~4 로 장소 이동, G 디지털 보기, P 일시정지, - = 배속,
 // Tab 패널 숨기기, M 2D 지도. AMR 을 누르면 그 AMR 의 카드, Esc 로 닫는다.
 // VIN 이 있는 차를 누르면 그 차 뒤에 붙어 따라간다. 끌어서 둘러보고 휠로 거리를 바꾼다. 다른 곳을 누르면 풀린다.
 UCLASS()
@@ -28,6 +28,7 @@ public:
 
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void MoveUp_World(float Val) override;         // 엔진 기본 키: Space·E 상승, C·Q·왼쪽 Ctrl 하강
 
 	// 따라가는 차. 없으면 IsFollowing 이 false
 	bool IsFollowing() const { return bFollowing; }
@@ -50,7 +51,7 @@ public:
 	void LookAtGround(double X, double Y, double Z, double Distance = 60.0);
 	void LookFrom(double EyeX, double EyeY, double EyeZ, double X, double Y, double Z);
 
-	// 카메라가 나는 속도 (m/s). 2 에서 400 사이로 맞춘다.
+	// 카메라가 나는 속도 (m/s). 2 에서 400 사이로 맞춘다. Shift 로 빨라진 몫은 넣지 않은 값이다.
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	void SetCameraSpeed(float MetersPerSecond);
 
@@ -77,7 +78,12 @@ private:
 	void ToggleMap();
 	void CloseAmrCard();
 	bool CanMove() const;                                  // 3D 가 보이는 화면인가. 아니면 휠과 속도 키를 쓰지 않는다
+	bool CanLift() const;                                  // 상승, 하강, Shift 를 받는가. 3D 가 보이고 글을 적는 중이 아닐 때
+	void ApplySpeed();
 	class STwinDashboard* Dashboard() const;
+
+	float BaseSpeed = 25.0f;                               // 휠과 [ ] 로 맞춘 속도 (m/s)
+	bool bBoost = false;                                   // Shift 를 누르고 있다
 
 	bool bFollowing = false;
 	int64 FollowSequence = 0;

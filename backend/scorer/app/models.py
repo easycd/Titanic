@@ -49,7 +49,7 @@ class Event(Loose):
     @model_validator(mode="after")
     def _required_by_type(self):
         need = {"ZONE_CLOSED": ("target",), "DELIVERY_DELAY": ("target", "count", "delay_s"),
-                "AMR_FAULT": ("targets",)}.get(self.type, ())
+                "AMR_FAULT": ("targets",), "SHIP_DELAY": ("target", "delay_s")}.get(self.type, ())
         for name in need:
             if getattr(self, name) in (None, []):
                 raise PydanticCustomError("missing", "{type} 에는 {field} 이 있어야 합니다", dict(type=self.type, field=name))
@@ -99,7 +99,7 @@ class YardState(Loose):
     next_seq: Optional[int] = None
     slots: list[SlotState] = Field(default_factory=list)
     vehicles: list[Vehicle] = Field(default_factory=list)
-    robots: dict[str, int] = Field(default_factory=lambda: {"B": 28, "C": 16})
+    robots: dict[str, int] = Field(default_factory=lambda: {"B": 40, "C": 16})   # Unreal 83fc301 에서 B 28 → 40
     layout: Optional[Layout] = None                             # api.md 확정 (2026-12-18)
     closed_slots: list[Union[ClosedRange, str]] = Field(default_factory=list)   # 범위 모양(확정). 예전 칸 이름 글자도 받는다
     ships: Optional[list[Ship]] = None                          # api.md 확정 (2026-12-18)
@@ -121,6 +121,7 @@ class ShipResult(BaseModel):
     planned_s: int
     expected_s: int
     on_time: bool
+    done_s: Optional[int] = None        # 제안. 대상 차를 모두 실은 시각. 못 싣는 차가 남거나 실을 차가 없으면 null
 
 
 class Summary(Loose):
@@ -136,6 +137,7 @@ class Summary(Loose):
     ships: Optional[list[ShipResult]] = None
     amr_work_s: Optional[int] = None
     amr_distance_m: Optional[int] = None
+    late_moves: Optional[int] = None                            # blocked 가운데 사용 불가 전에 시간이 모자라 못 옮긴 재배치 줄 (제안, M4 summary 에만)
     not_loaded: Optional[int] = None                            # 끝까지 막힌 칸에 갇혀 못 싣는 차 (제안, 12-21 재원 동의: M4 summary 에만)
 
 

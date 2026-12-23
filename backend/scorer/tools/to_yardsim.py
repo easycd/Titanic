@@ -135,7 +135,17 @@ def export_level(req: dict, result: dict, out: Path, yard: M.Yard, plan) -> dict
                     events=req.get("events", []))
     (out / "scenario.json").write_text(json.dumps(scenario, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "expected.json").write_text(json.dumps(result.get("summary"), ensure_ascii=False, indent=1), encoding="utf-8")
+    (out / "expected_next.json").write_text(json.dumps(measured_summary(req, result, yard, plan), ensure_ascii=False, indent=1),
+                                            encoding="utf-8")
     return scenario
+
+
+def measured_summary(req: dict, result: dict, yard: M.Yard, plan) -> dict:
+    """같은 대응안을 잰 배(다음에 떠나는 배)만으로 다시 센 요약. yardsim·Unreal 실제값은 그 배가 다 실릴 때까지만 잰다.
+    expected.json(서버 응답, 두 배 모두)과 견주면 load_time_s, relocations, amr_distance_m 이 구간 차이로 크게 갈린다"""
+    summary, _ = M.evaluate(req, plan, result.get("moves", []), result.get("assignments", []), yard=yard,
+                            robots_plan=result.get("robots"), params=dict(measure_next_ship=True))
+    return summary
 
 
 def export(req: dict, out: Path, levels=LEVELS) -> dict[str, dict]:

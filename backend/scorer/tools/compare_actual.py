@@ -5,7 +5,13 @@
 
   python -m tools.compare_actual <결과 조회.json>          GET /api/orders/{id} 결과. actual.level 의 jobs[].summary 와 actual.summary
   python -m tools.compare_actual <yardsim 폴더>            to_yardsim 이 만든 폴더. 단계마다 <LEVEL>/expected.json 과
-                                                            <LEVEL>/actual.json(M6 본문, 또는 summary 만)이 있는 단계만 본다
+                                                            <LEVEL>/actual.json(M6 본문, 또는 summary 만)이 있는 단계만 본다.
+                                                            <LEVEL>/expected_next.json 이 있으면 그것을 예측으로 쓴다
+  --all-ships   폴더에서도 expected.json(서버 응답 그대로)과 견준다
+
+구간: 실제값(M6, yardsim)은 base_s 부터 잰 배(다음에 떠나는 배)가 다 실릴 때까지 잰다. 서버 응답(M4, M5)의 요약은 모든 배를 센다.
+그래서 load_time_s, relocations, amr_distance_m 은 같은 대응안을 잰 배만으로 다시 센 expected_next.json(to_yardsim 이 씀)과 견준다.
+결과 조회(GET /api/orders/{id})에는 그런 예측이 없어서 서버 응답과 견주고, 구간이 다르다고 표 위에 적는다.
   --csv <파일>  표를 CSV 로도 남긴다
 
 차이는 실제 - 예측, 비율(실제 대비)은 차이 / 실제. 한쪽이 null 이거나 없으면 '-'.
@@ -60,10 +66,12 @@ def from_order(doc: dict) -> list[dict]:
     return rows(act["level"], job["summary"], _summary(act))
 
 
-def from_folder(root: Path) -> list[dict]:
+def from_folder(root: Path, all_ships: bool = False) -> list[dict]:
     out = []
     for lv in LEVELS:
         e, a = root / lv / "expected.json", root / lv / "actual.json"
+        if not all_ships and (root / lv / "expected_next.json").exists():
+            e = root / lv / "expected_next.json"
         if e.exists() and a.exists():
             out += rows(lv, json.loads(e.read_text(encoding="utf-8")), _summary(json.loads(a.read_text(encoding="utf-8"))))
     if not out:
@@ -71,8 +79,16 @@ def from_folder(root: Path) -> list[dict]:
     return out
 
 
-def load(path: Path) -> list[dict]:
-    return from_folder(path) if path.is_dir() else from_order(json.loads(path.read_text(encoding="utf-8")))
+def load(path: Path, all_ships: bool = False) -> list[dict]:
+    return from_folder(path, all_ships) if path.is_dir() else from_order(json.loads(path.read_text(encoding="utf-8")))
+
+
+def window_note(path: Path, all_ships: bool = False) -> str | None:
+    """예측과 실제의 구간이 다르면 표 위에 적을 말"""
+    if path.is_dir() and not all_ships and any((path / lv / "expected_next.json").exists() for lv in LEVELS):
+        return None
+    return ("예측은 모든 배, 실제는 잰 배까지라 load_time_s, relocations, amr_distance_m 은 구간이 달라요. "
+            "배는 ships 의 expected_s 끼리 보세요")
 
 
 def _num(v, sign=False) -> str:
@@ -102,12 +118,16 @@ def _main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("src", type=Path)
     ap.add_argument("--csv", type=Path)
+    ap.add_argument("--all-ships", action="store_true")
     a = ap.parse_args(argv)
     try:
-        rs = load(a.src)
+        rs = load(a.src, a.all_ships)
     except ValueError as e:
         print(e, file=sys.stderr)
         return 1
+    note = window_note(a.src, a.all_ships)
+    if note:
+        print(note + "\n")
     print(table(rs))
     if a.csv:
         with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:

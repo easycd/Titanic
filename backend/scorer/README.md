@@ -105,8 +105,8 @@ Unreal 이 시연 데이터로 10:00 까지 돌린 뒤 서버에 보낸 요청(M
 | --- | --- |
 | 공장 여섯 곳의 차종, 간격, VIN 앞 여덟 자리 | `unreal/Tools/layout/yard.py`의 `FACTORIES`, `plant.py`의 `TAKT / RATE`(EV 60초). `check_demo.py`가 같은지 본다 |
 | 칸 12,150개와 들어가는 쪽, 기본 채움 차례 | Unreal 계산 코어(`FYardFlow::AccessCsv`)로 뽑음 |
-| 로봇 B 28조, C 16조, AMR 이름 `AMR-B01`~ | `docs/simulation.md`, `FYardFlow::PairName` |
-| 배 두 척, 선적·출항 시각, 한 척 1,452대 | `unreal/Content/Data/sim/sailing_plan.csv` |
+| 로봇 B 40조, C 16조(모두 56조), AMR 이름 `AMR-B01`~ | `docs/simulation.md`, `FYardFlow::PairName`. Unreal 83fc301(2026-12-18)에서 B 28 → 40 |
+| 배 두 척, 선적·출항 시각, 한 척 10,800대 | `unreal/Content/Data/sim/sailing_plan.csv` |
 | 시작 상태 2,000대 | 5차 회의(2026-12-17) "야드에 하루치 차량이 쌓여 있음 (2,000대)" |
 | 지역 비중 미국 0.5, 유럽 0.3, 중동 0.2, 같은 지역이 2~9대씩 이어 나옴, 미국은 `S1` 나머지는 `S2` | **가정.** `unreal/Tools/sim/make_plan.py`와 같은 값 |
 | `plan_off_s`가 공장마다 정확히 간격대로 | **가정.** 실제로는 택트를 바꾸거나 출구에서 기다리면 달라진다 |
@@ -118,10 +118,10 @@ Unreal 이 시연 데이터로 10:00 까지 돌린 뒤 서버에 보낸 요청(M
 - 계획서는 16시간 분량. 시연 이벤트 시각은 첫날 안으로 당긴다
 - 시작할 때의 야적장 상태(`initial_yard.json`)를 Unreal 이 읽는다
 - AMR 고장 기간 예시는 3시간
+- 배 용량은 운항 계획의 `capacity`로 한 척 10,800대. 시작 상태와 계획서를 합친 `S1` 2,289대, `S2` 2,378대가 모두 들어간다
 
 ## 정해지지 않은 것
 
-- 배 용량. 시작 상태 2,000대와 계획서 2,667대를 합치면 `S1`로 잡힌 차가 2,289대, `S2`가 2,378대로 한 척(1,452대)의 1.6배다. 시작 상태 대수를 줄일지, 넘치는 차는 다음 항차로 보고 "선적 대상"을 배마다 용량까지로 정할지(PR #4 6.4 검토에 제안함) 재원과 정한다
 - 시연 이벤트 시각 (재원)
 - Unreal 이 읽는 생산계획서(`unreal/Content/Data/sim/production_plan.csv`)를 이 계획서로 바꿀지. 요청의 `yard.plan_ref`가 파일 이름으로 계획서를 가리키므로 Unreal 과 계산 서버가 같은 파일을 가져야 한다 (재원)
 - "생산계획서 6장"(5차, 6차 회의)을 공장 여섯 곳으로 읽었다. Unreal 은 여섯 곳을 한 파일로 읽는다
