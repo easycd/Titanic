@@ -34,6 +34,8 @@ struct FDashPainter
 	static FVector2f Measure(const FString& Value, const FSlateFontInfo& Font);
 };
 
+// 화면은 바뀐 위젯만 다시 그린다 (Slate.EnableGlobalInvalidation, TwinHUD.cpp). 글자와 색은 값이 바뀌면 엔진이 알지만
+// 여기서 직접 그리는 그림은 알 수 없다. 그래서 스냅숏을 새로 읽을 때와 마우스·키보드를 쓸 때 모든 그림을 다시 그린다.
 class SDashCanvas : public SLeafWidget
 {
 public:
@@ -52,6 +54,9 @@ public:
 	virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Culling, FSlateWindowElementList& Out, int32 Layer,
 		const FWidgetStyle& Style, bool bParentEnabled) const override;
 	virtual FReply OnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
+
+	static void RepaintAll();                              // 떠 있는 그림을 모두 다시 그리게 한다
+	static void Beat(double RealTime);                     // 매 프레임 부른다. 입력이 있었거나 오래 안 그렸으면 RepaintAll
 
 private:
 	FVector2D Size = FVector2D::ZeroVector;

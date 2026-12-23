@@ -27,7 +27,7 @@ class TITANIC_API UTwinPart : public UStaticMeshComponent
 
 public:
 	static void SyncAll();                                 // 밀린 충돌체를 모두 제자리로
-	static void SyncSome();                                // 밀린 순서대로 일부만 (프레임마다 부른다)
+	static void SyncSome();                                // 밀린 순서대로 일부만 (프레임마다 부른다). Titanic.BodyEvery 가 0 이면 하지 않는다
 
 protected:
 	virtual void OnUpdateTransform(EUpdateTransformFlags UpdateTransformFlags, ETeleportType Teleport = ETeleportType::None) override;

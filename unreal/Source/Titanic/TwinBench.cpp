@@ -1,5 +1,5 @@
 // 최적화 전후를 같은 조건으로 재는 명령.
-//   Titanic.Bench <이름> [시점 이름의 일부] [quit]   시점마다 6초를 두고 10초를 잰다. 결과는 Saved/Bench/<이름>/
+//   Titanic.Bench <이름> [시점 이름의 일부, 여러 개는 + 로] [quit]   시점마다 6초를 두고 10초를 잰다. 결과는 Saved/Bench/<이름>/
 //   Titanic.Frames <이름> <장소> <시각> <배속> [장 수] [회전 도/초] [디지털] [quit]   시간을 1/30초로 고정하고 이어지는 화면을 그대로 남긴다. 결과는 Saved/Screenshots/Frames/<이름>/
 //   Titanic.AA <이름> [방식 이름의 일부 | @목록 파일] [quit]   안티에일리어싱 방식마다 멈춘 화면, 카메라를 돌리는 화면, 프레임 시간을 남긴다. 결과는 Saved/AA/<이름>/
 #include "Containers/Ticker.h"
@@ -127,10 +127,17 @@ struct FBench
 
 	FString Folder() const { return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Bench"), Label)); }
 
+	// 이름의 일부를 + 로 여러 개 적을 수 있다
+	bool Wanted(const FString& Name) const
+	{
+		TArray<FString> Parts;
+		Filter.ParseIntoArray(Parts, TEXT("+"));
+		return Parts.IsEmpty() ? !Name.StartsWith(TEXT("look_")) : Parts.ContainsByPredicate([&Name](const FString& Part) { return Name.Contains(Part); });
+	}
+
 	bool Next()
 	{
-		while (Index < UE_ARRAY_COUNT(Scenarios) && (Filter.IsEmpty() ? FString(Scenarios[Index].Name).StartsWith(TEXT("look_"))
-			: !FString(Scenarios[Index].Name).Contains(Filter)))
+		while (Index < UE_ARRAY_COUNT(Scenarios) && !Wanted(Scenarios[Index].Name))
 		{
 			++Index;
 		}
@@ -291,10 +298,10 @@ struct FSoak
 	TWeakObjectPtr<UWorld> World;
 	FString Name;
 	float Minutes = 20.0f, Total = 0.0f, Elapsed = 0.0f;
-	int32 Frames = 0;
+	int32 Frames = 0, Over50 = 0;                          // Over50: 50 ms 를 넘긴 프레임
 	double Game = 0.0, Gpu = 0.0, Evaluate = 0.0, Apply = 0.0, Longest = 0.0;
 	bool bQuit = false;
-	FString Table = TEXT("real_s,sim_s,scale,fps,longest_ms,game_ms,gpu_ms,evaluate_ms,apply_ms,physical_mb,virtual_mb,objects,vehicles,parked\n");
+	FString Table = TEXT("real_s,sim_s,scale,fps,longest_ms,game_ms,gpu_ms,evaluate_ms,apply_ms,physical_mb,virtual_mb,objects,vehicles,parked,over50\n");
 
 	bool Tick(float DeltaTime)
 	{
@@ -311,6 +318,7 @@ struct FSoak
 		Evaluate += Factory->GetEvaluateMs();
 		Apply += Factory->GetApplyMs();
 		Longest = FMath::Max(Longest, DeltaTime * 1000.0);
+		Over50 += DeltaTime > 0.05f ? 1 : 0;
 		if (Elapsed < 30.0f)
 		{
 			return true;
@@ -321,14 +329,14 @@ struct FSoak
 			Parked += Slot.Vehicle >= 0 ? 1 : 0;
 		}
 		const FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
-		const FString Row = FString::Printf(TEXT("%.0f,%.0f,%.0f,%.1f,%.0f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%d,%d"), Total, Factory->GetSimTime(), Factory->TimeScale, Frames / Elapsed, Longest,
+		const FString Row = FString::Printf(TEXT("%.0f,%.0f,%.0f,%.1f,%.0f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%d,%d,%d"), Total, Factory->GetSimTime(), Factory->TimeScale, Frames / Elapsed, Longest,
 			Game / Frames, Gpu / Frames, Evaluate / Frames, Apply / Frames, Memory.UsedPhysical / 1048576.0, Memory.UsedVirtual / 1048576.0,
-			GUObjectArray.GetObjectArrayNumMinusAvailable(), static_cast<int32>(Factory->GetVehicleLog().Vehicles().size()), Parked);
+			GUObjectArray.GetObjectArrayNumMinusAvailable(), static_cast<int32>(Factory->GetVehicleLog().Vehicles().size()), Parked, Over50);
 		Table += Row + TEXT("\n");
 		UE_LOG(LogTitanic, Display, TEXT("[오래] %s"), *Row);
 		FFileHelper::SaveStringToFile(Table, *FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Bench"), Name + TEXT(".csv")));
 		Elapsed = 0.0f;
-		Frames = 0;
+		Frames = Over50 = 0;
 		Game = Gpu = Evaluate = Apply = Longest = 0.0;
 		if (Total < Minutes * 60.0f)
 		{
