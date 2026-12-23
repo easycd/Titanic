@@ -80,9 +80,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> Moon;
 	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> Disc;                 // 해의 원반
+	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> DomeSkin;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> MoonSkin;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> DiscSkin;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> Ground;           // 바닥 빛 (후처리)
 	UPROPERTY(Transient)
@@ -106,6 +110,7 @@ private:
 	double Override = -1.0, Shown = -1.0e18, SunTime = -1.0e18, Longitude = 129.3680021, Latitude = 35.5469246, Bearing = 136.4056;
 	double Epoch = 0.0;                                    // D+0 0시 (2000년부터의 날수)
 	float SunPower = 8.0f, AmbientPower = 1.0f, Night = -1.0f, Lamps = -1.0f, NearWait = 0.0f, Boost = 0.0f;
-	FLinearColor FogColor = FLinearColor::Black;
+	FLinearColor FogColor = FLinearColor::Black, SunColor = FLinearColor::White;
+	FBox Hall = FBox(ForceInit);                           // 공장 안 (언리얼 좌표). 실내에서는 해질녘의 노출을 건드리지 않는다
 	bool bReady = false, bForce = false;
 };

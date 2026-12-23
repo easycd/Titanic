@@ -38,6 +38,10 @@ TAutoConsoleVariable<float> CVarLens(TEXT("Titanic.Sky.Lens"), 5.0f, TEXT("켜�
 TAutoConsoleVariable<float> CVarGlow(TEXT("Titanic.Sky.Glow"), 1.0f, TEXT("등 둘레에 번지는 빛의 세기. 0 이면 그리지 않는다"));
 TAutoConsoleVariable<float> CVarStars(TEXT("Titanic.Sky.Stars"), 1.0f, TEXT("별의 밝기"));
 TAutoConsoleVariable<float> CVarMoonSize(TEXT("Titanic.Sky.MoonSize"), 3.0f, TEXT("달의 지름 (도). 실제는 0.5도이고, 화면에서 무늬가 보이게 키웠다"));
+TAutoConsoleVariable<float> CVarMoonGlow(TEXT("Titanic.Sky.MoonGlow"), 0.6f, TEXT("달 표면의 밝기. 낮에도 같은 값이라 낮달은 하늘에 묻혀 흐리다"));
+TAutoConsoleVariable<float> CVarSunSize(TEXT("Titanic.Sky.SunSize"), 1.0f, TEXT("해의 지름 (도). 실제는 0.53도"));
+TAutoConsoleVariable<float> CVarSunGlow(TEXT("Titanic.Sky.SunGlow"), 400.0f, TEXT("해 원반의 밝기"));
+TAutoConsoleVariable<float> CVarDusk(TEXT("Titanic.Sky.Dusk"), 0.7f, TEXT("해가 낮을 때 노출을 낮추는 정도 (EV). 하늘이 하얗게 날아가지 않고 노을 색이 남는다"));
 TAutoConsoleVariable<int32> CVarLights(TEXT("Titanic.Sky.Lights"), 0, TEXT("카메라 가까이의 등에 켜는 실제 빛의 수 (그림자 없음). 기본 0. 비교용"));
 
 const double SkyRadius = 3.0e7;                            // 하늘 반지름 300 km. 디지털 보기는 30 km 너머를 지운다
@@ -48,6 +52,30 @@ float Smooth(double From, double To, double X)
 {
 	const double T = FMath::Clamp((X - From) / (To - From), 0.0, 1.0);
 	return static_cast<float>(T * T * (3.0 - 2.0 * T));
+}
+
+// 공기를 지나며 붉어지고 어두워진 정도. 높이 뜨면 흰색, 지평선에서는 주황색이다 (가장 두꺼운 곳은 눌러서 새까매지지 않게 한다)
+FLinearColor Through(double Altitude)
+{
+	const double High = FMath::Max(Altitude, -0.8);
+	double Air = 1.0 / (FMath::Sin(FMath::DegreesToRadians(High)) + 0.15 * FMath::Pow(High + 3.885, -1.253));       // 천정을 1로 본 공기의 두께
+	Air = Air / (1.0 + Air / 16.0) - 0.94;
+	return FLinearColor(FMath::Exp(-0.10 * Air), FMath::Exp(-0.18 * Air), FMath::Exp(-0.34 * Air));
+}
+
+// 먼 곳을 덮는 안개의 색. 해의 고도를 따라 낮의 푸른 회색 -> 금빛 -> 분홍 -> 짙은 파랑 -> 밤
+FLinearColor Haze(float High, const FLinearColor& Day, const FLinearColor& Dark)
+{
+	const TPair<float, FLinearColor> Keys[] = {{12.0f, Day}, {6.0f, {0.33f, 0.29f, 0.25f}}, {2.0f, {0.24f, 0.17f, 0.13f}}, {-1.0f, {0.12f, 0.085f, 0.085f}},
+		{-3.0f, {0.045f, 0.050f, 0.080f}}, {-6.0f, {0.010f, 0.014f, 0.026f}}, {-9.0f, Dark}};
+	for (int32 I = 0; I < UE_ARRAY_COUNT(Keys); ++I)
+	{
+		if (High >= Keys[I].Key)
+		{
+			return I == 0 ? Keys[0].Value : FMath::Lerp(Keys[I].Value, Keys[I - 1].Value, (High - Keys[I].Key) / (Keys[I - 1].Key - Keys[I].Key));
+		}
+	}
+	return Dark;
 }
 
 UStaticMesh* LoadMesh(const TCHAR* Name)
@@ -172,9 +200,16 @@ void UTwinSkySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		Latitude = Frame["lat0"].AsNum(Latitude);
 		Longitude = Frame["lon0"].AsNum(Longitude);
 		Bearing = Frame["az"].AsNum(Bearing);
+		const Twin::JValue &ColX = Layout["building"]["col_x"], &ColY = Layout["building"]["col_y"];
+		if (ColX.Size() > 1 && ColY.Size() > 1)
+		{
+			Hall += TwinData::ToPoint(ColX[static_cast<size_t>(0)].AsNum(), ColY[static_cast<size_t>(0)].AsNum(), -1.0);
+			Hall += TwinData::ToPoint(ColX[ColX.Size() - 1].AsNum(), ColY[ColY.Size() - 1].AsNum(), 14.0);
+		}
 	}
 
 	SunPower = Sun->GetLightComponent()->Intensity;
+	SunColor = Sun->GetLightComponent()->GetLightColor();
 	AmbientPower = Ambient ? Ambient->GetLightComponent()->Intensity : 1.0f;
 	FogColor = Fog ? Fog->GetComponent()->FogInscatteringLuminance : FLinearColor::Black;
 
@@ -213,9 +248,9 @@ void UTwinSkySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		MoonLight->SetActorLabel(TEXT("MoonLight"), false);
 	}
 #endif
-	const auto Body = [this, Root](const TCHAR* Name, UMaterialInstanceDynamic* Skin) -> UStaticMeshComponent*
+	const auto Body = [this, Root](const TCHAR* Name, const TCHAR* MeshName, UMaterialInstanceDynamic* Skin) -> UStaticMeshComponent*
 	{
-		UStaticMesh* Mesh = LoadMesh(Name);
+		UStaticMesh* Mesh = LoadMesh(MeshName);
 		if (!Mesh || !Skin)
 		{
 			return nullptr;
@@ -231,13 +266,20 @@ void UTwinSkySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	};
 	DomeSkin = LoadSkin(TEXT("M_TwinStars"), this);
 	MoonSkin = LoadSkin(TEXT("M_TwinMoon"), this);
-	Dome = Body(TEXT("sky__stars"), DomeSkin);
+	DiscSkin = LoadSkin(TEXT("M_TwinSun"), this);
+	Dome = Body(TEXT("Stars"), TEXT("sky__stars"), DomeSkin);
 	if (Dome)
 	{
 		Dome->bVisibleInRealTimeSkyCaptures = true;          // 하늘 재질이 하나도 없으면 엔진이 화면에 경고를 띄운다
 		Dome->MarkRenderStateDirty();
 	}
-	Moon = Body(TEXT("sky__moon"), MoonSkin);
+	Moon = Body(TEXT("Moon"), TEXT("sky__moon"), MoonSkin);
+	Disc = Body(TEXT("Sun"), TEXT("sky__moon"), DiscSkin);
+	if (Dome && Disc)
+	{
+		// 해의 원반은 따로 그린다. 빛의 방향은 그림자 때문에 띄엄띄엄 바꾸지만 원반은 매 프레임 매끄럽게 움직인다
+		CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent())->SetAtmosphereSunDiskColorScale(FLinearColor::Black);
+	}
 	PlaceLamps();
 
 	// 바닥 빛과 밤의 노출. 디지털 보기의 볼륨(순위 100)이 노출을 붙잡으면 그쪽이 이긴다
@@ -393,7 +435,7 @@ void UTwinSkySubsystem::Tick(float DeltaSeconds)
 	// 하늘은 카메라를 따라다닌다
 	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
 	const APlayerCameraManager* Camera = Player ? Player->PlayerCameraManager.Get() : nullptr;
-	if (Camera && Night > 0.0f)
+	if (Camera)
 	{
 		const FVector Eye = Camera->GetCameraLocation();
 		if (Dome)
@@ -403,6 +445,16 @@ void UTwinSkySubsystem::Tick(float DeltaSeconds)
 		if (Moon)
 		{
 			Moon->SetWorldLocation(Eye + Facing(Sky.Moon) * SkyRadius * 0.9);
+		}
+		if (Disc)
+		{
+			Disc->SetWorldLocation(Eye + Facing(Sky.Sun) * SkyRadius * 0.95);
+		}
+		if (Post)
+		{
+			const float High = static_cast<float>(Sky.Sun.Altitude());
+			Post->Settings.bOverride_AutoExposureBias = true;
+			Post->Settings.AutoExposureBias = Hall.IsValid && Hall.IsInsideOrOn(Eye) ? 0.0f : -CVarDusk.GetValueOnGameThread() * Smooth(10.0, 4.0, High) * Smooth(-5.0, -1.0, High);
 		}
 	}
 	NearLights(DeltaSeconds);
@@ -430,6 +482,7 @@ void UTwinSkySubsystem::Update(double Time)
 	}
 	// 지평선 아래로 내려간 해는 하늘만 물들인다. 노출이 따라 올라가는 것보다 노을이 빨리 어두워져서 조금 키운다
 	SunLight->SetIntensity(SunPower * FMath::Lerp(1.0f, CVarTwilight.GetValueOnGameThread(), Smooth(-1.0, -7.0, High)) * Smooth(-13.0, -9.0, High));
+	SunLight->SetLightColor(FMath::Lerp(SunColor, FLinearColor(0.42f, 0.62f, 1.0f), Smooth(-2.0, -6.5, High)));      // 해가 4~8도 내려간 때의 하늘은 짙은 파랑이다
 	const bool bSun = High > -13.0f;                           // 밤에는 꺼서 그림자 비용도 없앤다
 	if (SunLight->IsVisible() != bSun)
 	{
@@ -465,39 +518,52 @@ void UTwinSkySubsystem::Update(double Time)
 	}
 	if (Fog)
 	{
-		Fog->GetComponent()->SetFogInscatteringColor(FogColor * FMath::Lerp(1.0f, CVarFog.GetValueOnGameThread(), Smooth(12.0, 0.0, High)));
+		Fog->GetComponent()->SetFogInscatteringColor(Haze(High, FogColor, FogColor * CVarFog.GetValueOnGameThread()));
 	}
 
-	// 별과 달. 낮에는 그리지 않는다. 별 메시의 축은 적도 좌표라 하늘의 축에 맞춰 돌리면 제자리에 뜬다
-	const bool bStars = Night > 0.02f;
+	// 하늘 공(별), 달, 해. 낮에도 하늘은 이 공이 그린다. 별 메시의 축은 적도 좌표라 하늘의 축에 맞춰 돌리면 제자리에 뜬다
 	const FVector SunDir = Facing(Sky.Sun), MoonDir = Facing(Sky.Moon);
-	const float Diameter = FMath::Clamp(CVarMoonSize.GetValueOnGameThread(), 0.2f, 10.0f);
-	const float MoonOn = bStars && MoonHigh > -Diameter ? 1.0f : 0.0f;
+	const float MoonSize = FMath::Clamp(CVarMoonSize.GetValueOnGameThread(), 0.2f, 10.0f), SunSize = FMath::Clamp(CVarSunSize.GetValueOnGameThread(), 0.2f, 10.0f);
+	const float MoonOn = MoonHigh > -MoonSize ? 1.0f : 0.0f, SunOn = High > -SunSize ? 1.0f : 0.0f;
 	if (Dome)
 	{
-		Dome->SetHiddenInGame(!bStars);
-		if (bStars)
-		{
-			// 메시로 들여올 때 Y 가 뒤집힌다
-			Dome->SetWorldRotation(FMatrix(Facing(Sky.AxisX), -Facing(Sky.AxisY), Facing(Sky.AxisZ), FVector::ZeroVector).ToQuat());
-			Dome->SetWorldScale3D(FVector(SkyRadius / 100.0));
-			DomeSkin->SetScalarParameterValue(TEXT("Stars"), CVarStars.GetValueOnGameThread() * Smooth(-4.0, -12.0, High) * (1.0f - 0.35f * static_cast<float>(Sky.MoonLit) * MoonOn));
-			DomeSkin->SetVectorParameterValue(TEXT("MoonDir"), FLinearColor(FVector3f(MoonDir)));
-			DomeSkin->SetScalarParameterValue(TEXT("MoonEdge"), FMath::DegreesToRadians(Diameter * 0.5f) * MoonOn);
-			DomeSkin->SetScalarParameterValue(TEXT("Halo"), static_cast<float>(Sky.MoonLit) * Night * Smooth(-1.0, 6.0, MoonHigh) * MoonOn);
-		}
+		Dome->SetHiddenInGame(false);
+		// 메시로 들여올 때 Y 가 뒤집힌다
+		Dome->SetWorldRotation(FMatrix(Facing(Sky.AxisX), -Facing(Sky.AxisY), Facing(Sky.AxisZ), FVector::ZeroVector).ToQuat());
+		Dome->SetWorldScale3D(FVector(SkyRadius / 100.0));
+		DomeSkin->SetScalarParameterValue(TEXT("Stars"), CVarStars.GetValueOnGameThread() * Smooth(-4.0, -12.0, High) * (1.0f - 0.35f * static_cast<float>(Sky.MoonLit) * MoonOn));
+		DomeSkin->SetVectorParameterValue(TEXT("MoonDir"), FLinearColor(FVector3f(MoonDir)));
+		DomeSkin->SetScalarParameterValue(TEXT("MoonEdge"), Moon ? FMath::DegreesToRadians(MoonSize * 0.5f) * MoonOn : 0.0f);
+		DomeSkin->SetScalarParameterValue(TEXT("Halo"), static_cast<float>(Sky.MoonLit) * Night * Smooth(-1.0, 6.0, MoonHigh) * MoonOn);
+		DomeSkin->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(FVector3f(SunDir)));
+		DomeSkin->SetScalarParameterValue(TEXT("SunEdge"), Disc ? FMath::DegreesToRadians(SunSize * 0.5f) * SunOn : 0.0f);
 	}
 	if (Moon)
 	{
 		Moon->SetHiddenInGame(MoonOn == 0.0f);
 		if (MoonOn > 0.0f)
 		{
-			// 달의 앞면(메시의 +X)은 늘 이쪽을 보고, 북쪽은 하늘의 북극을 향한다
-			Moon->SetWorldRotation(FRotationMatrix::MakeFromXZ(-MoonDir, Facing(Sky.AxisZ)).ToQuat());
-			Moon->SetWorldScale3D(FVector(SkyRadius * 0.9 * FMath::Tan(FMath::DegreesToRadians(Diameter * 0.5)) / 100.0));
+			// 달의 앞면(메시의 +X)은 늘 이쪽을 보고, 북쪽은 하늘의 북극을 향한다. 그래서 뜰 때와 질 때 기울기가 다르다
+			const FMatrix Axes = FRotationMatrix::MakeFromXZ(-MoonDir, Facing(Sky.AxisZ));
+			Moon->SetWorldRotation(Axes.ToQuat());
+			Moon->SetWorldScale3D(FVector(SkyRadius * 0.9 * FMath::Tan(FMath::DegreesToRadians(MoonSize * 0.5)) / 100.0));
+			MoonSkin->SetVectorParameterValue(TEXT("AxisX"), FLinearColor(FVector3f(Axes.GetUnitAxis(EAxis::X))));
+			MoonSkin->SetVectorParameterValue(TEXT("AxisY"), FLinearColor(FVector3f(Axes.GetUnitAxis(EAxis::Y))));
+			MoonSkin->SetVectorParameterValue(TEXT("AxisZ"), FLinearColor(FVector3f(Axes.GetUnitAxis(EAxis::Z))));
 			MoonSkin->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(FVector3f(SunDir)));
-			MoonSkin->SetScalarParameterValue(TEXT("Glow"), FMath::Lerp(0.02f, 0.5f, Night));
-			MoonSkin->SetScalarParameterValue(TEXT("Low"), 1.0f - Smooth(0.0, 15.0, MoonHigh));      // 낮게 뜬 달은 붉다
+			MoonSkin->SetVectorParameterValue(TEXT("Tint"), Through(MoonHigh));
+			MoonSkin->SetScalarParameterValue(TEXT("Glow"), CVarMoonGlow.GetValueOnGameThread());
+		}
+	}
+	if (Disc)
+	{
+		Disc->SetHiddenInGame(SunOn == 0.0f);
+		if (SunOn > 0.0f)
+		{
+			Disc->SetWorldScale3D(FVector(SkyRadius * 0.95 * FMath::Tan(FMath::DegreesToRadians(SunSize * 0.5)) / 100.0));
+			DiscSkin->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(FVector3f(SunDir)));
+			DiscSkin->SetVectorParameterValue(TEXT("Tint"), Through(High));
+			DiscSkin->SetScalarParameterValue(TEXT("Glow"), CVarSunGlow.GetValueOnGameThread());
 		}
 	}
 

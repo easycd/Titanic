@@ -37,7 +37,7 @@
 
 namespace
 {
-const TCHAR* NightVersion = TEXT("// TwinNight 6");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
+const TCHAR* NightVersion = TEXT("// TwinNight 7");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
 
 // 별과 하늘. 메시 하나에 둥근 하늘과 별(작은 사각형)이 함께 있다. 색은 UV1 과 UV2 에, 별 안의 자리(-1~1)는 UV0 에 들어 있다.
 // 하늘빛은 엔진의 대기에서 읽으므로 별이 없는 곳은 원래 하늘과 같다.
@@ -51,20 +51,31 @@ float Air = smoothstep(0.01, 0.30, Dir.z);                 // 지평선 가까�
 float Away = length(Dir - MoonDir.xyz);
 float Ring = Halo * (0.030 * exp(-max(Away - MoonEdge, 0.0) / 0.045) + 0.010 * exp(-Away / 0.22));
 float Wash = 1.0 - 0.8 * Halo * exp(-Away / 0.16);         // 달 가까이의 별은 달빛에 묻힌다
-Mask = MoonEdge > 0.0 && Away < MoonEdge * 0.97 ? 0.0 : 1.0;    // 달이 있는 자리는 비운다
+Mask = (MoonEdge > 0.0 && Away < MoonEdge * 0.97) || (SunEdge > 0.0 && length(Dir - SunDir.xyz) < SunEdge * 0.97) ? 0.0 : 1.0;    // 달과 해가 있는 자리는 비운다
 #if PIXELSHADER
 clip(Mask - 0.5);                                          // 하늘 단계에서는 마스크를 다시 보지 않아 달을 덮는다. 여기서 직접 뚫는다
 #endif
 return Sky + (Tint * Soft + float3(0.86, 0.92, 1.0) * Milk * 0.0005) * (Air * Wash * Stars) + float3(0.70, 0.82, 1.0) * (Ring * Air);
 )HLSL");
 
-// 달. 무늬는 정점 색, 굴곡은 법선에서 온다. 해가 비추는 쪽만 밝아서 날짜에 맞는 모양이 저절로 나온다.
+// 달. 색과 굴곡은 경위도로 펼친 그림에서 읽는다. 해가 비추는 쪽만 밝아서 날짜에 맞는 모양이 저절로 나온다.
+// 밝기는 롬멜-젤리거 식이다: 보름달은 가장자리까지 고르게 밝고, 명암 경계에서만 크레이터가 도드라진다. 어두운 쪽은 하늘색 그대로라 낮달이 된다.
 const TCHAR* MoonCode = TEXT(R"HLSL(
-float3 Albedo = float3(C0.x, C0.y, C1.x);
-float Lit = saturate(dot(normalize(N), SunDir.xyz));
-Lit = pow(Lit, 0.65);                                      // 보름달은 가장자리까지 고르게 밝다
-float3 Air = lerp(float3(1, 1, 1), float3(1.0, 0.62, 0.34), Low);
-return Sky + Albedo * Air * ((Lit + 0.004) * Glow);
+float3 Out = normalize(N);
+float3 On = float3(dot(Out, AxisX.xyz), -dot(Out, AxisY.xyz), dot(Out, AxisZ.xyz));      // 달의 좌표: +X 앞면, +Y 동쪽, +Z 북쪽
+float2 At = float2(atan2(On.y, On.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(On.z, -1.0, 1.0)) / 3.14159265);
+float3 Albedo = Texture2DSampleBias(Color, ColorSampler, At, -0.7).rgb;
+float3 Bend = Texture2DSampleBias(Relief, ReliefSampler, At, -0.7).rgb * 2.0 - 1.0;
+Bend = normalize(AxisX.xyz * Bend.x - AxisY.xyz * Bend.y + AxisZ.xyz * Bend.z);
+float Lit = saturate(dot(Bend, SunDir.xyz)) * smoothstep(-0.06, 0.08, dot(Out, SunDir.xyz));
+Lit = 2.0 * Lit / (Lit + saturate(dot(Out, AxisX.xyz)) + 0.02);
+return Sky + Albedo * Tint.rgb * ((Lit + 0.003) * Glow);
+)HLSL");
+
+// 해. 가장자리로 갈수록 조금 어둡다
+const TCHAR* SunCode = TEXT(R"HLSL(
+float Edge = saturate(dot(normalize(N), -SunDir.xyz));
+return Sky + Tint.rgb * (Glow * (0.4 + 0.6 * sqrt(Edge)));
 )HLSL");
 
 // 바닥 빛. 위에서 본 빛 지도를 읽어 표면의 색, 방향, 높이에 맞춰 더한다. 차 지붕과 옆면도 등이 있는 쪽이 밝다.
@@ -248,33 +259,44 @@ bool FTwinBuilder::BuildNight()
 	};
 	int32 Failed = 0;
 
-	// 바닥 빛 지도. 다시 계산했을 수 있어서 늘 새로 들여온다
-	const FString MapFile = FPaths::Combine(SourceDir, TEXT("LightMap.png"));
-	if (UTexture2D* Old = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Materials/T_TwinLightMap.T_TwinLightMap"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	// 그림을 새로 들여온다. 다시 만들었을 수 있어서 늘 덮어쓴다
+	const auto Import = [&](const TCHAR* File, const TCHAR* Name, bool bColor, bool bMips) -> UTexture2D*
 	{
-		Old->GetPackage()->FullyLoad();                    // 파일에 걸린 채로 덮어쓰면 저장에 실패한다
-	}
-	UTextureFactory* Factory = NewObject<UTextureFactory>();
-	Factory->AddToRoot();
-	Factory->SuppressImportOverwriteDialog();
-	bool bCancelled = false;
-	UTexture2D* Map = Cast<UTexture2D>(Factory->ImportObject(UTexture2D::StaticClass(), CreatePackage(TEXT("/Game/Materials/T_TwinLightMap")),
-		TEXT("T_TwinLightMap"), RF_Public | RF_Standalone, MapFile, nullptr, bCancelled));
-	Factory->RemoveFromRoot();
-	if (!Map)
+		const FString Path = FString(TEXT("/Game/Materials/")) + Name, Source = FPaths::Combine(SourceDir, File);
+		if (UTexture2D* Old = LoadObject<UTexture2D>(nullptr, *(Path + TEXT(".") + Name), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		{
+			Old->GetPackage()->FullyLoad();                // 파일에 걸린 채로 덮어쓰면 저장에 실패한다
+		}
+		UTextureFactory* Factory = NewObject<UTextureFactory>();
+		Factory->AddToRoot();
+		Factory->SuppressImportOverwriteDialog();
+		bool bCancelled = false;
+		UTexture2D* Image = Cast<UTexture2D>(Factory->ImportObject(UTexture2D::StaticClass(), CreatePackage(*Path), Name, RF_Public | RF_Standalone, Source, nullptr, bCancelled));
+		Factory->RemoveFromRoot();
+		if (!Image)
+		{
+			UE_LOG(LogTitanic, Error, TEXT("그림을 들여오지 못했습니다: %s"), *Source);
+			return nullptr;
+		}
+		Image->SRGB = bColor;
+		Image->CompressionSettings = TC_BC7;
+		Image->MipGenSettings = bMips ? TMGS_FromTextureGroup : TMGS_NoMipmaps;
+		Image->NeverStream = true;
+		Image->VirtualTextureStreaming = false;
+		Image->AddressX = bMips ? TA_Wrap : TA_Clamp;      // 달은 경도로 한 바퀴 돈다
+		Image->AddressY = TA_Clamp;
+		Image->PostEditChange();
+		FAssetRegistryModule::AssetCreated(Image);
+		Keep(Image);
+		return Image;
+	};
+	UTexture2D* Map = Import(TEXT("LightMap.png"), TEXT("T_TwinLightMap"), false, false);
+	UTexture2D* MoonColor = Import(TEXT("MoonColor.png"), TEXT("T_TwinMoonColor"), true, true);
+	UTexture2D* MoonRelief = Import(TEXT("MoonNormal.png"), TEXT("T_TwinMoonNormal"), false, true);
+	if (!Map || !MoonColor || !MoonRelief)
 	{
-		UE_LOG(LogTitanic, Error, TEXT("바닥 빛 지도를 들여오지 못했습니다: %s"), *MapFile);
 		return false;
 	}
-	Map->SRGB = false;
-	Map->CompressionSettings = TC_BC7;
-	Map->MipGenSettings = TMGS_NoMipmaps;
-	Map->NeverStream = true;
-	Map->VirtualTextureStreaming = false;
-	Map->AddressX = Map->AddressY = TA_Clamp;
-	Map->PostEditChange();
-	FAssetRegistryModule::AssetCreated(Map);
-	Keep(Map);
 
 	const auto Finish = [&Keep](UMaterial* Mat, UMaterialExpression* Look)
 	{
@@ -296,6 +318,7 @@ bool FTwinBuilder::BuildNight()
 			{TEXT("UV"), Coord(Mat, 0)}, {TEXT("C0"), Coord(Mat, 1)}, {TEXT("C1"), Coord(Mat, 2)},
 			{TEXT("Sky"), Node<UMaterialExpressionSkyAtmosphereViewLuminance>(Mat)},
 			{TEXT("MoonDir"), Vector(Mat, TEXT("MoonDir"), FLinearColor(0.0f, 0.0f, 1.0f))}, {TEXT("MoonEdge"), Scalar(Mat, TEXT("MoonEdge"), 0.0f)},
+			{TEXT("SunDir"), Vector(Mat, TEXT("SunDir"), FLinearColor(1.0f, 0.0f, 0.0f))}, {TEXT("SunEdge"), Scalar(Mat, TEXT("SunEdge"), 0.0f)},
 			{TEXT("Halo"), Scalar(Mat, TEXT("Halo"), 0.0f)}, {TEXT("Stars"), Scalar(Mat, TEXT("Stars"), 1.0f)}});
 		FCustomOutput& Mask = Look->AdditionalOutputs.AddDefaulted_GetRef();
 		Mask.OutputName = TEXT("Mask");
@@ -308,11 +331,29 @@ bool FTwinBuilder::BuildNight()
 	{
 		Mat->SetShadingModel(MSM_Unlit);
 		Mat->bIsSky = true;
+		const auto Picture = [Mat](UTexture2D* Image, EMaterialSamplerType Type)
+		{
+			UMaterialExpressionTextureObject* Out = Node<UMaterialExpressionTextureObject>(Mat);
+			Out->Texture = Image;
+			Out->SamplerType = Type;
+			return Out;
+		};
 		Finish(Mat, Custom(Mat, MoonCode, {
-			{TEXT("N"), Node<UMaterialExpressionVertexNormalWS>(Mat)}, {TEXT("C0"), Coord(Mat, 1)}, {TEXT("C1"), Coord(Mat, 2)},
+			{TEXT("N"), Node<UMaterialExpressionVertexNormalWS>(Mat)},
+			{TEXT("Color"), Picture(MoonColor, SAMPLERTYPE_Color)}, {TEXT("Relief"), Picture(MoonRelief, SAMPLERTYPE_LinearColor)},
 			{TEXT("Sky"), Node<UMaterialExpressionSkyAtmosphereViewLuminance>(Mat)},
+			{TEXT("AxisX"), Vector(Mat, TEXT("AxisX"), FLinearColor(1.0f, 0.0f, 0.0f))}, {TEXT("AxisY"), Vector(Mat, TEXT("AxisY"), FLinearColor(0.0f, 1.0f, 0.0f))},
+			{TEXT("AxisZ"), Vector(Mat, TEXT("AxisZ"), FLinearColor(0.0f, 0.0f, 1.0f))}, {TEXT("SunDir"), Vector(Mat, TEXT("SunDir"), FLinearColor(1.0f, 0.0f, 0.0f))},
+			{TEXT("Tint"), Vector(Mat, TEXT("Tint"), FLinearColor::White)}, {TEXT("Glow"), Scalar(Mat, TEXT("Glow"), 0.5f)}}));
+	}
+	if (UMaterial* Mat = Begin(TEXT("M_TwinSun")))
+	{
+		Mat->SetShadingModel(MSM_Unlit);
+		Mat->bIsSky = true;
+		Finish(Mat, Custom(Mat, SunCode, {
+			{TEXT("N"), Node<UMaterialExpressionVertexNormalWS>(Mat)}, {TEXT("Sky"), Node<UMaterialExpressionSkyAtmosphereViewLuminance>(Mat)},
 			{TEXT("SunDir"), Vector(Mat, TEXT("SunDir"), FLinearColor(1.0f, 0.0f, 0.0f))},
-			{TEXT("Glow"), Scalar(Mat, TEXT("Glow"), 0.35f)}, {TEXT("Low"), Scalar(Mat, TEXT("Low"), 0.0f)}}));
+			{TEXT("Tint"), Vector(Mat, TEXT("Tint"), FLinearColor::White)}, {TEXT("Glow"), Scalar(Mat, TEXT("Glow"), 400.0f)}}));
 	}
 	if (UMaterial* Mat = Begin(TEXT("M_TwinLamp")))
 	{
