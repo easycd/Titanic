@@ -154,8 +154,8 @@
 | `Titanic.Dashboard amr AMR-B17`, `amr` | AMR 카드를 띄운다, 닫는다 |
 | `Titanic.Dashboard finish` | 끝까지 돌리지 않고 지금까지로 재서 결과 요약을 연다 (서버에 보내지 않는다) |
 | `Titanic.Dashboard summary`, `export` | 결과 요약을 다시 연다, 실제값 CSV 를 `unreal/Saved/Dashboard/result_<order_id>.csv` 에 쓴다 |
-| `Titanic.DashTest press 계산 요청`, `click X Y`, `drag X1 Y1 X2 Y2`, `wheel X Y 칸`, `key M`, `type 글자` | 점검용. 마우스와 키보드 없이 같은 입력을 보낸다 |
-| `Titanic.DashTest state`, `buttons`, `audit` | 점검용. 지금 상태, 가려진 단추, 잘리거나 겹친 글을 로그에 적는다 |
+| `Titanic.DashTest press 계산 요청`, `click X Y`, `drag X1 Y1 X2 Y2`, `wheel X Y 칸`, `key M`, `key C down`, `key C up`, `type 글자` | 점검용. 마우스와 키보드 없이 같은 입력을 보낸다 |
+| `Titanic.DashTest state`, `camera`, `buttons`, `audit` | 점검용. 지금 상태, 카메라 자리와 속도, 가려진 단추, 잘리거나 겹친 글을 로그에 적는다 |
 | `Titanic.Dashboard run @check.txt` | `unreal/Saved/Dashboard/check.txt` 의 명령을 한 줄씩 실행한다. `wait 초`, `shot 이름` 도 쓴다 |
 | `Titanic.Dashboard rerun`, `new` | 이벤트를 넣은 시각으로 돌아가 대응안 비교를 다시 연다, 처음부터 새로 재생한다 |
 | `Titanic.StartState Saved/Dashboard/order_request.json`, `off` | 시작 상태 파일을 정하고 처음부터 다시 시작한다 |
