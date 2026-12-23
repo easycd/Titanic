@@ -41,6 +41,7 @@
 """
 from __future__ import annotations
 
+import bisect
 import copy
 import os
 import sys
@@ -144,6 +145,26 @@ def _by_reach(yard, lot: str, ship: str | None) -> list[str]:
     return _REACH[key]
 
 
+_POS: dict = {}
+_STACKS: dict = {}
+
+
+def _reach_pos(reach: list[str]) -> dict[str, int]:
+    """_by_reach 목록의 칸 -> 차례. 목록이 요청마다 같으므로 한 번만 만든다."""
+    key = id(reach)
+    if key not in _POS:
+        _POS[key] = {sl: i for i, sl in enumerate(reach)}
+    return _POS[key]
+
+
+def _lot_stacks(yard, lot: str) -> list:
+    """주차장의 줄 목록."""
+    key = (id(yard), lot)
+    if key not in _STACKS:
+        _STACKS[key] = sorted({yard.slot[sl]["stack"] for sl in yard.order if yard.slot[sl]["lot"] == lot})
+    return _STACKS[key]
+
+
 def baseline(req: dict, yard, plan_rows):
     """무대응을 간이 모형으로 돌린 (summary, detail). req 의 단계와 상관없이 NONE 으로 돌린다
     (무대응이 아닌 단계는 막힐 칸에 새 차를 세우지 않아 결과가 다르다). main.run 과 같은 캐시를 쓰므로 고치지 않는다."""
@@ -209,10 +230,14 @@ class _Plan:
         self.reserved = {s["slot"] for s in y.get("slots", []) if s.get("state") == "reserved"}
         self.pending: set[str] = set()          # 아직 비울 차가 선 칸
         self.moves: list[dict] = []
-        self._skip: dict[int, int] = {}         # 칸 줄(_by_reach 목록) -> 그 앞은 찼거나 막힌 칸뿐인 자리
         self.by_lot: dict[str, list[str]] = {}
         for sl in yard.order:
             self.by_lot.setdefault(yard.slot[sl]["lot"], []).append(sl)
+        # 줄은 안쪽부터 차므로 세울 수 있는 칸은 줄마다 많아야 하나(안쪽부터 처음 빈 칸)다. 그 칸만 칸 차례대로 들고 있다가
+        # 칸이 차거나 빌 때 그 줄만 고친다. 전에는 받을 칸을 찾을 때마다 주차장의 칸을 처음부터 훑었다(대응안 생성 시간의 절반)
+        self._front: dict[tuple, str | None] = {}           # 줄 -> 다음에 세울 칸. 다 찼으면 None
+        self._cands: dict[int, list[tuple[int, str]]] = {}  # 칸 차례 목록(_by_reach) -> [(차례, 칸)] 막히지 않은 줄의 다음 칸
+        self._cand_lot: dict[int, tuple[str, dict]] = {}    # 칸 차례 목록 -> (주차장, 칸 -> 차례)
 
     def parked(self, slot: str) -> bool:
         vin = self.occ.get(slot)
@@ -227,6 +252,59 @@ class _Plan:
             return False                        # 비울 차가 남은 줄에 넣으면 다시 막는다
         return all(d in self.occ for d in y.deeper(slot))
 
+    def _frontier(self, stack) -> str | None:
+        """줄에서 다음에 세울 칸: 안쪽부터 처음 빈 칸. 그보다 안쪽은 모두 찼다(fillable 의 마지막 조건)."""
+        return next((sl for sl in self.yard.stacks[stack] if sl not in self.occ), None)
+
+    def _candidates(self, lot: str, reach: list[str]) -> list[tuple[int, str]]:
+        """주차장 lot 에서 세울 수 있을지 모르는 칸(줄마다 다음 칸, 막힌 칸 빼고)을 reach 차례로."""
+        key = id(reach)
+        if key not in self._cands:
+            pos = _reach_pos(reach)
+            out = []
+            for st in _lot_stacks(self.yard, lot):
+                if st not in self._front:
+                    self._front[st] = self._frontier(st)
+                f = self._front[st]
+                if f is not None and f not in self.closed:
+                    out.append((pos[f], f))
+            out.sort()
+            self._cands[key] = out
+            self._cand_lot[key] = (lot, pos)
+        return self._cands[key]
+
+    def _put(self, slot: str, vin) -> None:
+        """slot 에 vin 을 세운다(vin 이 None 이면 비운다). 그 줄의 다음 칸이 바뀌면 들고 있는 목록도 고친다."""
+        st = self.yard.slot[slot]["stack"]
+        known = st in self._front
+        old = self._front.get(st)
+        if vin is None:
+            self.occ.pop(slot, None)
+        else:
+            self.occ[slot] = vin
+        if not known:
+            return                              # 아직 아무 목록에도 들지 않은 줄
+        new = self._frontier(st)
+        self._front[st] = new
+        if new == old:
+            return
+        lot = self.yard.slot[slot]["lot"]
+        for key, (name, pos) in self._cand_lot.items():
+            if name != lot:
+                continue
+            c = self._cands[key]
+            if old is not None and old not in self.closed:
+                del c[bisect.bisect_left(c, (pos[old], old))]
+            if new is not None and new not in self.closed:
+                bisect.insort(c, (pos[new], new))
+
+    def relocate(self, slot: str, to: str) -> str:
+        """slot 의 차를 to 로 (occ 만 고친다). 옮긴 차의 vin"""
+        vin = self.occ[slot]
+        self._put(slot, None)
+        self._put(to, vin)
+        return vin
+
     def region_rank(self, vin: str | None) -> int:
         return RANK.get(self.vehicle.get(vin, {}).get("region"), NOT_TARGET)
 
@@ -238,21 +316,15 @@ class _Plan:
         """받을 칸. 새로 막는 차가 가장 적은 칸을, 같으면 배에 싣는 일 시간이 짧은(출구에 가까운) 칸을 고른다.
         칸을 일 시간 차례로 미리 줄 세워 두므로, 새로 막는 차가 없는 첫 칸이 답이다."""
         best, best_cost = None, None
+        y = self.yard
         for name in ([lot] if lot else sorted(self.by_lot)):
-            reach = _by_reach(self.yard, name, ship)
-            k = self._skip.get(id(reach), 0)
-            while k < len(reach) and (reach[k] in self.occ or reach[k] in self.closed):
-                k += 1                          # 찼거나 막힌 칸은 다시 보지 않는다 (칸이 비면 free 가 지운다)
-            self._skip[id(reach)] = k
-            for i in range(k, len(reach)):
-                sl = reach[i]
-                if sl == avoid or not self.fillable(sl):
-                    continue
+            reach = _by_reach(y, name, ship)
+            for _, sl in self._candidates(name, reach):     # 줄마다 다음 칸만, 칸 차례대로 (fillable 과 같은 칸)
+                if sl == avoid or any(p in self.pending for p in y.stacks[y.slot[sl]["stack"]]):
+                    continue                    # 비울 차가 남은 줄에 넣으면 다시 막는다
                 cost = self.blocks(sl, rank)
                 if cost == 0:
-                    if best_cost is None or best_cost > 0 or lot:
-                        return sl
-                    break
+                    return sl
                 if best_cost is None or cost < best_cost:
                     best, best_cost = sl, cost
         return best
@@ -269,11 +341,8 @@ class _Plan:
             to = self.destination(self.yard.slot[n]["lot"], n, self.region_rank(self.occ[n]), ship_of(v, ship_default))
             if to is None:
                 return False
-            vin = self.occ.pop(n)
-            if n not in self.closed:
-                self._skip.clear()              # 빈 칸이 앞쪽에 다시 생겼을 수 있다
+            vin = self.relocate(n, to)
             self.pending.discard(n)
-            self.occ[to] = vin
             self.moves.append(dict(vin=vin, from_slot=n, to_slot=to, order=len(self.moves) + 1))
         return True
 
@@ -414,7 +483,7 @@ def propose_scored(req: dict, yard) -> tuple[list[dict], list[dict], tuple | Non
                 if vin and trapped(sl, est.get(vin), tr):
                     to = state.destination(None, sl, state.region_rank(vin), ship_of(v, nxt))
                     if to:
-                        state.occ[to] = state.occ.pop(sl)
+                        state.relocate(sl, to)
                         assignments.append(dict(vin=vin, slot=to))
         assignments += assign_arrivals(req, yard, plan_rows, state, tr, est, ships, nxt)
         return state, state.moves, assignments
