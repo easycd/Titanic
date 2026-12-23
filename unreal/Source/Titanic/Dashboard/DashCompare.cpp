@@ -425,7 +425,7 @@ TSharedRef<SWidget> EventFields(const FOwner& Owner)
 		+ SVerticalBox::Slot().AutoHeight()[Label(LOCTEXT("Start", "시작"))]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
-			Choices<double>(Owner, {{TEXT("지금"), 0.0}, {TEXT("1시간 뒤"), 3600.0}, {TEXT("2시간 뒤"), 7200.0}, {TEXT("3시간 뒤"), 3.0 * 3600.0}, {TEXT("6시간 뒤"), 6.0 * 3600.0}},
+			Choices<double>(Owner, {{TEXT("지금"), 0.0}, {TEXT("1시간 뒤"), 3600.0}, {TEXT("2시간 뒤"), 7200.0}, {TEXT("3시간 뒤"), 3.0 * 3600.0}, {TEXT("6시간 뒤"), 6.0 * 3600.0}, {TEXT("12시간 뒤"), 12.0 * 3600.0}},
 				[](FDashEventInput& E) -> double& { return E.LeadS; })
 		]
 		// 기간 (출고 지연은 지연 시간이 기간이다)
