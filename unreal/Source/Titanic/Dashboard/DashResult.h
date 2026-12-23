@@ -33,6 +33,7 @@ struct FDashRun
 	bool bFinished = false;                                // 그 배에 실을 차를 다 실었다
 	FString Note;                                          // 적용하지 못한 이벤트 등
 	FDashSummary Actual;
+	TArray<TPair<FString, int32>> LeftByShip;               // Actual.NotLoaded 를 배마다 나눈 것. 운항 계획 순서
 	EDashSave Save = EDashSave::None;
 	FString SaveText;
 	FString ExportText;                                    // CSV 를 저장한 자리

@@ -141,6 +141,17 @@ bool Measured(const FDashRun& Run)
 	return Run.bFinished && !Run.bPartial;
 }
 
+// 미선적 차량의 실제값. 배가 여럿이면 배마다 나눈 수도 ("877대 (S1 277 · S2 600)")
+FString LeftText(const FDashRun& Run)
+{
+	FString Ships;
+	for (const TPair<FString, int32>& L : Run.LeftByShip)
+	{
+		Ships += FString::Printf(TEXT("%s%s %s"), Ships.IsEmpty() ? TEXT("") : TEXT(" · "), *L.Key, *Num(L.Value));
+	}
+	return Num(Run.Actual.NotLoaded) + TEXT("대") + (Run.LeftByShip.Num() > 1 && Run.Actual.NotLoaded > 0 ? TEXT(" (") + Ships + TEXT(")") : FString());
+}
+
 TArray<FRow> Rows(const FDashRun& Run)
 {
 	TArray<FRow> Out;
@@ -160,6 +171,17 @@ TArray<FRow> Rows(const FDashRun& Run)
 		R.Cells[5] = Versus;
 		return R;
 	};
+	{
+		// 응답에 not_loaded 가 없거나, 다 싣기 전에 멈추고 쟀으면 "-"
+		const bool bAct = A.NotLoaded >= 0 && !Run.bPartial;
+		const auto Cars = [](int32 V) { return V < 0 ? FString(TEXT("-")) : Num(V) + TEXT("대"); };
+		FRow& R = Add(TEXT("미선적 차량"), Cars(N.NotLoaded), Cars(P.NotLoaded), bAct ? LeftText(Run) : FString(TEXT("-")),
+			bAct && P.NotLoaded >= 0 ? SignedCount(A.NotLoaded - P.NotLoaded, TEXT("대")) : FString(TEXT("-")),
+			bAct && N.NotLoaded >= 0 ? SignedCount(A.NotLoaded - N.NotLoaded, TEXT("대")) : FString(TEXT("-")));
+		R.Tone[1] = N.NotLoaded > 0 ? 2 : 0;
+		R.Tone[2] = P.NotLoaded > 0 ? 2 : 0;
+		R.Tone[3] = bAct && A.NotLoaded > 0 ? 2 : 0;
+	}
 	{
 		const double Cut = N.LoadTimeS - A.LoadTimeS;
 		const bool bDone = Measured(Run);
@@ -425,6 +447,30 @@ void DashResult::Measure(const ATwinFactory& Factory, FDashRun& Run)
 		UE_LOG(LogTitanic, Display, TEXT("%s"), *Line);
 	}
 	S.Moved = NumMoved(Factory, Run);
+	// 미선적 차량. 잰 배는 측정이 끝날 때까지 실리지 않은 차, 뒤의 배는 아직 싣는 중이라 끝까지 막힌 칸에 갇힌 차만 센다 (응답의 not_loaded 와 같은 뜻)
+	S.NotLoaded = 0;
+	Run.LeftByShip.Reset();
+	for (int32 I = FMath::Max(0, Run.Ship); Run.Ship >= 0 && I < static_cast<int32>(Sailing.Ships().size()); ++I)
+	{
+		const std::string& Name = Sailing.Ships()[static_cast<size_t>(I)].Ship;
+		int32 Left = 0;
+		if (I == Run.Ship)
+		{
+			int32 Queued = 0, Loaded = 0;
+			double Last = 0.0;
+			Factory.ShipProgress(I, Queued, Loaded, Last);
+			Left = Queued - Loaded;
+		}
+		else
+		{
+			for (const Twin::FVehicleRecord& R : Factory.GetVehicleLog().Vehicles())
+			{
+				Left += R.PlanShip == Name && R.State == Twin::EVehicleState::Parked && Flow.IsClosed(R.Slot) && Factory.ClosedUntil(R.Slot) < 0.0 ? 1 : 0;
+			}
+		}
+		S.NotLoaded += Left;
+		Run.LeftByShip.Emplace(ResultUtf8(Name), Left);
+	}
 	S.ExitWaitAvgS = FMath::RoundToDouble(Totals.ExitWaitAvgS);
 	S.ExitWaitMaxS = FMath::RoundToDouble(Totals.ExitWaitMaxS);
 	S.AmrWorkS = FMath::RoundToDouble(Totals.RelocWorkS);
@@ -451,6 +497,7 @@ void DashResult::Measure(const ATwinFactory& Factory, FDashRun& Run)
 		}
 	}
 	UE_LOG(LogTitanic, Display, TEXT("실제값: %s"), *ActualJson(Run));
+	UE_LOG(LogTitanic, Display, TEXT("미선적 차량: %s"), *LeftText(Run));
 }
 
 FString DashResult::ActualJson(const FDashRun& Run)
@@ -625,7 +672,7 @@ TSharedRef<SWidget> Table(const FOwner& Owner)
 {
 	static const float Widths[6] = {330.0f, 220.0f, 220.0f, 250.0f, 160.0f, 0.0f};
 	static const TCHAR* Heads[6] = {TEXT("지표"), TEXT("미대응"), TEXT("예측값"), TEXT("실제값"), TEXT("예측 오차"), TEXT("미대응 대비")};
-	constexpr int32 MaxRows = 10;
+	constexpr int32 MaxRows = 12;
 	TSharedRef<SVerticalBox> List = SNew(SVerticalBox);
 	const auto Line = [&Owner](int32 Row, bool bHead) -> TSharedRef<SWidget>
 	{
