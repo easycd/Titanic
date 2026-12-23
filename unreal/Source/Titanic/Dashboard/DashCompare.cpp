@@ -552,9 +552,14 @@ FString LoadDiff(STwinDashboard& D, int32 Level)
 }
 
 // 서버의 failure_reason 을 화면 글로
-// 추천 이유는 계산 서버가 쓴 글이다. 화면의 다른 곳과 같은 말로 보인다
-FString ReasonText(const FString& Reason)
+// 추천 이유는 계산 서버가 쓴 글이다. 화면의 다른 곳과 같은 말로 보이고, 앞의 단계 이름("중간: ")은 카드 제목과 겹쳐 뺀다 (세 줄까지만 들어간다)
+FString ReasonText(const FString& Full)
 {
+	FString Reason = Full;
+	for (const TCHAR* Name : {TEXT("무대응: "), TEXT("덜 바꿈: "), TEXT("중간: "), TEXT("많이 바꿈: ")})
+	{
+		Reason.RemoveFromStart(Name);
+	}
 	return Reason.Replace(TEXT("못 싣는 차가"), TEXT("미선적 차량이")).Replace(TEXT("못 싣는 차"), TEXT("미선적 차량"));
 }
 
