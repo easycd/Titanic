@@ -11,6 +11,7 @@
 #include "Dashboard/DashTheme.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
@@ -21,6 +22,7 @@
 #include "TwinData.h"
 #include "TwinPawn.h"
 #include "UnrealClient.h"
+#include "Widgets/Input/SEditableText.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
@@ -186,6 +188,14 @@ void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, c
 		Model->Refresh(Owner->GetWorld(), CurrentTime);
 	}
 	Client->Tick(FPlatformTime::Seconds());
+	if (bGoOpen && !CanDrive())
+	{
+		CloseGoTo();                                       // 이벤트 입력이나 비교 화면이 열렸다
+	}
+	if (GoFocusIn > 0 && --GoFocusIn == 0 && bGoOpen)
+	{
+		FSlateApplication::Get().SetKeyboardFocus(GoBoxes[1], EFocusCause::SetDirectly);
+	}
 	if (SettleIn > 0 && --SettleIn == 0)
 	{
 		SettledAt = FPlatformTime::Seconds();
@@ -359,7 +369,7 @@ void STwinDashboard::UndoApply()
 		return;
 	}
 	const double Base = Applied.Last().T0;
-	Client->Cancel();                                      // 나머지 단계를 아직 계산하는 중일 수 있다
+	Client->Cancel();                                      // 적용한 주문이면 화면에서만 버리고 서버에는 보내지 않는다 (Keep)
 	PreviewLevel = INDEX_NONE;
 	Replay(Base, Applied.Num() - 1, [this]()
 	{
@@ -597,6 +607,7 @@ void STwinDashboard::EndWork()
 	if (F)
 	{
 		F->SetHeld(false);
+		F->SyncLog();                                      // 바로 이어지는 계산 요청이 옮기기 전의 칸을 읽지 않게
 		UE_LOG(LogTitanic, Display, TEXT("시각 이동: %.0f s 에서 이어 계산해 %.0f s 로, %.2f초"), From, F->GetSimTime(), Took);
 	}
 	if (Then)
@@ -893,12 +904,17 @@ void STwinDashboard::OpenEventInput(int32 Kind)
 	{
 		F->bPaused = true;                                 // 기준 시각에서 멈춘다
 	}
-	Draft.Kind = static_cast<EDashEvent>(FMath::Clamp(Kind, 0, 2));
-	Draft.StartS = (F ? F->GetSimTime() : 0.0) + Draft.LeadS;
-	if (Draft.Kind == EDashEvent::AmrFault && Draft.Amrs.IsEmpty() && !Snap().Robots.IsEmpty())
+	const EDashEvent Now = static_cast<EDashEvent>(FMath::Clamp(Kind, 0, 2));
+	if (Draft.Kind != Now || (Mode != EDashMode::EventInput && Mode != EDashMode::Compare))
 	{
-		Draft.Amrs.Add(Snap().Robots[0].Id);
+		// 앞 이벤트에서 고른 시작과 기간이 모르는 사이에 따라오지 않게 처음 값으로. 비교 화면의 수정은 넣은 값 그대로다
+		const FDashEventInput First;
+		Draft.LeadS = First.LeadS;
+		Draft.DurationS = First.DurationS;
+		Draft.DelayS = First.DelayS;
 	}
+	Draft.Kind = Now;
+	Draft.StartS = (F ? F->GetSimTime() : 0.0) + Draft.LeadS;
 	ImpactRead = -1.0;
 	SetMode(EDashMode::EventInput);
 }
@@ -984,10 +1000,15 @@ void STwinDashboard::Apply(int32 Level)
 		UE_LOG(LogTitanic, Warning, TEXT("계산이 끝난 대응안이 아니라 적용하지 않았습니다."));
 		return;
 	}
+	Client->Keep();
 	FDashApplied Item;
 	Item.Order = Order;
 	Item.Level = Level;
 	FDashEvent& Event = Item.Event;
+	for (const FDashRobots& R : Order.Jobs[Level].Robots)
+	{
+		Event.Hubs.AddUnique(R.Hub);
+	}
 	Event.Kind = E.Kind;
 	Event.T = E.StartS;
 	Event.End = E.Kind == EDashEvent::DeliveryDelay ? E.StartS + E.DelayS : E.DurationS < 0.0 ? -1.0 : E.StartS + E.DurationS;
@@ -1370,6 +1391,15 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 		}), EButton::Normal, 12.5f, FMargin(11.0f, 0.0f));
 	};
 	const FMargin Gap(0.0f, 0.0f, 18.0f, 0.0f);
+	const FString Scenario = GetDefault<UTwinDashboardSettings>()->ScenarioId + TEXT(" ") + GetDefault<UTwinDashboardSettings>()->ScenarioName;
+	const auto HasEvents = [Self](bool bAny)
+	{
+		return TAttribute<EVisibility>::CreateLambda([Self, bAny]()
+		{
+			const TSharedPtr<STwinDashboard> D = Self();
+			return (D.IsValid() && D->Snap().bReady && !D->Snap().Events.IsEmpty()) == bAny ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+		});
+	};
 
 	return SNew(SBorder)
 		.BorderImage(WhiteBrush())
@@ -1383,22 +1413,52 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
-					Text(LOCTEXT("Title", "야적장 주차 최적화 시뮬레이션"), 15.5f, FSlateColor(FLinearColor::White), true)
-				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
-				[
-					Text(GetDefault<UTwinDashboardSettings>()->ScenarioId + TEXT(" ") + GetDefault<UTwinDashboardSettings>()->ScenarioName, 12.5f, Sub())
-				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
-				[
-					SNew(SBox).MinDesiredWidth(134.0f)
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
 					[
-						Text(TAttribute<FText>::CreateLambda([Self]()
+						Text(LOCTEXT("Title", "야적장 주차 최적화 시뮬레이션"), 15.5f, FSlateColor(FLinearColor::White), true)
+					]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						// 적용한 이벤트가 있으면 시나리오 이름을 제목 아래로 내리고 그 자리에 단추를 둔다. 1680 에서도 타임라인이 좁아지지 않게
+						SNew(SHorizontalBox)
+						.Visibility(HasEvents(true))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 10.0f, 0.0f)[Text(Scenario, 12.0f, Sub())]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							Text(TAttribute<FText>::CreateLambda([Self]()
+							{
+								const TSharedPtr<STwinDashboard> D = Self();
+								return FText::FromString(D.IsValid() ? AppliedText(D->Snap()) : FString());
+							}), 12.0f, FSlateColor(Mark()), true)
+						]
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					SNew(SBox).Visibility(HasEvents(false))[Text(Scenario, 12.5f, Sub())]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					SNew(SBox).HeightOverride(28.0f)
+					.Visibility(HasEvents(true))
+					.IsEnabled_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->CanDrive(); })
+					[Button(LOCTEXT("TopNew", "새 시나리오"), [Self]()
 						{
 							const TSharedPtr<STwinDashboard> D = Self();
-							return FText::FromString(D.IsValid() && D->Snap().bReady ? Clock(D->Snap().T) : FString());
-						}), 19.0f, FSlateColor(Ink()), true)
-					]
+							if (D.IsValid() && D->CanDrive() && !D->IsSettling())
+							{
+								if (D->GetMode() == EDashMode::Map)
+								{
+									D->CloseMap();
+								}
+								D->NewScenario();
+							}
+						}, false, EButton::Normal, 12.5f, FMargin(11.0f, 0.0f))]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
+				[
+					BuildClock()
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
@@ -1531,6 +1591,187 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 			]
 			+ SVerticalBox::Slot().AutoHeight()[HRule(White(0.22f))]
 		];
+}
+
+TSharedRef<SWidget> STwinDashboard::BuildClock()
+{
+	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
+	const auto Shown = [Weak](bool bOpen)
+	{
+		return TAttribute<EVisibility>::CreateLambda([Weak, bOpen]()
+		{
+			const TSharedPtr<STwinDashboard> D = Weak.Pin();
+			return D.IsValid() && D->bGoOpen == bOpen ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+		});
+	};
+	const auto Number = [this, Weak](int32 I)
+	{
+		return Box(
+			SNew(SBox).WidthOverride(22.0f)
+			[
+				SAssignNew(GoBoxes[I], SEditableText)
+				.Font(Font(14.0f))
+				.ColorAndOpacity(FSlateColor(Ink()))
+				.Justification(ETextJustify::Center)
+				.SelectAllTextWhenFocused(true)
+				.ClearKeyboardFocusOnCommit(false)
+				.OnIsTypedCharValid_Lambda([](const TCHAR C) { return C >= TEXT('0') && C <= TEXT('9'); })
+				.OnTextChanged_Lambda([Weak, I](const FText& Value)
+				{
+					// 붙여 넣은 글에서도 숫자 두 자리만 남긴다
+					FString Digits;
+					for (const TCHAR C : Value.ToString())
+					{
+						if (C >= TEXT('0') && C <= TEXT('9') && Digits.Len() < 2)
+						{
+							Digits.AppendChar(C);
+						}
+					}
+					const TSharedPtr<STwinDashboard> D = Weak.Pin();
+					if (D.IsValid() && D->GoBoxes[I].IsValid() && Digits != Value.ToString())
+					{
+						D->GoBoxes[I]->SetText(FText::FromString(Digits));
+					}
+				})
+				.OnTextCommitted_Lambda([Weak](const FText&, ETextCommit::Type How)
+				{
+					const TSharedPtr<STwinDashboard> D = Weak.Pin();
+					if (D.IsValid() && How == ETextCommit::OnEnter)
+					{
+						D->GoToTyped();
+					}
+				})
+				.OnKeyDownHandler_Lambda([Weak, I](const FGeometry&, const FKeyEvent& Event)
+				{
+					const TSharedPtr<STwinDashboard> D = Weak.Pin();
+					const FKey Key = Event.GetKey();
+					if (D.IsValid() && Key == EKeys::Escape)
+					{
+						D->CloseGoTo();
+						return FReply::Handled();
+					}
+					if (D.IsValid() && Key == EKeys::Tab)
+					{
+						const int32 Next = (I + (Event.IsShiftDown() ? 2 : 1)) % 3;
+						return FReply::Handled().SetUserFocus(D->GoBoxes[Next].ToSharedRef(), EFocusCause::Navigation);
+					}
+					const bool bEdit = Key == EKeys::Enter || Key == EKeys::BackSpace || Key == EKeys::Delete || Key == EKeys::Left || Key == EKeys::Right
+						|| Key == EKeys::Home || Key == EKeys::End || Event.IsControlDown() || Event.IsCommandDown();
+					// 글자는 OnKeyChar 로 따로 들어온다. 여기서 받아 두어야 1~4, P 같은 단축키로 넘어가지 않는다
+					return bEdit ? FReply::Unhandled() : FReply::Handled();
+				})
+			],
+			White(0.06f), White(0.4f), FMargin(4.0f, 4.0f));
+	};
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
+		[
+			SNew(SBox).MinDesiredWidth(134.0f)
+			[
+				SNew(SOverlay)
+				+ SOverlay::Slot().VAlign(VAlign_Center)
+				[
+					SNew(SBox).Visibility(Shown(false))
+					[
+						Text(TAttribute<FText>::CreateLambda([Weak]()
+						{
+							const TSharedPtr<STwinDashboard> D = Weak.Pin();
+							return FText::FromString(D.IsValid() && D->Snap().bReady ? Clock(D->Snap().T) : FString());
+						}), 19.0f, FSlateColor(Ink()), true)
+					]
+				]
+				+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Center)
+				[
+					SNew(SBox).Visibility(Shown(true))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 3.0f, 0.0f)[Text(FString(TEXT("D+")), 14.0f)]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)[Number(0)]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Number(1)]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(3.0f, 0.0f)[Text(FString(TEXT(":")), 14.0f)]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Number(2)]
+					]
+				]
+			]
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		[
+			SNew(SBox).HeightOverride(28.0f)
+			.Visibility_Lambda([Weak]()
+			{
+				const TSharedPtr<STwinDashboard> D = Weak.Pin();
+				const ATwinFactory* F = D.IsValid() ? D->Factory() : nullptr;
+				return F && F->IsSimulation() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;      // 실시간 모드에는 없다
+			})
+			.IsEnabled_Lambda([Weak]() { const TSharedPtr<STwinDashboard> D = Weak.Pin(); return D.IsValid() && D->Snap().bReady && D->CanDrive(); })
+			[
+				Button(LOCTEXT("GoTo", "이동"), [Weak]()
+				{
+					if (const TSharedPtr<STwinDashboard> D = Weak.Pin())
+					{
+						if (D->bGoOpen)
+						{
+							D->GoToTyped();
+						}
+						else
+						{
+							D->OpenGoTo();
+						}
+					}
+				}, TAttribute<bool>::CreateLambda([Weak]() { const TSharedPtr<STwinDashboard> D = Weak.Pin(); return D.IsValid() && D->bGoOpen; }),
+				EButton::Normal, 12.5f, FMargin(11.0f, 0.0f))
+			]
+		];
+}
+
+void STwinDashboard::OpenGoTo()
+{
+	if (!CanDrive() || !Snap().bReady)
+	{
+		return;
+	}
+	const int64 Now = FMath::FloorToInt64(FMath::Max(Snap().T, 0.0));
+	const int64 Parts[3] = {Now / 86400, Now / 3600 % 24, Now / 60 % 60};
+	for (int32 I = 0; I < 3; ++I)
+	{
+		GoBoxes[I]->SetText(FText::FromString(I == 0 ? FString::Printf(TEXT("%lld"), Parts[I]) : FString::Printf(TEXT("%02lld"), Parts[I])));
+	}
+	bGoOpen = true;
+	GoFocusIn = 2;
+}
+
+void STwinDashboard::CloseGoTo()
+{
+	bGoOpen = false;
+	GoFocusIn = 0;
+	for (const TSharedPtr<SEditableText>& Each : GoBoxes)
+	{
+		if (Each.IsValid() && Each->HasKeyboardFocus())
+		{
+			FSlateApplication::Get().SetAllUserFocusToGameViewport();      // 단축키를 다시 쓸 수 있게
+			break;
+		}
+	}
+}
+
+void STwinDashboard::GoToTyped()
+{
+	int32 Parts[3] = {0, 0, 0};
+	bool bAny = false;
+	for (int32 I = 0; I < 3; ++I)
+	{
+		const FString Value = GoBoxes[I]->GetText().ToString();
+		bAny |= !Value.IsEmpty();
+		Parts[I] = FCString::Atoi(*Value);                 // 빈 칸은 0
+	}
+	if (!bAny || !BeginDrive())
+	{
+		return;
+	}
+	CloseGoTo();
+	const FDashSnapshot& S = Snap();
+	const double T = Parts[0] * 86400.0 + FMath::Min(Parts[1], 23) * 3600.0 + FMath::Min(Parts[2], 59) * 60.0;
+	SeekTo(FMath::Clamp(T, S.TimelineStart, S.TimelineEnd));
 }
 
 TSharedRef<SWidget> STwinDashboard::BuildTimeline()
@@ -1732,26 +1973,26 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 			};
 			if (Kind == TEXT("amr"))
 			{
+				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::AmrFault));
 				D.Amrs.Reset();
 				for (int32 I = 2; I < Args.Num(); ++I)
 				{
 					D.Amrs.Add(Args[I].ToUpper());
 				}
-				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::AmrFault));
 			}
 			else if (Kind == TEXT("delay"))
 			{
+				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::DeliveryDelay));
 				Ids(D.Factories);
 				D.Count = Args.Num() > 3 ? FCString::Atoi(*Args[3]) : D.Count;
 				D.DelayS = Args.Num() > 4 ? FCString::Atof(*Args[4]) * 3600.0 : D.DelayS;
-				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::DeliveryDelay));
 			}
 			else
 			{
+				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::ZoneClosed));
 				Ids(D.Zones);
 				D.Amount = Args.Num() > 3 ? FCString::Atof(*Args[3]) : D.Amount;
 				D.DurationS = Args.Num() > 4 ? FCString::Atof(*Args[4]) * 3600.0 : D.DurationS;
-				Dashboard->OpenEventInput(static_cast<int32>(EDashEvent::ZoneClosed));
 			}
 		}
 		else if (Verb == TEXT("lead"))
