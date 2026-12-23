@@ -79,6 +79,14 @@ public interface AttemptRepository extends JpaRepository<Attempt, Long> {
             """, nativeQuery = true)
     int markFailed(Long id, Instant finishedAt, String reason);
 
+    /** 한 요청의 끝나지 않은 시도를 취소한다. 일꾼이 꺼내는 중인 행은 그 커밋을 기다렸다가 RUNNING 인 채로 취소한다 */
+    @Modifying
+    @Query(value = """
+            UPDATE attempts SET status = 'CANCELLED', finished_at = :now
+            WHERE job_id IN (SELECT id FROM jobs WHERE order_id = :orderId) AND status IN ('QUEUED', 'RUNNING')
+            """, nativeQuery = true)
+    int cancelUnfinished(UUID orderId, Instant now);
+
     @Modifying
     @Query(value = """
             UPDATE attempts SET status = 'FAILED', finished_at = :now, failure_reason = 'INTERRUPTED'

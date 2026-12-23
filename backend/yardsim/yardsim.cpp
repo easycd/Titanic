@@ -25,6 +25,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <map>
 #include <set>
@@ -109,6 +110,9 @@ struct FSim
 	FProductionPlan Plan;
 	FSailingPlan Sailing;
 	double Now = 0.0;                                      // SimTime
+	// 되감기 시험(unreal/Tools/check/core_test/rewind.cpp)이 쓴다. 정하지 않으면 아무 일도 하지 않는다
+	std::function<void(double)> BeforeStep;                // 다음 일을 짜기 직전. 그 일의 시각
+	std::function<bool()> Pause;                           // true 면 일 하나를 마친 자리에서 멈춘다. Update 를 다시 부르면 이어진다
 
 	std::deque<FYardEvent> Events;
 	std::unordered_map<long long, int> VehicleOf;
@@ -376,8 +380,10 @@ struct FSim
 		{
 			Nth = D.To;
 		}
-		T = SourceTime(Source, Nth);
-		if (D.Next < D.To)
+		// 계획서에 없는 차는 나오지 않는다. 그 차의 어림 시각이 늦은 차보다 앞서면 늦은 차가 끝내 나오지 못한다
+		const std::string& Id = Flow.Source(Source).Id;
+		T = Plan.Row(Id, Nth) ? SourceTime(Source, Nth) : std::numeric_limits<double>::max();
+		if (D.Next < D.To && Plan.Row(Id, D.Next))
 		{
 			const double Late = SourceTime(Source, D.Next) + D.DelayS;
 			if (Late <= T)
@@ -586,7 +592,8 @@ struct FSim
 			return false;                                   // 앞선 지연이 아직 다 나오지 않았다
 		}
 		D.From = D.Next = SourceNext[static_cast<size_t>(Op.Ship)];
-		D.To = D.From + Op.Count;
+		// 계획서에 남은 차까지만. 넘게 잡으면 지연이 끝나지 않아 그 공장을 다시 늦출 수 없다
+		D.To = D.From + std::clamp<long long>(static_cast<long long>(Plan.Size(Flow.Source(Op.Ship).Id)) - D.From, 0, Op.Count);
 		D.DelayS = Op.DelayS;
 		return true;
 	}
@@ -598,7 +605,7 @@ struct FSim
 	}
 
 	// UpdateVehicleLog: 가장 이른 일부터 적으면서, 그 시각까지의 운영 일·선적·재배치를 먼저 짠다
-	void Update()
+	bool Update()
 	{
 		const double Never = std::numeric_limits<double>::max();
 		double InAt[2], OffAt[2];
@@ -628,6 +635,14 @@ struct FSim
 			const bool bYard = !Events.empty() && Events.front().T <= Now;
 			const double TYard = bYard ? Events.front().T : Never;
 			const double TNext = std::min({Now, TYard, TSrc, bOff ? TOff : Now, bIn ? TIn : Now});
+			if (Pause && Pause())
+			{
+				return false;
+			}
+			if (BeforeStep)
+			{
+				BeforeStep(TNext);
+			}
 			if (RunOps(TNext) || Pump(TNext, true) || Pump(TNext, false))
 			{
 				continue;
@@ -671,6 +686,7 @@ struct FSim
 				break;
 			}
 		}
+		return true;
 	}
 
 	bool Pump(double T, bool bLoading)

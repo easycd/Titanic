@@ -76,7 +76,7 @@ void ATwinPawn::Tick(float DeltaSeconds)
 	AController* Player = GetController();
 	FVector Center;
 	double Yaw = 0.0;
-	if (!Factory || !Player || !Factory->VehiclePose(FollowSequence, Center, Yaw))
+	if (!Factory || !Player || Factory->IsHeld() || !Factory->VehiclePose(FollowSequence, Center, Yaw))
 	{
 		return;                                             // 잠깐 안 보이는 동안 (라인을 나와 운전 작업자를 기다릴 때) 은 제자리에서 기다린다
 	}
@@ -319,13 +319,35 @@ void ATwinPawn::LookFrom(double EyeX, double EyeY, double EyeZ, double X, double
 
 bool ATwinPawn::CanLift() const
 {
-	if (!CanMove())
-	{
-		return false;
-	}
-	// 글 칸이 받지 않은 키는 화면까지 올라온다. 적는 동안 카메라가 움직이지 않게
+	return CanMove() && !IsTyping() && !IsWorking();
+}
+
+bool ATwinPawn::IsWorking() const
+{
+	const ATwinFactory* Factory = ATwinFactory::Find(GetWorld());
+	return Factory && Factory->IsHeld();
+}
+
+bool ATwinPawn::IsTyping() const
+{
 	const TSharedPtr<SWidget> Focus = FSlateApplication::IsInitialized() ? FSlateApplication::Get().GetKeyboardFocusedWidget() : nullptr;
-	return !Focus.IsValid() || !Focus->GetTypeAsString().Contains(TEXT("EditableText"));
+	return Focus.IsValid() && Focus->GetTypeAsString().Contains(TEXT("EditableText"));
+}
+
+void ATwinPawn::MoveForward(float Val)
+{
+	if (Val != 0.0f && !IsTyping() && !IsWorking())
+	{
+		Super::MoveForward(Val);
+	}
+}
+
+void ATwinPawn::MoveRight(float Val)
+{
+	if (Val != 0.0f && !IsTyping() && !IsWorking())
+	{
+		Super::MoveRight(Val);
+	}
 }
 
 void ATwinPawn::MoveUp_World(float Val)
@@ -372,7 +394,7 @@ void ATwinPawn::SpeedDown()
 
 void ATwinPawn::ToggleDigital()
 {
-	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
+	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()); Factory && !Factory->IsHeld())
 	{
 		Factory->SetDigitalView(!Factory->IsDigitalView());
 	}
@@ -418,7 +440,7 @@ const float TimeScales[] = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 30.0f, 6
 
 void ATwinPawn::Faster()
 {
-	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
+	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()); Factory && !Factory->IsHeld())
 	{
 		for (const float Scale : TimeScales)
 		{
@@ -433,7 +455,7 @@ void ATwinPawn::Faster()
 
 void ATwinPawn::Slower()
 {
-	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()))
+	if (ATwinFactory* Factory = ATwinFactory::Find(GetWorld()); Factory && !Factory->IsHeld())
 	{
 		for (int32 I = UE_ARRAY_COUNT(TimeScales) - 1; I >= 0; --I)
 		{
