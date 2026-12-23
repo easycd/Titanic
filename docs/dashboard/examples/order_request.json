@@ -19,8 +19,8 @@
       {"zone": "B5", "columns": [1, 56], "until_s": 43200}
     ],
     "ships": [
-      {"ship": "S1", "load_start_s": 0, "departure_s": 127600, "capacity": 10800, "loaded": 830},
-      {"ship": "S2", "load_start_s": 127600, "departure_s": 275400, "capacity": 10800, "loaded": 0}
+      {"ship": "S1", "load_start_s": 0, "departure_s": 133200, "capacity": 10800, "loaded": 830},
+      {"ship": "S2", "load_start_s": 133200, "departure_s": 280800, "capacity": 10800, "loaded": 0}
     ]
   },
   "events": [
