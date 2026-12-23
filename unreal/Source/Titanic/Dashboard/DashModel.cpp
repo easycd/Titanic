@@ -1,5 +1,6 @@
 #include "Dashboard/DashModel.h"
 
+#include "Dashboard/DashCanvas.h"
 #include "Dashboard/DashTheme.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -96,6 +97,7 @@ void FDashModel::Refresh(UWorld* World, double RealTime, bool bForce)
 	}
 	const APlayerController* Player = World->GetFirstPlayerController();
 	Read(*Factory, Player ? Cast<ATwinPawn>(Player->GetPawnOrSpectator()) : nullptr);
+	SDashCanvas::RepaintAll();
 }
 
 void FDashModel::BuildMap(const ATwinFactory& Factory)
