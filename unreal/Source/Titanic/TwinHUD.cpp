@@ -190,6 +190,19 @@ void ATwinHUD::DrawHUD()
 	Super::DrawHUD();
 	if (Dashboard.IsValid())
 	{
+		// 구역 이름표와 재배치 선은 땅에 붙어 있다. 키를 누른 채 움직이면 입력이 새로 들어오지 않으므로 카메라를 따로 본다
+		FVector At = SeenFrom;
+		FRotator Toward = SeenToward;
+		if (const APlayerController* Viewer = GetOwningPlayerController())
+		{
+			Viewer->GetPlayerViewPoint(At, Toward);
+		}
+		if (!At.Equals(SeenFrom, 0.1) || !Toward.Equals(SeenToward, 0.001))
+		{
+			SeenFrom = At;
+			SeenToward = Toward;
+			SDashCanvas::RepaintAll();
+		}
 		SDashCanvas::Beat(FPlatformTime::Seconds());
 	}
 	Drawn.Reset();
