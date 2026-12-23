@@ -133,7 +133,9 @@
 
 ## 서버가 없을 때
 
-서버 주소(`Config/DefaultGame.ini` 의 `[/Script/Titanic.TwinDashboardSettings] ServerUrl`)로 보낸 요청에 10초 안에 응답이 없으면(꺼짐, 연결 실패) 가짜 응답을 쓴다. 서버가 보낸 오류(4xx, 5xx)는 그대로 보인다(`FDashClient::FakeOrder`). 가짜 응답은 요청한 순간의 야적장 상태로 만든다.
+서버 주소(`Config/DefaultGame.ini` 의 `[/Script/Titanic.TwinDashboardSettings] ServerUrl`)로 보낸 요청에 10초 안에 응답이 없으면(꺼짐, 연결 실패) `서버에 연결할 수 없습니다` 와 카드마다 `다시 계산` 을 보인다. 서버가 보낸 오류(4xx, 5xx)는 그대로 보인다.
+
+`bFakeWhenOffline` 을 켜면(`Titanic.Dashboard fake on`, [backend.md](backend.md)) 연결되지 않을 때 가짜 응답을 쓴다(`FDashClient::FakeOrder`). 서버 없이 화면을 점검할 때 `request` 앞에 켠다. 가짜 응답은 요청한 순간의 야적장 상태로 만든다.
 
 - `NONE`: 옮기는 차가 없다.
 - `SMALL`: 사용 불가 칸에 선 차 가운데 다음에 출항하는 선박에 실을 차(선박이 정해지지 않았으면 먼저 싣는 지역의 차)만 옮긴다.
@@ -153,6 +155,7 @@
 | `Titanic.Dashboard event zone B1 0.5 6` | 이벤트 입력 창을 연다. 야적장 사용 불가, 구역(여러 개면 `B1,B2`), 막는 비율, 기간(시간). 재생이 멈춘다 |
 | `Titanic.Dashboard event amr AMR-B17 AMR-B18` | AMR 고장으로 연다 |
 | `Titanic.Dashboard event delay F2 38 2` | 출고 지연으로 연다. 공장(여러 개면 `F1,F2`), 대수, 지연 시간(시간) |
+| `Titanic.Dashboard fake on`, `fake off` | 서버에 닿지 않을 때 가짜 응답을 쓸지. 처음에는 꺼져 있다 |
 | `Titanic.Dashboard request` | 입력한 값으로 대응안 계산을 요청하고 비교 화면으로 간다 |
 | `Titanic.Dashboard preview LARGE` | 그 단계의 재배치를 목록과 3D 에 보인다 |
 | `Titanic.Dashboard apply MEDIUM` | 그 단계를 적용하고 재생을 잇는다 (이벤트 목록과 타임라인에 남는다) |

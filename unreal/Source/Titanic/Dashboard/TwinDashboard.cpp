@@ -1882,7 +1882,7 @@ struct FDashScript
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 	TEXT("Titanic.Dashboard"),
-	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | undo | dump | finish | summary [번호] | close | seek <초> | export | rerun | new | play | amr | run <명령; wait 초; shot 이름; quit>"),
+	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | undo | dump | finish | summary [번호] | close | seek <초> | export | rerun | new | play | amr | fake on/off | run <명령; wait 초; shot 이름; quit>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
@@ -1905,6 +1905,17 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 				Joined.ParseIntoArray(Script->Steps, TEXT(";"), true);
 			}
 			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Script](float Delta) { return Script->Tick(Delta); }));
+			return;
+		}
+		if (Verb == TEXT("fake"))
+		{
+			// fake on | off: 서버에 닿지 않을 때 가짜 응답을 쓸지. 이번 실행에만 쓰고 저장하지 않는다
+			bool& bFake = GetMutableDefault<UTwinDashboardSettings>()->bFakeWhenOffline;
+			if (Args.Num() > 1)
+			{
+				bFake = Args[1].ToLower() == TEXT("on");
+			}
+			UE_LOG(LogTitanic, Display, TEXT("서버에 닿지 않을 때: %s"), bFake ? TEXT("가짜 응답") : TEXT("연결 실패로 표시"));
 			return;
 		}
 		STwinDashboard* Dashboard = DashboardOf(World);

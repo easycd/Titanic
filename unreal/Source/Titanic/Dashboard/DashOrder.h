@@ -1,5 +1,5 @@
 // 대응안 비교 요청과 결과 (docs/dashboard/api.md). 서버에 M1 을 보내고 M5 를 조회한다.
-// 서버에 닿지 않으면 그때의 야적장 상태로 가짜 응답을 만든다 (docs/dashboard/backend.md 의 "가짜 응답").
+// 서버에 닿지 않으면 연결 실패로 보인다. bFakeWhenOffline 을 켰으면 그때의 야적장 상태로 가짜 응답을 만든다 (docs/dashboard/backend.md 의 "가짜 응답").
 #pragma once
 
 #include "CoreMinimal.h"
@@ -138,7 +138,7 @@ public:
 	// 요청을 보낸다. 서버 주소는 UTwinDashboardSettings::Server()
 	void Submit(const ATwinFactory& Factory, const FDashEventInput& Event);
 	void Tick(double RealTime);                            // 결과 조회와 제한 시간
-	void Retry(int32 Level);                               // 실패한 단계를 다시 계산 (attempts)
+	void Retry(int32 Level);                               // 실패한 단계를 다시 계산 (attempts). 접수되지 않은 요청이면 통째로 다시 보낸다
 	// 사람이 그만뒀다. 서버에 남은 계산을 취소하고, 늦게 온 응답은 버린다 (IdempotencyKey 가 달라진다).
 	// 아직 주문 번호를 받지 못했으면 번호가 오는 때에 취소한다 (Send)
 	void Cancel() { DropOrder(); Clear(); }
@@ -158,6 +158,8 @@ private:
 	void Poll();
 	void Parse(const FString& Body);
 	void UseFake();
+	void Offline();                                        // 서버에 닿지 않았다. 설정에 따라 연결 실패나 가짜 응답
+	void Start();                                          // SentBody 를 처음부터 보낸다
 	void Send();
 	void DropOrder() const;                                // 지금 주문을 버린다. 서버에 남은 계산이 있으면 취소를 보낸다
 	static void SendCancel(const FString& OrderId);        // 실패해도 화면은 막지 않고 로그만 남긴다

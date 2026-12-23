@@ -928,16 +928,20 @@ void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Eve
 	}
 	FactoryRef = &Factory;
 	IdempotencyKey = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphensLower);
-	const FString Base = UTwinDashboardSettings::Server();
-	if (Base.IsEmpty())
-	{
-		UseFake();
-		return;
-	}
 	SentBody = RequestJson(Factory, Event);
+	bWaiting = false;                                      // 앞선 요청의 응답은 버린다 (키가 다르다)
+	Start();
+}
+
+void FDashClient::Start()
+{
 	Busy = 0;
 	NextSend = 0.0;
-	bWaiting = false;                                      // 앞선 요청의 응답은 버린다 (키가 다르다)
+	if (UTwinDashboardSettings::Server().IsEmpty())
+	{
+		Offline();
+		return;
+	}
 	Send();
 }
 
@@ -972,9 +976,8 @@ void FDashClient::Send()
 		Self->bWaiting = false;
 		if (!bOk || Code == 0)
 		{
-			// 서버에 연결되지 않았다(응답 없음). 이때만 가짜 응답을 쓴다
-			UE_LOG(LogTitanic, Display, TEXT("서버에 닿지 않아 가짜 응답을 씁니다"));
-			Self->UseFake();
+			// 서버에 연결되지 않았다(응답 없음). 가짜 응답은 이때만 쓸 수 있다
+			Self->Offline();
 			return;
 		}
 		if (Code == 429 && Self->Busy + 1 < BusyTries)
@@ -1011,6 +1014,25 @@ void FDashClient::Send()
 	});
 	bWaiting = true;
 	Request->ProcessRequest();
+}
+
+void FDashClient::Offline()
+{
+	if (GetDefault<UTwinDashboardSettings>()->bFakeWhenOffline)
+	{
+		UE_LOG(LogTitanic, Display, TEXT("서버에 닿지 않아 가짜 응답을 씁니다"));
+		UseFake();
+		return;
+	}
+	// 카드마다 실패와 `다시 계산` 을 보인다
+	for (FDashJob& Job : Order.Jobs)
+	{
+		Job.Status = EDashJob::Failed;
+		Job.Failure = TEXT("서버 연결 안 됨");
+	}
+	Order.Status = EDashOrder::Failed;
+	Order.Error = TEXT("서버에 연결할 수 없습니다");
+	UE_LOG(LogTitanic, Warning, TEXT("서버에 연결할 수 없습니다: %s"), *UTwinDashboardSettings::Server());
 }
 
 void FDashClient::UseFake()
@@ -1257,6 +1279,20 @@ void FDashClient::Retry(int32 Level)
 			FakeOrder(*Factory, Order.Event, Fresh);
 			Order.Jobs[Level] = Fresh.Jobs[Level];
 		}
+		return;
+	}
+	if (Order.OrderId.IsEmpty())
+	{
+		// 서버에 닿지 않아 접수되지 않았다. 같은 본문과 키로 다시 보낸다 (응답만 잃었으면 서버는 앞의 주문을 돌려준다)
+		for (FDashJob& Each : Order.Jobs)
+		{
+			Each.Status = EDashJob::Queued;
+			Each.Failure.Reset();
+		}
+		Order.Error.Reset();
+		Order.Status = EDashOrder::Sending;
+		Order.SentReal = FPlatformTime::Seconds();
+		Start();
 		return;
 	}
 	FDashJob& Job = Order.Jobs[Level];
