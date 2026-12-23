@@ -4,6 +4,7 @@
 
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
+#include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/SOverlay.h"
 
 #define LOCTEXT_NAMESPACE "DashPanels"
@@ -638,15 +639,21 @@ TSharedRef<SWidget> EffectShip(const FOwner& Owner, int32 Index)
 		return N ? N->Ships.FindByPredicate([E](const FDashShipEta& O) { return O.Ship == E->Ship; }) : nullptr;
 	};
 	const auto State = [](const FDashShipEta* E) { return !E ? FString() : E->bOnTime ? FString(TEXT("정시")) : E->ExpectedS <= E->PlannedS ? FString(TEXT("지연")) : Duration(FMath::Max(60.0, E->ExpectedS - E->PlannedS)) + TEXT(" 지연"); };
+	// 칸 너비를 넘으면 미대응 글이 통째로 다음 줄로 내려간다
 	return SNew(SHorizontalBox)
+		.Visibility_Lambda([Eta]() { return Eta(false) ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
 		+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 5.0f, 0.0f)[Text(ReadText([Eta]() { const FDashShipEta* E = Eta(false); return E ? E->Ship : FString(); }), 13.0f, FSlateColor(Ink()), true)]
-		+ SHorizontalBox::Slot().AutoWidth()
+		+ SHorizontalBox::Slot().FillWidth(1.0f)
 		[
-			Text(ReadText([Eta, State]() { return State(Eta(false)); }), 13.0f, TAttribute<FSlateColor>::CreateLambda([Eta]() { const FDashShipEta* E = Eta(false); return FSlateColor(E && !E->bOnTime ? Late() : OnTime()); }))
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(6.0f, 0.0f, 14.0f, 0.0f)
-		[
-			Text(ReadText([Eta, State]() { const FDashShipEta* N = Eta(true); return N && !N->bOnTime ? TEXT("미대응 ") + State(N) : FString(); }), 13.0f, FSlateColor(Sub()))
+			SNew(SWrapBox).UseAllottedSize(true)
+			+ SWrapBox::Slot().Padding(0.0f, 0.0f, 8.0f, 0.0f)
+			[
+				Text(ReadText([Eta, State]() { return State(Eta(false)); }), 13.0f, TAttribute<FSlateColor>::CreateLambda([Eta]() { const FDashShipEta* E = Eta(false); return FSlateColor(E && !E->bOnTime ? Late() : OnTime()); }))
+			]
+			+ SWrapBox::Slot()
+			[
+				Text(ReadText([Eta, State]() { const FDashShipEta* N = Eta(true); return N && !N->bOnTime ? TEXT("미대응 ") + State(N) : FString(); }), 13.0f, FSlateColor(Sub()))
+			]
 		];
 }
 }
@@ -665,7 +672,14 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 		const TSharedPtr<STwinDashboard> D = Owner.Pin();
 		return S && D.IsValid() ? Clock(D->GetRun().Order.BaseS + S->LoadTimeS, false) : FString(TEXT("-"));
 	};
-	return SNew(SBox).HeightOverride(200.0f)
+	// 배마다 한 줄. 없는 배의 줄은 접힌다
+	const TSharedRef<SVerticalBox> Ships = SNew(SVerticalBox);
+	for (int32 I = 0; I < 4; ++I)
+	{
+		Ships->AddSlot().AutoHeight()[EffectShip(Owner, I)];
+	}
+	// 줄이 늘면 띠가 위로 커진다 (아래에 붙어 있다)
+	return SNew(SBox).MinDesiredHeight(200.0f)
 		.WidthOverride_Lambda([Owner]()
 		{
 			// 오른쪽 아래의 선택한 차량 (너비 400) 과 겹치지 않게
@@ -702,7 +716,23 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 								}), 12.5f, FSlateColor(Sub()))
 							]
 							+ SHorizontalBox::Slot().FillWidth(1.0f)
-							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 14.0f, 0.0f)
+							[
+								// 재는 동안에는 적용 취소, 다 재면 같은 자리에 결과 요약
+								SNew(SBox).HeightOverride(24.0f)
+								.Visibility_Lambda([Owner]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return D.IsValid() && D->GetRun().bActive && !D->GetRun().bDone ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+								.IsEnabled_Lambda([Owner]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return D.IsValid() && D->CanUndo(); })
+								[
+									Button(LOCTEXT("UndoApply", "적용 취소"), [Owner]()
+									{
+										if (const TSharedPtr<STwinDashboard> D = Owner.Pin())
+										{
+											D->UndoApply();
+										}
+									}, false, EButton::Normal, 12.0f, FMargin(8.0f, 0.0f))
+								]
+							]
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 14.0f, 0.0f)
 							[
 								// 결과 요약을 닫고 이어서 재생한 뒤에 다시 연다
 								SNew(SBox).HeightOverride(24.0f)
@@ -710,7 +740,9 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 								[
 									Button(LOCTEXT("OpenSummary", "결과 요약"), [Owner]()
 									{
-										if (const TSharedPtr<STwinDashboard> D = Owner.Pin())
+										// 적용 취소와 같은 자리라, 두 번 누른 것이 여기로 들어올 수 있다
+										const TSharedPtr<STwinDashboard> D = Owner.Pin();
+										if (D.IsValid() && !D->IsSettling())
 										{
 											D->ShowSummary();
 										}
@@ -730,12 +762,7 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 							+ SHorizontalBox::Slot().AutoWidth()[Text(FText::FromString(TEXT(" → ")), 14.0f)]
 							+ SHorizontalBox::Slot().AutoWidth()[Text(ReadText([Done]() { return Done(false); }), 14.0f, FSlateColor(Ink()), true)]
 						]
-						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
-						[
-							SNew(SHorizontalBox)
-							+ SHorizontalBox::Slot().AutoWidth()[EffectShip(Owner, 0)]
-							+ SHorizontalBox::Slot().AutoWidth()[EffectShip(Owner, 1)]
-						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f, 20.0f, 0.0f)[Ships]
 					]
 				]
 				+ SHorizontalBox::Slot().FillWidth(356.0f)[EffectMetric(Owner, LOCTEXT("Rehandles", "재이동 횟수"), TEXT("회"), [](const FDashSummary& S) { return static_cast<double>(S.Relocations); })]

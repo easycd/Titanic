@@ -1176,11 +1176,11 @@ void FYardFlow::Forget(double T)
 {
 	for (; JobsKept < Jobs.size() && Jobs[JobsKept].TFree < T; ++JobsKept)
 	{
-		std::vector<FYardRect>().swap(Jobs[JobsKept].Prints);
+		Jobs[JobsKept].Prints.Drop();
 	}
 	for (; MovesKept < Moves.size() && Moves[MovesKept].TFree < T; ++MovesKept)
 	{
-		std::vector<FYardRect>().swap(Moves[MovesKept].Prints);
+		Moves[MovesKept].Prints.Drop();
 	}
 }
 
@@ -1503,7 +1503,7 @@ bool FYardFlow::PlanRobot(FJob& Job)
 	// 시각 0 에서 시작하는 동선. 곧게 가는 구간과 제자리 회전만 쓴다.
 	// 인계 자리 줄에 있는 대기 자리에서는 그 옆 길로, 세로 통로 건너편의 대기 자리에서는 세로 통로로 인계 자리 앞까지 간다
 	const double ViaX = Home.X > Hub.CorridorNorth ? Hub.CorridorSouth : Hub.ServiceX;
-	FTrack R(Job.Keys, Home.X, Home.Y);
+	FTrack R(Job.Keys.Edit(), Home.X, Home.Y);
 	R.Move(ViaX, Home.Y, RobotEmpty);
 	R.Spin(Bay.Y > Home.Y ? 90.0 : -90.0, TurnEmpty);
 	R.Move(ViaX, Bay.Y, RobotEmpty);
@@ -1801,17 +1801,49 @@ bool FYardFlow::Settle(FJob& Job, const double Cut[2], const double MinShift[3],
 		Key.T += Job.Shift[Leg];
 		Keys.push_back(Key);
 	}
-	Job.Keys.swap(Keys);
+	Job.Keys.Edit().swap(Keys);
 	Job.TStart = Job.Shift[0];
 	Job.TLift = TLift + Job.Shift[1];
 	Job.TDrop = TDrop + Job.Shift[1];
 	Job.TFree = Duration + Job.Shift[2];
-	Job.Prints.assign(static_cast<size_t>((Job.TFree - Job.TStart) / Step) + 1, FYardRect());
-	for (size_t I = 0; I < Job.Prints.size(); ++I)
-	{
-		Footprint(Job, std::min(Job.TStart + static_cast<double>(I) * Step, Job.TFree), Job.Prints[I]);
-	}
+	FillPrints(Job);
 	return bClear;
+}
+
+void FYardFlow::FillPrints(FJob& Job) const
+{
+	const double Step = 0.25;                               // Settle 과 같다
+	std::vector<FYardRect>& Prints = Job.Prints.Edit();
+	Prints.assign(static_cast<size_t>((Job.TFree - Job.TStart) / Step) + 1, FYardRect());
+	for (size_t I = 0; I < Prints.size(); ++I)
+	{
+		Footprint(Job, std::min(Job.TStart + static_cast<double>(I) * Step, Job.TFree), Prints[I]);
+	}
+}
+
+void FYardFlow::Pack()
+{
+	for (std::vector<FJob>* List : {&Jobs, &Moves})
+	{
+		for (size_t I = List == &Jobs ? JobsKept : MovesKept; I < List->size(); ++I)
+		{
+			(*List)[I].Prints.Drop();
+		}
+	}
+}
+
+void FYardFlow::Unpack()
+{
+	for (std::vector<FJob>* List : {&Jobs, &Moves})
+	{
+		for (size_t I = List == &Jobs ? JobsKept : MovesKept; I < List->size(); ++I)
+		{
+			if (!(*List)[I].Keys.empty())
+			{
+				FillPrints((*List)[I]);
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------- 선적
@@ -2183,6 +2215,8 @@ void FYardFlow::PumpLoading(double T, std::vector<FYardEvent>& Events)
 			break;
 		}
 		LoadNow = P;
+		// 생산이 끝나 Dispatch 가 없는 동안에도 비운다. 재배치는 선적보다 앞선 때의 일을 나중에 정할 수 있어 그때까지는 둔다
+		Forget((RelocQueue.empty() ? P : std::min(P, RelocNow)) - 600.0);
 		const bool bPlanned = PlanNext(Best, P, Events);
 		if (!bPlanned)
 		{
@@ -2473,7 +2507,7 @@ void FYardFlow::PlanMove(int Kind, long long Sequence, int From, bool bNorthFrom
 	};
 
 	// 빈 채로 칸까지 가서 차를 든다
-	FTrack R(Job.Keys, Home.X, Home.Y);
+	FTrack R(Job.Keys.Edit(), Home.X, Home.Y);
 	if (!Lot.bRoad)
 	{
 		const bool bUp = AisleA > Home.Y;

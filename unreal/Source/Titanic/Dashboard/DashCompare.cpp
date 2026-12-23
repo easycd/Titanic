@@ -815,6 +815,7 @@ TSharedRef<SWidget> EventSummary(const FOwner& Owner)
 			[
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[Title(LOCTEXT("InputEvent", "입력 이벤트"))]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 6.0f, 0.0f)[Choice(LOCTEXT("CancelCompare", "취소"), Do(Owner, [](STwinDashboard& D) { D.CancelEvent(); }), false, 26.0f, 12.0f, 11.0f)]
 				+ SHorizontalBox::Slot().AutoWidth()[Choice(LOCTEXT("EditEvent", "수정"), Do(Owner, [](STwinDashboard& D) { D.EditEvent(); }), false, 26.0f, 12.0f, 11.0f)]
 			]
 			+ SVerticalBox::Slot().AutoHeight()[Row(LOCTEXT("Kind", "종류"), [](STwinDashboard& D) { return FString(KindName(D.GetOrder().Event.Kind)); })]

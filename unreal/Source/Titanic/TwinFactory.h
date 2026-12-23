@@ -52,9 +52,29 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	void Restart();
 
-	// 그 시각으로 간다. 지난 시각이면 처음부터 다시 돌려서 간다
+	// 그 시각으로 간다. 지난 시각이면 대응안이 없던 가장 가까운 저장본으로 되돌려서 간다
 	UFUNCTION(BlueprintCallable, Category = "Twin")
 	void SeekTo(double Seconds);
+
+	// 상태 저장. 한 시간(시뮬레이션)마다 스스로 저장하고, 대시보드는 대응안을 적용하기 직전에도 저장한다. 되감기는 가까운 저장본에서 이어 계산한다.
+	// 저장하는 것과 빠뜨리면 안 되는 것은 docs/simulation.md 의 "되감기"
+	void SaveState();
+	// 대시보드가 저장본에 붙이는 표시 (적용한 대응안 수 등). 0 은 대응안이 없는 기록
+	void SetSaveTag(int32 Tag) { SaveTag = Tag; }
+	// T 이전이고 Want(표시) 가 참인 가장 늦은 저장본으로 되돌린다. 그 뒤의 저장본은 버린다. 시각은 저장한 시각이 된다. 없으면 false
+	bool RestoreState(double T, TFunctionRef<bool(int32)> Want, int32& OutTag);
+	// 지금 시각까지의 기록을 실제 시각 Deadline (FPlatformTime::Seconds) 까지만 쌓는다. 다 쌓았으면 true. 일과 일 사이에서만 끊어서 결과는 같다
+	bool CatchUp(double Deadline) { return !bReady || UpdateVehicleLog(Deadline); }
+	double GetLogTime() const { return LogTime; }           // 기록을 쌓은 시각 (진행 표시)
+	// 여러 프레임에 나눠 쌓는 동안 시각과 화면을 세워 둔다. bPaused 는 건드리지 않는다
+	void SetHeld(bool bOn) { bHeld = bOn; }
+	bool IsHeld() const { return bHeld; }
+	// 이 안에서 부른 운영 이벤트는 대시보드가 되감을 때 다시 적용한다. 밖에서 (콘솔로) 부르면 그 뒤로는 저장하지 않아서 되감으면 예전처럼 사라진다
+	struct FPlanned
+	{
+		explicit FPlanned(ATwinFactory& F) : Guard(F.bFromDashboard, true) {}
+		TGuardValue<bool> Guard;
+	};
 
 	// 다음 배가 출항하는 시각으로 간다. 남은 배가 없으면 false
 	UFUNCTION(BlueprintCallable, Category = "Twin")
@@ -253,7 +273,7 @@ private:
 	void PaintLikeCar(int32 Slot);                         // 이 부품을 받을 차량의 색으로 칠한다
 	void StartVehicleLog();
 	void BeginRecording(int32 Warm);                       // 기록과 야적장을 비우고 지금 라인 위의 차부터 다시 적는다
-	void UpdateVehicleLog();                               // 지금 시각까지 라인에 들어오고 나간 차, 야적장에서 일어난 일을 기록한다
+	bool UpdateVehicleLog(double Deadline = 0.0);          // 지금 시각까지 라인에 들어오고 나간 차, 야적장에서 일어난 일을 기록한다. Deadline 이 있으면 그 실제 시각에 끊고 false
 	void DispatchToYard(int32 Vehicle, int64 Sequence, int32 Source, int64 Nth, double TOff);
 	// 차 한 대를 기록에 올린다. Nth 는 그 공장에서 몇 번째 차인지 (0부터). 기록 번호를 돌려준다
 	struct FPreset
@@ -368,4 +388,13 @@ private:
 	FOverridePlanner OverridePlanner;
 	int32 OverrideMisses = 0, RecordingStamp = 0;
 	TArray<TSet<int64>> ShipCars;                          // 운항 계획의 배마다 선적 줄에 넣은 차
+
+	// 상태 저장
+	struct FSaved;
+	TArray<TSharedPtr<FSaved>> Saves;                      // 시각 순서
+	void KeepState(double T);                              // 지금 상태를 T 의 저장본으로
+	void Touch() { bDirty |= OpsNow < 0.0 && !bFromDashboard; }  // 되감을 때 다시 하지 않을 일을 했다
+	int32 SaveTag = 0;
+	double NextSave = 0.0, LogTime = 0.0;
+	bool bDirty = false, bFromDashboard = false, bHeld = false;
 };

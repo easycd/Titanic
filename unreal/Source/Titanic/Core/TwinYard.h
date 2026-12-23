@@ -13,12 +13,39 @@
 #include "TwinVehicleLog.h"
 
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace Twin
 {
+// 다 짠 뒤로는 바꾸지 않는 목록. 상태를 저장해도 (FYardFlow 를 복사해도) 내용은 함께 쓴다. 함께 쓰는 중에 고치면 그때 따로 만든다
+template <typename T>
+class TSharedList
+{
+public:
+	operator const std::vector<T>&() const { return Get(); }
+	const std::vector<T>& Get() const { static const std::vector<T> None; return List ? *List : None; }
+	std::vector<T>& Edit()
+	{
+		if (!List || List.use_count() > 1)
+		{
+			List = List ? std::make_shared<std::vector<T>>(*List) : std::make_shared<std::vector<T>>();
+		}
+		return *List;
+	}
+	void Drop() { List.reset(); }
+	bool empty() const { return !List || List->empty(); }
+	size_t size() const { return List ? List->size() : 0; }
+	const T& operator[](size_t I) const { return (*List)[I]; }
+	typename std::vector<T>::const_iterator begin() const { return Get().begin(); }
+	typename std::vector<T>::const_iterator end() const { return Get().end(); }
+
+private:
+	std::shared_ptr<std::vector<T>> List;
+};
+
 // 높이가 붙은 길. 거리로 위치를 찾는다.
 class TWIN_API FRoadPath
 {
@@ -252,6 +279,10 @@ public:
 	bool Load(const JValue& Yard, const JValue& Ground, const std::vector<FYardSlot>& YardSlots, double Takt, std::string& Error);
 	bool IsReady() const { return bReady; }
 	void SetTakt(double Takt) { TaktSec = Takt; }           // Reset 과 함께 쓴다. 이미 짠 일정은 바뀌지 않는다
+	// 상태 저장. 저장한 것은 이 물체의 복사본이고, 되돌릴 때는 그대로 대입한다. 칸 목록은 가리키기만 하므로 FVehicleLog 도 같은 물체에 함께 되돌린다.
+	// Pack 은 복사본에서 다시 셈할 수 있는 큰 것(로봇이 차지하는 자리)을 비우고, Unpack 은 되돌린 뒤에 다시 채운다. 채우기 전에는 일정을 짜면 안 된다
+	void Pack();
+	void Unpack();
 	void Reset();                                          // 일정과 주차 상태를 모두 비운다
 
 	// 공장을 나온 차 한 대의 일정을 짠다. TOff 가 늘어나는 순서로 불러야 한다. 그 차에게 일어날 일을 Events 에 덧붙인다.
@@ -403,8 +434,8 @@ private:
 		double TExit = 0.0;                                // 칸에 차를 놓고 통로로 나온 시각
 		double Shift[3] = {0.0, 0.0, 0.0};                 // 구간마다 쉬지 않고 가는 동선의 시각에 더한 값 (Settle)
 		bool bClear = true;                                // 먼저 짠 일정을 모두 비켜 갔다
-		std::vector<FKey> Keys;                            // 로봇 조의 중심. 시각은 TStart 부터
-		std::vector<FYardRect> Prints;                     // TStart 부터 0.25초마다 차지하는 자리. 끝난 지 오래면 비운다
+		TSharedList<FKey> Keys;                            // 로봇 조의 중심. 시각은 TStart 부터
+		TSharedList<FYardRect> Prints;                     // TStart 부터 0.25초마다 차지하는 자리. 끝난 지 오래면 비운다
 		FWalk ToCar, ToWait;
 		// 칸에서 꺼내는 일 (Moves). Kind 1 은 배에 싣고, 2 는 Slot 으로 옮겨 세운다
 		int Kind = 0, From = -1, Ship = 0;
@@ -574,6 +605,7 @@ private:
 	const FJob* JobOf(long long Sequence) const;
 	double ClearDeparture(const FSource& Src, int Hub, int Bay, double Depart) const;
 	double CrossTime(const FLot& Lot, const FRoadPath& Path) const;      // 그 길로 달리는 차가 출발해서 건너는 곳을 지나기까지. 지나지 않으면 음수
+	void FillPrints(FJob& Job) const;
 	void Forget(double T);                                 // 오래전에 끝난 일의 Prints 를 비운다
 	void TargetOf(const FJob& Job, double T, FYardTarget& Out) const;
 	const FJob& Work(int Ref) const { return Ref >= 0 ? Jobs[static_cast<size_t>(Ref)] : Moves[static_cast<size_t>(-1 - Ref)]; }

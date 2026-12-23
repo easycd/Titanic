@@ -92,6 +92,8 @@ const FCarColor CarColors[] = {
 	{TEXT("2F4A3C"), TEXT("카디프 그린")},
 };
 
+const double SaveEvery = 3600.0;                           // 상태를 저장하는 간격 (시뮬레이션 초)
+const int32 MaxSaves = 24;                                 // 저장본 하나가 7~16 MB
 // 나머지 공장에서 나온 차의 순번은 공장 번호에 이 값을 곱한 데서 센다 (EV 공장은 라인 순번 그대로)
 const int64 SourceStride = 100000000;
 
@@ -405,6 +407,10 @@ void ATwinFactory::Tick(float DeltaSeconds)
 	if (Digital.IsValid())
 	{
 		Digital->Tick(DeltaSeconds);                        // 일시정지 중에도 바뀐다
+	}
+	if (bHeld)
+	{
+		return;                                             // 되감는 중. 다 쌓은 뒤에 한 번만 그린다
 	}
 	const double Step = bPaused ? 0.0 : static_cast<double>(DeltaSeconds) * TimeScale;
 	const double T0 = FPlatformTime::Seconds();
@@ -722,6 +728,9 @@ void ATwinFactory::StartVehicleLog()
 
 void ATwinFactory::BeginRecording(int32 Warm)
 {
+	Saves.Reset();
+	SaveTag = 0;
+	NextSave = TNumericLimits<double>::Max();               // 시작 상태를 다 쌓은 뒤에 저장한다
 	VehicleLog.Clear();
 	KindCache.Reset();
 	if (YardView.IsValid())
@@ -767,6 +776,8 @@ void ATwinFactory::BeginRecording(int32 Warm)
 	SourceStart = CarTimes(SeqBase, In, Off) ? Off : SimTime;
 	PreloadYard();
 	UpdateVehicleLog();
+	bDirty = false;                                         // 시작 상태의 사용 불가 칸까지가 처음이다
+	SaveState();
 	CarSeq.Init(MIN_int64, Cars.Num());
 	for (FSlotView& View : Views)
 	{
@@ -776,22 +787,26 @@ void ATwinFactory::BeginRecording(int32 Warm)
 	UpdateYard();
 }
 
-void ATwinFactory::UpdateVehicleLog()
+bool ATwinFactory::UpdateVehicleLog(double Deadline)
 {
 	const int32 Count = Scene.VehicleCount();
 	if (!bReady || Count <= 0)
 	{
-		return;
+		return true;
 	}
 	double InAt[2], OffAt[2];
 	Scene.VehicleEnds(InAt, OffAt);
-	for (;;)
+	for (int32 Step = 0;; ++Step)
 	{
+		if (Deadline > 0.0 && Step > 0 && FPlatformTime::Seconds() >= Deadline)
+		{
+			return false;                                   // 같은 SimTime 으로 다시 부르면 여기서 그대로 이어진다
+		}
 		// 들어오는 차, 나가는 차, 다른 공장에서 나온 차, 야적장에서 일어난 일 가운데 가장 이른 것부터 적어서 이력이 시각 순서가 되게 한다
 		double TIn = 0.0, TOff = 0.0, Unused = 0.0;
 		if (!CarTimes(SeqIn, TIn, Unused))
 		{
-			return;
+			return true;
 		}
 		// 시뮬레이션 모드에서는 EV 공장도 계획서에 남은 줄이 있을 때만 차를 낸다 (계획서의 마지막 차 뒤로는 생산을 멈춘다)
 		const bool bPlanned = !bSimMode || !Flow.IsReady() || Plan.Row(Flow.Source(0).Id, SeqIn - PlanBase) != nullptr;
@@ -816,6 +831,14 @@ void ATwinFactory::UpdateVehicleLog()
 		const double TYard = bYard ? YardEvents[YardHead].T : TNumericLimits<double>::Max();
 		// 다음에 적을 일의 시각까지 운영 일과 선적·재배치 일정을 먼저 짠다. 그 사이에 일어날 일이 생기면 다시 고른다
 		const double TNext = FMath::Min(FMath::Min3(SimTime, TYard, TSrc), FMath::Min(bOff ? TOff : SimTime, bIn ? TIn : SimTime));
+		LogTime = TNext;
+		if (TNext >= NextSave)
+		{
+			// 저장하려고 멈추는 시각을 새로 만들면 선적 일정이 달라진다. 정각을 넘기는 첫 일의 앞에서 저장한다
+			const double Mark = FMath::FloorToDouble(TNext / SaveEvery) * SaveEvery;
+			KeepState(Mark);
+			NextSave = Mark + SaveEvery;
+		}
 		if (RunOps(TNext) || PumpLoading(TNext) || PumpRelocations(TNext))
 		{
 			continue;
@@ -888,7 +911,7 @@ void ATwinFactory::UpdateVehicleLog()
 		}
 		else
 		{
-			break;
+			return true;
 		}
 	}
 }
@@ -1057,6 +1080,7 @@ int32 ATwinFactory::StartShipLoading()
 		return 0;
 	}
 	UpdateVehicleLog();
+	Touch();
 	return StartLoadingAt(SimTime);
 }
 
@@ -1173,16 +1197,19 @@ bool ATwinFactory::ExportVehicleLog(const FString& Folder)
 
 bool ATwinFactory::ParkVehicle(const FString& Vin, const FString& SlotId)
 {
+	Touch();
 	return VehicleLog.Park(VehicleLog.FindVehicle(TCHAR_TO_UTF8(*Vin)), VehicleLog.FindSlot(TCHAR_TO_UTF8(*SlotId)), SimTime);
 }
 
 bool ATwinFactory::UnparkVehicle(const FString& Vin)
 {
+	Touch();
 	return VehicleLog.Unpark(VehicleLog.FindVehicle(TCHAR_TO_UTF8(*Vin)), SimTime);
 }
 
 bool ATwinFactory::LoadVehicle(const FString& Vin, const FString& Ship)
 {
+	Touch();
 	const int32 Vehicle = VehicleLog.FindVehicle(TCHAR_TO_UTF8(*Vin));
 	const int32 Slot = Vehicle >= 0 ? VehicleLog.Vehicles()[static_cast<size_t>(Vehicle)].Slot : -1;
 	if (!VehicleLog.Load(Vehicle, TCHAR_TO_UTF8(*Ship), SimTime))
@@ -1195,6 +1222,7 @@ bool ATwinFactory::LoadVehicle(const FString& Vin, const FString& Ship)
 
 void ATwinFactory::SetSimTime(double Seconds)
 {
+	bDirty |= Seconds < SimTime;                            // 기록은 그대로 두고 시각만 뒤로 갔다 (점검용)
 	SimTime = Seconds;
 	for (FSlotView& View : Views)
 	{
@@ -1219,11 +1247,160 @@ void ATwinFactory::SeekTo(double Seconds)
 		return;
 	}
 	Seconds = FMath::Max(Seconds, StartTime);
-	if (Seconds < SimTime)
+	int32 Tag = 0;
+	if (Seconds < SimTime && !RestoreState(Seconds, [](int32 Saved) { return Saved == 0; }, Tag))
 	{
 		Restart();                                          // 기록은 앞으로만 쌓인다
 	}
 	SetSimTime(Seconds);
+}
+
+// 기록을 이어 쌓는 데 필요한 모든 것. ATwinFactory 나 Core 에 기록 중에 바뀌는 값을 더하면 여기에도 더한다.
+// Plan, Assignment 의 칸, Sailing, Scene, bSimMode 는 기록 중에 바뀌지 않는다 (바꾸면 BeginRecording 이 저장본을 버린다)
+struct ATwinFactory::FSaved
+{
+	double T = 0.0;
+	int32 Tag = 0;
+	bool bPin = false;                                     // 솎지 않는다 (시작 상태, 적용 직전)
+	Twin::FVehicleLog Log;
+	Twin::FYardFlow Flow;
+	TMap<int64, int32> VehicleOf;
+	TArray<int64> SeqOfVehicle, PlanSeqOfVehicle, SourceFirst, SourceNext;
+	TMap<int32, double> PresetOff;
+	int64 SeqBase = 0, SeqIn = 0, SeqOff = 0, PlanBase = 0;
+	double SourceStart = 0.0;
+	int32 Preloaded = 0, ShipTurn = 0, YardHead = 0, OverrideMisses = 0;
+	TArray<Twin::FYardEvent> YardEvents;
+	TArray<FOps> Ops;
+	TArray<FSourceDelay> SourceDelays;
+	TMap<FString, int32> Overrides;
+	TArray<TSet<int64>> ShipCars;
+};
+
+void ATwinFactory::KeepState(double T)
+{
+	if (bDirty)
+	{
+		return;
+	}
+	const double Began = FPlatformTime::Seconds();
+	const TSharedPtr<FSaved> S = MakeShared<FSaved>();
+	S->T = T;
+	S->Tag = SaveTag;
+	S->Log = VehicleLog;
+	S->Flow = Flow;
+	S->Flow.Pack();
+	S->VehicleOf = VehicleOf;
+	S->SeqOfVehicle = SeqOfVehicle;
+	S->PlanSeqOfVehicle = PlanSeqOfVehicle;
+	S->SourceFirst = SourceFirst;
+	S->SourceNext = SourceNext;
+	S->PresetOff = PresetOff;
+	S->SeqBase = SeqBase;
+	S->SeqIn = SeqIn;
+	S->SeqOff = SeqOff;
+	S->PlanBase = PlanBase;
+	S->SourceStart = SourceStart;
+	S->Preloaded = Preloaded;
+	S->ShipTurn = ShipTurn;
+	S->YardHead = YardHead;
+	S->OverrideMisses = OverrideMisses;
+	S->YardEvents = YardEvents;
+	S->Ops = Ops;
+	S->SourceDelays = SourceDelays;
+	S->Overrides = Overrides;
+	S->ShipCars = ShipCars;
+	Saves.Add(S);
+	// 많아지면 없애도 빈 사이가 가장 짧은 것부터 솎는다. 최근 세 개는 남긴다
+	while (Saves.Num() > MaxSaves)
+	{
+		int32 Drop = INDEX_NONE;
+		double Least = TNumericLimits<double>::Max();
+		for (int32 I = 1; I < Saves.Num() - 3; ++I)
+		{
+			const double Gap = Saves[I + 1]->T - Saves[I - 1]->T;
+			if (!Saves[I]->bPin && Gap < Least)
+			{
+				Least = Gap;
+				Drop = I;
+			}
+		}
+		if (Drop == INDEX_NONE)
+		{
+			break;
+		}
+		Saves.RemoveAt(Drop);
+	}
+	UE_LOG(LogTitanic, Verbose, TEXT("상태 저장: %.0f s, %.1f ms, %d개, 메모리 %.0f MB"), T, (FPlatformTime::Seconds() - Began) * 1000.0, Saves.Num(), FPlatformMemory::GetStats().UsedPhysical / 1048576.0);
+}
+
+void ATwinFactory::SaveState()
+{
+	if (!bReady || bDirty)
+	{
+		return;
+	}
+	if (Saves.IsEmpty() || Saves.Last()->T != SimTime || Saves.Last()->Tag != SaveTag)
+	{
+		KeepState(SimTime);
+	}
+	Saves.Last()->bPin = true;
+	NextSave = (FMath::FloorToDouble(SimTime / SaveEvery) + 1.0) * SaveEvery;
+}
+
+bool ATwinFactory::RestoreState(double T, TFunctionRef<bool(int32)> Want, int32& OutTag)
+{
+	int32 At = Saves.Num() - 1;
+	while (At >= 0 && (Saves[At]->T > T || !Want(Saves[At]->Tag)))
+	{
+		--At;
+	}
+	if (!bReady || At < 0)
+	{
+		return false;
+	}
+	Saves.SetNum(At + 1);
+	const FSaved& S = *Saves[At];
+	SimTime = LogTime = S.T;
+	SaveTag = OutTag = S.Tag;
+	NextSave = (FMath::FloorToDouble(SimTime / SaveEvery) + 1.0) * SaveEvery;
+	bDirty = false;
+	VehicleLog = S.Log;                                     // Flow 가 가리키는 칸 목록은 VehicleLog 안의 같은 물체다
+	Flow = S.Flow;
+	Flow.Unpack();
+	VehicleOf = S.VehicleOf;
+	SeqOfVehicle = S.SeqOfVehicle;
+	PlanSeqOfVehicle = S.PlanSeqOfVehicle;
+	SourceFirst = S.SourceFirst;
+	SourceNext = S.SourceNext;
+	PresetOff = S.PresetOff;
+	SeqBase = S.SeqBase;
+	SeqIn = S.SeqIn;
+	SeqOff = S.SeqOff;
+	PlanBase = S.PlanBase;
+	SourceStart = S.SourceStart;
+	Preloaded = S.Preloaded;
+	ShipTurn = S.ShipTurn;
+	YardHead = S.YardHead;
+	OverrideMisses = S.OverrideMisses;
+	YardEvents = S.YardEvents;
+	Ops = S.Ops;
+	SourceDelays = S.SourceDelays;
+	Overrides = S.Overrides;
+	ShipCars = S.ShipCars;
+	++RecordingStamp;
+	// 화면 쪽이 외워 둔 것. 다음 Tick 이 다시 채운다
+	KindCache.Reset();
+	if (YardView.IsValid())
+	{
+		YardView->ForgetParked();
+	}
+	CarSeq.Init(MIN_int64, Cars.Num());
+	for (FSlotView& View : Views)
+	{
+		View.bPainted = false;
+	}
+	return true;
 }
 
 bool ATwinFactory::SkipToNextDeparture()
@@ -1366,6 +1543,7 @@ int32 ATwinFactory::StartLoadingShip(int32 Ship, double T)
 
 void ATwinFactory::SetStartState(const FString& Path)
 {
+	Saves.Reset();                                          // 되감으면 새 시작 상태로 처음부터 쌓는다
 	StartStateOverride = Path.TrimStartAndEnd();
 }
 
@@ -1721,6 +1899,7 @@ void ATwinFactory::CloseSlots(const TArray<int32>& Slots, double From, double Un
 	const double Now = OpsTime();
 	if (From > Now)
 	{
+		Touch();
 		FOps Op;                                            // 시작 시각에 막는다. 그 전에는 꺼내 옮길 수 있다
 		Op.Kind = 2;
 		Op.T = From;
@@ -1731,6 +1910,7 @@ void ATwinFactory::CloseSlots(const TArray<int32>& Slots, double From, double Un
 		return;
 	}
 	SyncForOps();
+	Touch();
 	Flow.SetClosed(std::vector<int>(Slots.GetData(), Slots.GetData() + Slots.Num()), true);
 	if (Until >= 0.0)
 	{
@@ -1752,6 +1932,7 @@ void ATwinFactory::SetAmrDown(const TArray<int32>& Pairs, double From, double Un
 	const double Now = OpsTime();
 	if (From > Now)
 	{
+		Touch();
 		FOps Op;
 		Op.Kind = 3;
 		Op.T = From;
@@ -1762,6 +1943,7 @@ void ATwinFactory::SetAmrDown(const TArray<int32>& Pairs, double From, double Un
 		return;
 	}
 	SyncForOps();
+	Touch();
 	const double End = Until >= 0.0 ? Until : Now + 30.0 * 86400.0;
 	int32 Done = 0;
 	for (const int32 Pair : Pairs)
@@ -1794,6 +1976,7 @@ bool ATwinFactory::DelaySource(int32 Source, int32 Count, double DelayS, double 
 	}
 	if (From > OpsTime())
 	{
+		Touch();
 		FOps Op;                                            // 시작 시각 뒤에 나오는 첫 Count 대
 		Op.Kind = 4;
 		Op.T = From;
@@ -1805,6 +1988,7 @@ bool ATwinFactory::DelaySource(int32 Source, int32 Count, double DelayS, double 
 		return true;
 	}
 	SyncForOps();
+	Touch();
 	FSourceDelay& Delay = SourceDelays[Source];
 	if (Delay.Next < Delay.To)
 	{
@@ -1837,6 +2021,7 @@ int32 ATwinFactory::QueueRelocations(const std::vector<Twin::FYardRelocation>& L
 		return 0;
 	}
 	UpdateVehicleLog();
+	Touch();
 	const int32 Added = Flow.QueueRelocations(List, SimTime);
 	UE_LOG(LogTitanic, Display, TEXT("재배치 목록: %d줄 가운데 %d줄을 받았습니다."), static_cast<int32>(List.size()), Added);
 	return Added;
@@ -1850,6 +2035,7 @@ bool ATwinFactory::SetRobotSplit(const FString& Hub, int32 Park, int32 Reloc)
 		return false;
 	}
 	SyncForOps();
+	Touch();
 	Flow.SetPairSplit(H, Park, Reloc);
 	UE_LOG(LogTitanic, Display, TEXT("로봇 배분 %s: %d조 가운데 주차 %d조%s, 재배치 전용 %d조, 나머지 선적 (시각 %.0f s)"), *Hub, Flow.HubPairs(H), Flow.HubParkPairs(H),
 		Park < 0 ? TEXT("(기본 규칙)") : TEXT(""), Flow.HubRelocPairs(H), OpsTime());
@@ -1861,6 +2047,7 @@ void ATwinFactory::HoldSlots(const TArray<int32>& Slots)
 	if (bReady && Flow.IsReady() && !Slots.IsEmpty())
 	{
 		SyncForOps();
+		Touch();
 		Flow.SetNoPark(std::vector<int>(Slots.GetData(), Slots.GetData() + Slots.Num()), true);
 		UE_LOG(LogTitanic, Display, TEXT("사용 불가 예정 %d칸에는 지금부터 새 차를 세우지 않습니다 (시각 %.0f s)"), Slots.Num(), OpsTime());
 	}
@@ -1871,6 +2058,7 @@ void ATwinFactory::ClearRobotSplit()
 	if (bReady && Flow.IsReady())
 	{
 		SyncForOps();
+		Touch();
 		Flow.ClearPairSplit();
 		Flow.ClearNoPark();
 	}
@@ -1878,6 +2066,7 @@ void ATwinFactory::ClearRobotSplit()
 
 int32 ATwinFactory::AddSlotOverrides(const TMap<FString, int32>& ByVin)
 {
+	Touch();
 	int32 Added = 0;
 	for (const TPair<FString, int32>& It : ByVin)
 	{
@@ -2431,6 +2620,7 @@ void ATwinFactory::FillShipDecks(int32 Keep)
 		UE_LOG(LogTitanic, Warning, TEXT("이미 선적을 시작했습니다. 갑판은 선적 전에만 채울 수 있습니다."));
 		return;
 	}
+	Touch();
 	Flow.Prefill(Keep, SimTime);
 	UpdateYard();
 	UE_LOG(LogTitanic, Display, TEXT("운반선 갑판: 층마다 %d자리를 남기고 채웠습니다 (자리 %d)"), Keep, Flow.NumDeckSlots());

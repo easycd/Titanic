@@ -11,6 +11,7 @@
 #include "Serialization/JsonWriter.h"
 #include "Titanic.h"
 #include "TwinFactory.h"
+#include "Widgets/Layout/SWrapBox.h"
 
 #define LOCTEXT_NAMESPACE "DashResult"
 
@@ -372,24 +373,14 @@ double DashResult::Deadline(const ATwinFactory& Factory, const FDashRun& Run)
 	return Factory.GetSimTime() >= Departure ? Departure + Overtime : -1.0;
 }
 
-bool DashResult::Seek(ATwinFactory& Factory, FDashRun& Run, double T)
+double DashResult::FirstLook(const ATwinFactory& Factory, const FDashRun& Run)
 {
-	if (Run.bActive && !Run.bDone && Run.Ship >= 0)
+	if (!Run.bActive || Run.bDone || Run.Ship < 0)
 	{
-		// 잴 배가 떠난 뒤로는 조금씩 가면서 다 실었는지 본다
-		const double Departure = Factory.GetSailingPlan().Ships()[static_cast<size_t>(Run.Ship)].Departure;
-		for (double At = FMath::Max(Departure, Factory.GetSimTime()); At <= T; At += 300.0)
-		{
-			Factory.SeekTo(At);
-			Factory.SyncLog();
-			if (Tick(Factory, Run))
-			{
-				return true;
-			}
-		}
+		return -1.0;
 	}
-	Factory.SeekTo(T);
-	return false;
+	// 잴 배가 떠난 뒤로는 조금씩 가면서 다 실었는지 본다
+	return FMath::Max(Factory.GetSailingPlan().Ships()[static_cast<size_t>(Run.Ship)].Departure, Factory.GetSimTime());
 }
 
 int32 DashResult::NumMoved(const ATwinFactory& Factory, const FDashRun& Run)
@@ -572,7 +563,7 @@ TAttribute<FText> RunText(const FOwner& Owner, TFunction<FString(const FDashRun&
 	return TAttribute<FText>::CreateLambda([Owner, Fn]()
 	{
 		const FDash D = Owner.Pin();
-		return D.IsValid() && D->GetRun().bActive ? FText::FromString(Fn(D->GetRun())) : FText::GetEmpty();
+		return D.IsValid() && D->GetViewed().bActive ? FText::FromString(Fn(D->GetViewed())) : FText::GetEmpty();
 	});
 }
 
@@ -641,7 +632,7 @@ TSharedRef<SWidget> Table(const FOwner& Owner)
 				{
 					return FSlateColor(Ink());
 				}
-				const TArray<FRow> All = Rows(D->GetRun());
+				const TArray<FRow> All = Rows(D->GetViewed());
 				const int32 Tone = All.IsValidIndex(Row) ? All[Row].Tone[C] : 0;
 				return FSlateColor(Tone == 1 ? OnTime() : Tone == 2 ? Late() : C == 3 ? FLinearColor::White : C == 1 || C == 4 ? Sub() : Ink());
 			});
@@ -666,12 +657,44 @@ TSharedRef<SWidget> Table(const FOwner& Owner)
 				.Visibility(TAttribute<EVisibility>::CreateLambda([Owner, Row]()
 				{
 					const FDash D = Owner.Pin();
-					return D.IsValid() && D->GetRun().bActive && Rows(D->GetRun()).IsValidIndex(Row) ? EVisibility::Visible : EVisibility::Collapsed;
+					return D.IsValid() && D->GetViewed().bActive && Rows(D->GetViewed()).IsValidIndex(Row) ? EVisibility::Visible : EVisibility::Collapsed;
 				}))
 				[Ruled(Line(Row, false), FMargin(0.0f, 11.0f))]
 			];
 	}
 	return List;
+}
+
+// 지난 결과. 둘 이상일 때만. 이벤트, 대응 단계, 적용 시각
+TSharedRef<SWidget> PastResults(const FOwner& Owner)
+{
+	const TSharedRef<SWrapBox> List = SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(8.0, 8.0));
+	for (int32 I = 0; I < STwinDashboard::MaxResults; ++I)
+	{
+		const auto At = [Owner, I]() -> const FDashRun*
+		{
+			const FDash D = Owner.Pin();
+			return D.IsValid() && D->GetResults().IsValidIndex(I) ? D->GetResults()[I].Get() : nullptr;
+		};
+		List->AddSlot()
+		[
+			SNew(SBox)
+			.HeightOverride(30.0f)
+			.Visibility_Lambda([At]() { return At() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+			[
+				Button(TAttribute<FText>::CreateLambda([At]()
+				{
+					const FDashRun* Run = At();
+					return Run ? FText::FromString(FString::Printf(TEXT("%s · %s · %s"), EventName(Run->Order.Event.Kind), *FString(LevelName(Run->Level)).Replace(TEXT(" · "), TEXT(" ")), *Clock(Run->T0, false))) : FText::GetEmpty();
+				}), RunDo(Owner, [I](STwinDashboard& D) { D.ViewResult(I); }),
+				TAttribute<bool>::CreateLambda([Owner, At]() { const FDash D = Owner.Pin(); return D.IsValid() && At() == &D->GetViewed(); }), EButton::Normal, 12.5f, FMargin(12.0f, 0.0f))
+			]
+		];
+	}
+	return SNew(SBox)
+		.Padding(FMargin(0.0f, 14.0f, 0.0f, 0.0f))
+		.Visibility_Lambda([Owner]() { const FDash D = Owner.Pin(); return D.IsValid() && D->GetResults().Num() > 1 ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+		[List];
 }
 }
 
@@ -699,12 +722,12 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 	const auto Cut = [Owner]() -> TOptional<double>
 	{
 		const FDash D = Owner.Pin();
-		const FDashSummary* N = D.IsValid() ? LevelSummary(D->GetRun(), 0) : nullptr;
-		if (!N || !Measured(D->GetRun()))
+		const FDashSummary* N = D.IsValid() ? LevelSummary(D->GetViewed(), 0) : nullptr;
+		if (!N || !Measured(D->GetViewed()))
 		{
 			return TOptional<double>();
 		}
-		const FDashRun& Run = D->GetRun();
+		const FDashRun& Run = D->GetViewed();
 		const FShipLoad None = ShipLoad(Run.Order, 0, MeasuredShip(Run));
 		return Run.Level == 0 ? TOptional<double>(0.0) : None.Seconds < 0.0 || None.bWithin ? TOptional<double>() : TOptional<double>(None.Seconds - Run.Actual.LoadTimeS);
 	};
@@ -732,6 +755,7 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 							Text(RunText(Owner, [](const FDashRun& Run) { return FString(LevelName(Run.Level)).Replace(TEXT(" · "), TEXT(" ")); }), 13.0f, FSlateColor(Ink()), true)
 						]
 					]
+					+ SVerticalBox::Slot().AutoHeight()[PastResults(Owner)]
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 20.0f, 0.0f, 32.0f)
 					[
 						SNew(SHorizontalBox)
@@ -769,8 +793,8 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 									TAttribute<FSlateColor>::CreateLambda([Owner]()
 									{
 										const FDash D = Owner.Pin();
-										const bool bNone = !D.IsValid() || D->GetRun().Actual.Ships.IsEmpty();
-										return FSlateColor(bNone ? FLinearColor::White : D->GetRun().Actual.Ships[0].bOnTime ? OnTime() : Late());
+										const bool bNone = !D.IsValid() || D->GetViewed().Actual.Ships.IsEmpty();
+										return FSlateColor(bNone ? FLinearColor::White : D->GetViewed().Actual.Ships[0].bOnTime ? OnTime() : Late());
 									}), true),
 								[](const FDashRun& Run)
 								{
@@ -810,22 +834,22 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 									TAttribute<FSlateColor>::CreateLambda([Owner]()
 									{
 										const FDash D = Owner.Pin();
-										return FSlateColor(D.IsValid() && D->GetRun().Save == EDashSave::Failed ? Late() : Sub());
+										return FSlateColor(D.IsValid() && D->GetViewed().Save == EDashSave::Failed ? Late() : Sub());
 									}))
 							]
 							+ SVerticalBox::Slot().AutoHeight()
 							[
 								SNew(SBox)
-								.Visibility_Lambda([Owner]() { const FDash D = Owner.Pin(); return D.IsValid() && !D->GetRun().ExportText.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
+								.Visibility_Lambda([Owner]() { const FDash D = Owner.Pin(); return D.IsValid() && !D->GetViewed().ExportText.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
 								[
 									Text(RunText(Owner, [](const FDashRun& Run) { return Run.ExportText; }), 12.5f,
-										TAttribute<FSlateColor>::CreateLambda([Owner]() { const FDash D = Owner.Pin(); return FSlateColor(D.IsValid() && D->GetRun().bExportFailed ? Late() : Sub()); }))
+										TAttribute<FSlateColor>::CreateLambda([Owner]() { const FDash D = Owner.Pin(); return FSlateColor(D.IsValid() && D->GetViewed().bExportFailed ? Late() : Sub()); }))
 								]
 							]
 							+ SVerticalBox::Slot().AutoHeight()
 							[
 								SNew(SBox)
-								.Visibility_Lambda([Owner]() { const FDash D = Owner.Pin(); return D.IsValid() && !D->GetRun().Note.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
+								.Visibility_Lambda([Owner]() { const FDash D = Owner.Pin(); return D.IsValid() && !D->GetViewed().Note.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
 								[
 									Text(RunText(Owner, [](const FDashRun& Run) { return Run.Note; }), 12.5f, FSlateColor(Late()))
 								]
@@ -835,9 +859,19 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 						[
 							Tall(Button(LOCTEXT("Csv", "CSV 내보내기"), RunDo(Owner, [](STwinDashboard& D) { D.ExportResult(); }), false, EButton::Normal, 13.5f, FMargin(18.0f, 0.0f)))
 						]
+						+ SHorizontalBox::Slot().AutoWidth()
+						[
+							// 지난 결과의 대응안은 지금 기록에 없어서 되돌아갈 곳이 없다
+							SNew(SBox)
+							.Padding(FMargin(0.0f, 0.0f, 10.0f, 0.0f))
+							.Visibility_Lambda([Owner]() { const FDash D = Owner.Pin(); return D.IsValid() && D->IsViewingRun() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+							[
+								Tall(Button(LOCTEXT("Rerun", "다시 실행"), RunDo(Owner, [](STwinDashboard& D) { if (D.IsViewingRun()) { D.Rerun(); } }), false, EButton::Normal, 13.5f, FMargin(18.0f, 0.0f)))
+							]
+						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)
 						[
-							Tall(Button(LOCTEXT("Rerun", "다시 실행"), RunDo(Owner, [](STwinDashboard& D) { D.Rerun(); }), false, EButton::Normal, 13.5f, FMargin(18.0f, 0.0f)))
+							Tall(Button(LOCTEXT("Close", "닫기"), RunDo(Owner, [](STwinDashboard& D) { D.CloseSummary(); }), false, EButton::Normal, 13.5f, FMargin(18.0f, 0.0f)))
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
