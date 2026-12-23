@@ -14,6 +14,7 @@
 1, 2 만 있으면 화면의 대응안 비교가 돈다. 계산 서버가 아직 없으면 2 의 `jobs` 를 고정 값으로 채워 줘도 Unreal 은 그대로 그린다. 3 은 저장만 하면 된다.
 
 - 주소: Unreal 은 `unreal/Config/DefaultGame.ini` 의 `[/Script/Titanic.TwinDashboardSettings] ServerUrl` 로 부른다. 기본 `http://localhost:8080` (infra 의 서버 포트와 같다).
+- 주소를 실행 인자로 바꾸기: `Titanic.exe -ServerUrl=http://<주소>:8080`. 있으면 설정값보다 먼저 쓴다. `-ini:` 인자를 받지 않는 Shipping 빌드에서도 쓰려고 둔 것이다.
 - 본문: `Content-Type: application/json; charset=utf-8`. 요청 본문이 1~2 MB 이므로 Spring 의 요청 크기 제한을 4 MB 이상으로 둔다.
 - 같은 요청: Unreal 은 이벤트 입력 창마다 `Idempotency-Key` 를 하나 만들어 붙인다. 다시 보내면 같은 키다.
 - 조회: Unreal 은 1초마다 `GET` 하고 30초가 지나면 끝나지 않은 카드를 실패로 표시한다.

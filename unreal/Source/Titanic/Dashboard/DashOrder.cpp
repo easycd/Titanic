@@ -878,7 +878,7 @@ void FDashClient::DropOrder() const
 
 void FDashClient::SendCancel(const FString& OrderId)
 {
-	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const FString Base = UTwinDashboardSettings::Server();
 	if (Base.IsEmpty() || OrderId.IsEmpty())
 	{
 		return;
@@ -928,7 +928,7 @@ void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Eve
 	}
 	FactoryRef = &Factory;
 	IdempotencyKey = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphensLower);
-	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const FString Base = UTwinDashboardSettings::Server();
 	if (Base.IsEmpty())
 	{
 		UseFake();
@@ -943,7 +943,7 @@ void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Eve
 
 void FDashClient::Send()
 {
-	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const FString Base = UTwinDashboardSettings::Server();
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(OrderEndpoint(Base, TEXT("api/orders")));
 	Request->SetVerb(TEXT("POST"));
@@ -1066,7 +1066,7 @@ void FDashClient::Tick(double RealTime)
 
 void FDashClient::Poll()
 {
-	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const FString Base = UTwinDashboardSettings::Server();
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(OrderEndpoint(Base, TEXT("api/orders/") + Order.OrderId));
 	Request->SetVerb(TEXT("GET"));
@@ -1265,7 +1265,7 @@ void FDashClient::Retry(int32 Level)
 	Order.Error.Reset();
 	Order.Status = EDashOrder::Running;
 	Order.SentReal = FPlatformTime::Seconds();
-	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const FString Base = UTwinDashboardSettings::Server();
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(OrderEndpoint(Base, FString::Printf(TEXT("api/orders/%s/jobs/%s/attempts"), *Order.OrderId, *Job.JobId)));
 	Request->SetVerb(TEXT("POST"));

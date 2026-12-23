@@ -135,7 +135,7 @@ public:
 	static bool CanSend(const ATwinFactory* Factory);
 	static const TCHAR* NoSend() { return TEXT("시뮬레이션 모드에서만 계산 가능"); }
 
-	// 요청을 보낸다. 서버 주소는 UTwinDashboardSettings::ServerUrl
+	// 요청을 보낸다. 서버 주소는 UTwinDashboardSettings::Server()
 	void Submit(const ATwinFactory& Factory, const FDashEventInput& Event);
 	void Tick(double RealTime);                            // 결과 조회와 제한 시간
 	void Retry(int32 Level);                               // 실패한 단계를 다시 계산 (attempts)
