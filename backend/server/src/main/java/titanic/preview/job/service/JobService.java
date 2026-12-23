@@ -24,6 +24,7 @@ import titanic.preview.order.repository.OrderRepository;
 import titanic.preview.scorer.dto.EvaluateResult;
 import titanic.preview.scorer.dto.RecommendRequest.LevelSummary;
 import titanic.preview.scorer.dto.Recommendation;
+import java.time.Duration;
 
 /**
  * 시도의 상태를 바꾸는 트랜잭션들. 메서드 하나가 트랜잭션 하나다.
@@ -163,6 +164,15 @@ public class JobService {
             logAlreadyEnded(work);
         }
         return changed == 1;
+    }
+
+    /** 계산 서버 시간 제한(10초)과 추천 호출, 저장에 여유를 더한 값. 가정한 값이다 */
+    private static final Duration STALE_AFTER = Duration.ofSeconds(60);
+
+    @Transactional
+    public int interruptStale() {
+        Instant now = Instant.now();
+        return attempts.interruptStaleRunning(now, now.minus(STALE_AFTER));
     }
 
     private void logAlreadyEnded(JobWork work) {
