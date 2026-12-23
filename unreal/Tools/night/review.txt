@@ -1,7 +1,7 @@
 00_first_screen|24|Titanic.Time 5
 warm|10|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Sky 13|Titanic.Camera yard
 01_yard_day|5|Titanic.Sky 13
-02_yard_dusk|6|Titanic.Sky 18.4
+02_yard_dusk|6|Titanic.Sky 18.25
 03_yard_night|5|Titanic.Sky 23
 04_yard_dawn|6|Titanic.Sky 5.85
 05_mast_day|5|Titanic.Sky 13|Titanic.Camera at 3494 -318 7 3525 -375 27

@@ -26,7 +26,7 @@
 namespace
 {
 // 밤의 세기. 화면을 보며 맞추는 값이라 콘솔에서 바로 바꿀 수 있게 둔다 (다음 프레임에 반영된다)
-TAutoConsoleVariable<float> CVarStep(TEXT("Titanic.Sky.Step"), 30.0f, TEXT("해의 방향을 바꾸는 간격 (시뮬레이션 초). 바뀔 때마다 그림자를 다시 그린다"));
+TAutoConsoleVariable<float> CVarStep(TEXT("Titanic.Sky.Step"), 60.0f, TEXT("해의 방향을 바꾸는 간격 (시뮬레이션 초). 바뀔 때마다 그림자를 다시 그린다"));
 TAutoConsoleVariable<float> CVarMoon(TEXT("Titanic.Sky.Moon"), 0.07f, TEXT("보름달의 밝기 (낮의 해는 8)"));
 TAutoConsoleVariable<float> CVarFloor(TEXT("Titanic.Sky.Floor"), 0.45f, TEXT("달이 없는 밤에 남기는 밝기 (보름달에 대한 비율)"));
 TAutoConsoleVariable<float> CVarAmbient(TEXT("Titanic.Sky.Ambient"), 3.0f, TEXT("밤에 하늘빛을 키우는 배율"));
@@ -43,7 +43,7 @@ TAutoConsoleVariable<float> CVarMoonGlow(TEXT("Titanic.Sky.MoonGlow"), 0.5f, TEX
 TAutoConsoleVariable<float> CVarMoonDay(TEXT("Titanic.Sky.MoonDay"), 5.0f, TEXT("낮달을 밤보다 밝게 그리는 배율. 작으면 낮 하늘에 묻힌다"));
 TAutoConsoleVariable<float> CVarSunSize(TEXT("Titanic.Sky.SunSize"), 1.0f, TEXT("해의 지름 (도). 실제는 0.53도"));
 TAutoConsoleVariable<float> CVarSunGlow(TEXT("Titanic.Sky.SunGlow"), 400.0f, TEXT("해 원반의 밝기"));
-TAutoConsoleVariable<float> CVarDusk(TEXT("Titanic.Sky.Dusk"), 0.7f, TEXT("해가 낮을 때 노출을 낮추는 정도 (EV). 하늘이 하얗게 날아가지 않고 노을 색이 남는다"));
+TAutoConsoleVariable<float> CVarDusk(TEXT("Titanic.Sky.Dusk"), 1.1f, TEXT("해가 낮을 때 노출을 낮추는 정도 (EV). 하늘이 하얗게 날아가지 않고 노을 색이 남는다"));
 TAutoConsoleVariable<int32> CVarLights(TEXT("Titanic.Sky.Lights"), 0, TEXT("카메라 가까이의 등에 켜는 실제 빛의 수 (그림자 없음). 기본 0. 비교용"));
 
 const double SkyRadius = 3.0e7;                            // 하늘 반지름 300 km. 디지털 보기는 30 km 너머를 지운다
@@ -69,8 +69,8 @@ FLinearColor Through(double Altitude)
 FLinearColor Haze(float High, const FLinearColor& Day, const FLinearColor& Dark)
 {
 	struct FKey { float Key; FLinearColor Value; };
-	const FKey Keys[] = {{12.0f, Day}, {6.0f, FLinearColor(0.33f, 0.29f, 0.25f)}, {2.0f, FLinearColor(0.24f, 0.17f, 0.13f)}, {-1.0f, FLinearColor(0.12f, 0.085f, 0.085f)},
-		{-3.0f, FLinearColor(0.045f, 0.050f, 0.080f)}, {-6.0f, FLinearColor(0.010f, 0.014f, 0.026f)}, {-9.0f, Dark}};
+	const FKey Keys[] = {{12.0f, Day}, {6.0f, FLinearColor(0.33f, 0.29f, 0.25f)}, {2.0f, FLinearColor(0.17f, 0.115f, 0.085f)}, {-1.0f, FLinearColor(0.065f, 0.042f, 0.042f)},
+		{-3.0f, FLinearColor(0.030f, 0.032f, 0.052f)}, {-6.0f, FLinearColor(0.010f, 0.014f, 0.026f)}, {-9.0f, Dark}};
 	for (int32 I = 0; I < UE_ARRAY_COUNT(Keys); ++I)
 	{
 		if (High >= Keys[I].Key)
@@ -477,7 +477,7 @@ void UTwinSkySubsystem::Update(double Time)
 	Sky = Twin::SkyAt(Epoch + Time / 86400.0, Latitude, Longitude);
 	const float High = static_cast<float>(Sky.Sun.Altitude());
 	Night = Smooth(-0.5, -8.0, High);
-	Lamps = Smooth(SunsetAltitude + 0.3, SunsetAltitude - 0.7, High);
+	Lamps = Smooth(SunsetAltitude + 3.5, SunsetAltitude + 1.5, High);
 
 	// 해. 방향이 바뀌면 그림자를 모두 다시 그리므로 정해진 간격으로만 돌린다. 시각을 나눈 몫이라 되감아도 같은 자리로 온다
 	UDirectionalLightComponent* SunLight = CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent());
