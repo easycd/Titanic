@@ -4007,11 +4007,11 @@
    {"vin": "KMTGV9EA0TU001718", "seq": 1999, "region": "미국", "ship": "S1", "state": "PARKED"},
    {"vin": "KMTGV9EA2TU001719", "seq": 2000, "region": "미국", "ship": "S1", "state": "PARKED"}
   ],
-  "robots": {"B": 28, "C": 16},
+  "robots": {"B": 40, "C": 16},
   "closed_slots": [],
   "ships": [
-   {"ship": "S1", "departure_s": 158400, "capacity": 1452, "loaded": 0},
-   {"ship": "S2", "departure_s": 194400, "capacity": 1452, "loaded": 0}
+   {"ship": "S1", "departure_s": 133200, "load_start_s": 0, "capacity": 10800, "loaded": 0},
+   {"ship": "S2", "departure_s": 280800, "load_start_s": 133200, "capacity": 10800, "loaded": 0}
   ]
  }
 }

@@ -585,7 +585,7 @@ void DashResult::Send(const TSharedRef<FDashRun>& Run)
 		Run->SaveText = TEXT("끝까지 돌리지 않아 서버에 보내지 않음");
 		return;
 	}
-	FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	FString Base = UTwinDashboardSettings::Server();
 	while (Base.EndsWith(TEXT("/")))
 	{
 		Base.LeftChopInline(1);
