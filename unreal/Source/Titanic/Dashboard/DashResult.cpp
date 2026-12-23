@@ -477,8 +477,8 @@ void DashResult::Measure(const ATwinFactory& Factory, FDashRun& Run)
 	if (Run.ClosedSkipped > 0)
 	{
 		const FString Line = Run.Order.Event.Kind == EDashEvent::ZoneClosed
-			? FString::Printf(TEXT("사용 불가가 시작된 %s 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (막힘에 넣음)."), *TimeOfDay(Run.EventStart), Run.ClosedSkipped)
-			: FString::Printf(TEXT("앞선 사용 불가 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (막힘에 넣음)."), Run.ClosedSkipped);
+			? FString::Printf(TEXT("사용 불가가 시작된 %s 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (건너뛴 작업에 넣음)."), *TimeOfDay(Run.EventStart), Run.ClosedSkipped)
+			: FString::Printf(TEXT("앞선 사용 불가 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (건너뛴 작업에 넣음)."), Run.ClosedSkipped);
 		Run.Note = Run.Note.IsEmpty() ? Line : Run.Note + TEXT("\n") + Line;
 		UE_LOG(LogTitanic, Display, TEXT("%s"), *Line);
 	}

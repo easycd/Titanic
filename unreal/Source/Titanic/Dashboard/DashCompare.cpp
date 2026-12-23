@@ -8,6 +8,7 @@
 #include "Widgets/Layout/SConstraintCanvas.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SOverlay.h"
+#include "Misc/ScopeExit.h"
 
 #define LOCTEXT_NAMESPACE "DashCompare"
 
@@ -1138,6 +1139,9 @@ TSharedRef<SWidget> Arcs(const FOwner& Owner)
 			{
 				return;
 			}
+			// 화면 밖이나 아래의 구역(C1)이면 선과 화살표가 비교 카드 글 위로 내려온다. 카드 묶음의 위에서 자른다
+			P.Out.PushClip(FSlateClippingZone(P.Geometry.MakeChild(FVector2f(P.Size().X, FMath::Max(P.Size().Y - 408.0f, 0.0f)), FSlateLayoutTransform())));
+			ON_SCOPE_EXIT { P.Out.PopClip(); };
 			const FDashSnapshot& S = D->Snap();
 			const FDashOrder& O = D->GetOrder();
 			const auto Height = [&S](int32 Zone) { return S.Zones.IsValidIndex(Zone) ? static_cast<double>(S.Zones[Zone].Z) : 0.0; };
