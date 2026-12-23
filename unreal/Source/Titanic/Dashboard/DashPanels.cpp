@@ -716,7 +716,7 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 								}), 12.5f, FSlateColor(Sub()))
 							]
 							+ SHorizontalBox::Slot().FillWidth(1.0f)
-							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 14.0f, 0.0f)
 							[
 								// 재는 동안에는 적용 취소, 다 재면 같은 자리에 결과 요약
 								SNew(SBox).HeightOverride(24.0f)
@@ -732,7 +732,7 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 									}, false, EButton::Normal, 12.0f, FMargin(8.0f, 0.0f))
 								]
 							]
-							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 14.0f, 0.0f)
 							[
 								// 결과 요약을 닫고 이어서 재생한 뒤에 다시 연다
 								SNew(SBox).HeightOverride(24.0f)

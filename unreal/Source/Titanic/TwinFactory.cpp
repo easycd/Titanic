@@ -1283,6 +1283,7 @@ void ATwinFactory::KeepState(double T)
 	{
 		return;
 	}
+	const double Began = FPlatformTime::Seconds();
 	const TSharedPtr<FSaved> S = MakeShared<FSaved>();
 	S->T = T;
 	S->Tag = SaveTag;
@@ -1330,6 +1331,7 @@ void ATwinFactory::KeepState(double T)
 		}
 		Saves.RemoveAt(Drop);
 	}
+	UE_LOG(LogTitanic, Verbose, TEXT("상태 저장: %.0f s, %.1f ms, %d개, 메모리 %.0f MB"), T, (FPlatformTime::Seconds() - Began) * 1000.0, Saves.Num(), FPlatformMemory::GetStats().UsedPhysical / 1048576.0);
 }
 
 void ATwinFactory::SaveState()

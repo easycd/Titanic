@@ -319,8 +319,13 @@ void ATwinPawn::LookFrom(double EyeX, double EyeY, double EyeZ, double X, double
 
 bool ATwinPawn::CanLift() const
 {
+	return CanMove() && !IsTyping() && !IsWorking();
+}
+
+bool ATwinPawn::IsWorking() const
+{
 	const ATwinFactory* Factory = ATwinFactory::Find(GetWorld());
-	return CanMove() && !IsTyping() && !(Factory && Factory->IsHeld());      // 시각을 옮기며 계산하는 동안에도 받지 않는다
+	return Factory && Factory->IsHeld();
 }
 
 bool ATwinPawn::IsTyping() const
@@ -331,7 +336,7 @@ bool ATwinPawn::IsTyping() const
 
 void ATwinPawn::MoveForward(float Val)
 {
-	if (Val != 0.0f && !IsTyping())
+	if (Val != 0.0f && !IsTyping() && !IsWorking())
 	{
 		Super::MoveForward(Val);
 	}
@@ -339,7 +344,7 @@ void ATwinPawn::MoveForward(float Val)
 
 void ATwinPawn::MoveRight(float Val)
 {
-	if (Val != 0.0f && !IsTyping())
+	if (Val != 0.0f && !IsTyping() && !IsWorking())
 	{
 		Super::MoveRight(Val);
 	}
