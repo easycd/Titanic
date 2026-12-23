@@ -320,6 +320,7 @@ struct FSoak
 		Apply += Factory->GetApplyMs();
 		Longest = FMath::Max(Longest, DeltaTime * 1000.0);
 		Over50 += DeltaTime > 0.05f ? 1 : 0;
+		UE_CLOG(DeltaTime > 0.045f, LogTitanic, Display, TEXT("[오래] 긴 프레임 %.0f ms (%.0f초)"), DeltaTime * 1000.0f, Total);
 		if (Elapsed < 30.0f)
 		{
 			return true;
