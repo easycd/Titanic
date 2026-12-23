@@ -1,9 +1,11 @@
-"""별: 둥근 하늘(은하수의 옅은 빛)과 별마다 작은 사각형. 적도 좌표: +X 적경 0시, +Y 적경 6시, +Z 하늘의 북극.
-밝은 별 92개는 실제 자리(stars.csv), 나머지 2,600개는 은하수 쪽에 촘촘하게 뿌린다. 하늘 삼각형이 별보다 먼저 온다.
+"""별: 둥근 하늘(은하수의 옅은 빛)과 별마다 작은 사각형을 한 겹으로 이은 공. 적도 좌표: +X 적경 0시, +Y 적경 6시, +Z 하늘의 북극.
+밝은 별 92개는 실제 자리(stars.csv), 나머지 2,600개는 은하수 쪽에 촘촘하게 뿌린다.
 """
 import random
 import numpy as np
 from mathutils import noise
+from mathutils.geometry import delaunay_2d_cdt
+from mathutils.kdtree import KDTree
 
 for o in [o for o in bpy.data.objects if o.name.startswith("stars")]:
     bpy.data.objects.remove(o)
@@ -27,15 +29,6 @@ def milky(p):
     return max(0.0, math.exp(-(b / w) ** 2) * (.45 + .75 * core + .5 * n) * (1 - min(.8, dust)))
 
 
-bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=6, radius=1)
-dome = bpy.context.object
-dv = [v.co.copy() for v in dome.data.vertices]
-df = [tuple(reversed(p.vertices)) for p in dome.data.polygons]          # 안쪽에서 본다
-bpy.data.objects.remove(dome)
-verts, faces, uvs, cols = list(dv), list(df), [(0, 0)] * len(dv), []
-for p in dv:
-    m = milky(p) * .016
-    cols.append((m * .86, m * .92, m * 1.0))
 rnd = random.Random(1969)
 rows = []
 for line in open(bpy.app.driver_namespace["K"] + "\\stars.csv", encoding="utf-8"):
@@ -51,18 +44,65 @@ while len(rows) < 2700:
     if mag < 3.6 and any(p.dot(b) > .9986 for b in bright):
         continue
     rows.append((p, mag, TINT[rnd.choices("OBAFGKM", (1, 14, 22, 16, 14, 25, 8))[0]]))
+# 하늘과 별이 겹치지 않게 별의 네 귀퉁이까지 넣어 공 하나를 삼각형으로 덮는다. 겹치면 그리는 순서에 따라 별이 지워진다.
+# 하늘의 남극에서 평면에 비춰(원이 원으로 남는다) 들로네 삼각형으로 나눈다. 적위 -75도 아래는 울산에서 보이지 않아 비운다
+rows.sort(key=lambda r: r[1])
+pts, owner, edges = [], [], []
+stars = []
+taken = []
 for p, mag, tint in rows:
     flux = 10 ** (-.4 * mag)
-    lum = min(1.6, flux ** .62)                                      # 눈으로 볼 때처럼 밝기 차이를 조금 좁힌다
     s = .0030 + .0034 * min(1.0, flux) ** .5
+    if any(p.dot(q) > 1 - (2.2 * (s + r)) ** 2 / 2 for q, r in taken):      # 붙은 별은 밝은 쪽만 남긴다
+        continue
+    taken.append((p, s))
+    lum = min(1.6, flux ** .62)                                      # 눈으로 볼 때처럼 밝기 차이를 조금 좁힌다
     u = p.cross(Vector((0, 0, 1)) if abs(p.z) < .95 else Vector((1, 0, 0))).normalized()
     w = p.cross(u)
-    k = len(verts)
+    if p.z < math.sin(math.radians(-73)):
+        continue
+    k = len(pts)
+    edges += [(k, k + 1), (k + 1, k + 2), (k + 2, k + 3), (k + 3, k)]
     for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-        verts.append(p * .95 + u * (a * s) + w * (b * s))
-        uvs.append((a, b))
-        cols.append(tuple(c * lum for c in tint))
-    faces.append((k + 3, k + 2, k + 1, k))                            # 앞면이 가운데(보는 사람) 쪽
+        pts.append((p + u * (a * s) + w * (b * s)).normalized())
+        owner.append(len(stars) + 1)
+    stars.append((p, u, w, s, tuple(c * lum for c in tint)))
+bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=5, radius=1)
+dome = bpy.context.object
+tree = KDTree(len(stars))
+for i, r in enumerate(stars):
+    tree.insert(r[0], i)
+tree.balance()
+for v in dome.data.vertices:
+    q, i, d = tree.find(v.co)
+    if d > .02 and v.co.z > math.sin(math.radians(-75)):
+        pts.append(v.co.normalized())
+        owner.append(0)
+bpy.data.objects.remove(dome)
+_, _, tris, back, _, _ = delaunay_2d_cdt([Vector((p.x / (1 + p.z), p.y / (1 + p.z))) for p in pts], edges, [], 0, 1e-7)
+back = [i[0] for i in back]
+verts, faces, uvs, cols, count = [], [], [], [], [0] * len(stars)
+for t in tris:
+    ks = [back[i] for i in t]
+    vs = [pts[i] for i in ks]
+    if (vs[1] - vs[0]).cross(vs[2] - vs[0]).dot(vs[0]) > 0:             # 안쪽에서 본다
+        vs.reverse()
+        ks.reverse()
+    ids = {owner[i] for i in ks}
+    star = ids.pop() if len(ids) == 1 else 0
+    faces.append((len(verts), len(verts) + 1, len(verts) + 2))
+    for v in vs:
+        verts.append(v)
+        if star:
+            p, u, w, s, tint = stars[star - 1]
+            uvs.append((max(-1, min(1, round(v.dot(u) / s))), max(-1, min(1, round(v.dot(w) / s)))))
+            cols.append(tint)
+        else:
+            m = milky(v) * .016
+            uvs.append((0, 0))
+            cols.append((m * .86, m * .92, m))
+    if star:
+        count[star - 1] += 1
 me = bpy.data.meshes.new("stars")
 me.from_pydata(verts, [], faces)
 STARS = bpy.data.objects.new("stars", me)
@@ -70,5 +110,5 @@ coll("SKY").objects.link(STARS)
 ca = me.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
 ca.data.foreach_set("color", np.array([(*c, 1) for c in cols], np.float32).ravel())
 STAR_UV = uvs
-n = me.polygons[len(df)].normal
-print("하늘", len(df), "별", len(rows), "안쪽을 보는가", n.dot(rows[0][0]) < 0, me.polygons[0].normal.dot(dv[df[0][0]]) < 0)
+area = sum(p.area for p in me.polygons)
+print("별", len(stars), "삼각형", len(faces), "사각형이 온전한 별", sum(c == 2 for c in count), "빠진 점", len(pts) - len(set(back)), "넓이 / 4pi", round(area / (4 * math.pi), 4))

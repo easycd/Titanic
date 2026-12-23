@@ -42,7 +42,7 @@ sea = np.zeros(len(P))
 for la, lo, e, n, w in SEAS:
     d, a = local(la, lo)
     q = np.hypot((d * np.cos(a) + wx * 4.2) / e, (d * np.sin(a) + wy * 4.2) / n)       # 가장자리를 노이즈로 흐트러뜨린다
-    sea = np.maximum(sea, min(w, 1.0) * smooth(1.16, .90, q + fine * .10))
+    sea = np.maximum(sea, min(w, 1.0) * smooth(1.24, .80, q + fine * .22))
 for la, lo, km in ((51.62, -9.38, 101), (-5.38, -68.37, 150), (-44.4, -55.1, 110), (-1.6, -66.5, 60)):      # 바닥이 검은 크레이터
     d, a = local(la, lo)
     sea = np.maximum(sea, .95 * smooth(1.05, .80, d / (km / 2 / 30.3)))

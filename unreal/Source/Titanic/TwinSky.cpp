@@ -282,7 +282,7 @@ void UTwinSkySubsystem::PlaceLamps()
 
 	struct FKind
 	{
-		const TCHAR* Key;                                   // lights.json 의 묶음
+		const char* Key;                                    // lights.json 의 묶음
 		const TCHAR* Body;                                  // 새로 세우는 기둥. 기존 등은 없다
 		const TCHAR* Lens;
 		FVector Head;                                       // 자리에서 등까지 (등이 보는 쪽이 +X, m)
@@ -292,10 +292,10 @@ void UTwinSkySubsystem::PlaceLamps()
 		bool bWhite;
 	};
 	const FKind Kinds[] = {
-		{TEXT("road"), TEXT("surroundings__lamp_road"), TEXT("surroundings__lamp_road_lens"), FVector(2.4, 0.0, 9.9), 80.0, 1.1, 0.35f, 32.0f, false},
-		{TEXT("mast"), TEXT("surroundings__lamp_mast"), TEXT("surroundings__lamp_mast_lens"), FVector(1.6, 0.0, 38.0), 25.0, 9.0, 0.8f, 160.0f, true},
-		{TEXT("street"), nullptr, TEXT("surroundings__lamp_street_lens"), FVector(0.0, 0.0, -0.05), 90.0, 1.0, 0.3f, 28.0f, false},
-		{TEXT("flood"), nullptr, TEXT("surroundings__lamp_flood_lens"), FVector(0.1, 0.0, 0.0), 35.0, 1.3, 0.35f, 40.0f, false},
+		{"road", TEXT("surroundings__lamp_road"), TEXT("surroundings__lamp_road_lens"), FVector(2.4, 0.0, 9.9), 80.0, 1.1, 0.35f, 32.0f, false},
+		{"mast", TEXT("surroundings__lamp_mast"), TEXT("surroundings__lamp_mast_lens"), FVector(1.6, 0.0, 38.0), 25.0, 9.0, 0.8f, 160.0f, true},
+		{"street", nullptr, TEXT("surroundings__lamp_street_lens"), FVector(0.0, 0.0, -0.05), 90.0, 1.0, 0.3f, 28.0f, false},
+		{"flood", nullptr, TEXT("surroundings__lamp_flood_lens"), FVector(0.1, 0.0, 0.0), 35.0, 1.3, 0.35f, 40.0f, false},
 	};
 	const FLinearColor Warm(1.0f, 0.74f, 0.44f), White(0.90f, 0.96f, 1.0f);
 	UStaticMesh* GlowMesh = LoadMesh(TEXT("surroundings__lamp_glow"));

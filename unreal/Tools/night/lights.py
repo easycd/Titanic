@@ -127,11 +127,13 @@ class Site:
         self.water = ndi.binary_opening(bad, iterations=2)          # 땅이 없는 곳
         self.z = z = z[tuple(ndi.distance_transform_edt(bad, return_distances=False, return_indices=True))]
         low, high = np.zeros(z.shape, bool), np.zeros(z.shape, bool)
+        self.solid_top = z.copy()
         for t in G.pieces(names("plant", "f", "factories", "town", "yardworks", "works", "covers", "port", "green", "cars", "roads"),
                           lambda m: m not in ("walk_l", "walk_r", "g_asphalt", "g_bare", "g_rock") and not m.startswith("road_")):
             i, j, ok = G.index(t[:, 0], t[:, 1])
             i, j, h = i[ok], j[ok], t[ok, 2]
             over = h - z[j, i]
+            np.maximum.at(self.solid_top, (j, i), h.astype(z.dtype))
             k = (over > 0.35) & (over < ROAD["height"] + 1.0)
             low[j[k], i[k]] = True
             k = over > 0.35
@@ -424,7 +426,17 @@ def check(S, road, mast):
     head = road[:, :2] + np.c_[np.cos(np.radians(road[:, 3])), np.sin(np.radians(road[:, 3]))] * ROAD["arm"]
     d, _ = cKDTree(S.trees).query(np.vstack([head, foot[:, :2]]))
     print(f"  나무: {d.min():.2f} m")
-    return ok and d.min() > 1.5
+    ok &= bool(d.min() > 1.5)
+    # 조명탑 등판(z 34 m 위, 앞뒤 -1.75~2.65 m, 좌우 4.7 m)이 배나 높은 건물에 닿지 않는지
+    u, v = [a.ravel() for a in np.meshgrid(np.linspace(-1.75, 2.65, 10), np.linspace(-4.7, 4.7, 20))]
+    c, k = np.cos(np.radians(mast[:, 3:4])), np.sin(np.radians(mast[:, 3:4]))
+    hx, hy = mast[:, 0:1] + u * c - v * k, mast[:, 1:2] + u * k + v * c
+    ship = min(np.hypot(np.maximum(np.abs((hx - q["x"]) * a + (hy - q["y"]) * b) - q["length"] / 2, 0),
+                        np.maximum(np.abs((hy - q["y"]) * a - (hx - q["x"]) * b) - q["beam"] / 2, 0)).min()
+               for q in S.yard["ships"] for a, b in [(math.cos(math.radians(q["yaw"])), math.sin(math.radians(q["yaw"])))])
+    room = (mast[:, 2:3] + 34.0 - S.G.at(S.solid_top, hx, hy)).min()
+    print(f"  조명탑 등판: 배까지 {ship:.1f} m, 아래 물체와의 높이 차 {room:.1f} m")
+    return ok and ship > 5.0 and room > 3.0
 
 
 def main():
