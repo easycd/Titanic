@@ -1,0 +1,11 @@
+first_warm|22|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Sky noon|Titanic.Camera yard
+s_yard_noon|4
+s_hall_noon|4|Titanic.Camera factory
+s_digital_noon|5|Titanic.Camera yard|Titanic.Digital on
+s_pier_noon|5|Titanic.Digital off|Titanic.Camera pier
+s_west_sun|4|Titanic.Sky 17.25|Titanic.Camera at 3330 -250 30 2747 -1063 279
+s_west_set|4|Titanic.Sky 18.25
+s_west_blue|4|Titanic.Sky 18.7
+s_east_moon|4|Titanic.Sky 17.4|Titanic.Camera at 3330 -250 30 4164 300 170
+s_moon_close|4|Titanic.Sky 22.6|Titanic.Sky.MoonSize 10|Titanic.Camera at 3330 -250 30 4054 -939 1030
+s_moon_wide|4|Titanic.Sky.MoonSize 3|Titanic.Camera at 3330 -250 30 4054 -939 607
