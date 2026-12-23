@@ -51,6 +51,7 @@
 - [언리얼 프로젝트](docs/unreal.md)
 - [야적장과 차량 기록](docs/yard.md)
 - [야적장 물류와 시뮬레이션 모드](docs/simulation.md)
+- [시연 진행 안내](docs/demo.md)
 
 ## 개발 환경
 
