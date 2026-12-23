@@ -1,5 +1,5 @@
 // 낮과 밤에 쓰는 에셋: 별과 달, 새 등, 바닥 빛 지도와 그 재질. Titanic.Build night 또는 -run=TitanicBuild -night
-// 원본은 SourceArt/Night (GLB 는 Tools/night/night_kit.py 가 블렌더에서, LightMap.png 는 Tools/night/lights.py 가 만든다).
+// 원본은 SourceArt/Night (GLB 는 Tools/night/kit 이 블렌더에서, LightMap.png 는 Tools/night/lights.py 가 만든다).
 // 기존 메시와 재질은 건드리지 않는다.
 #include "TwinBuilder.h"
 
@@ -37,7 +37,7 @@
 
 namespace
 {
-const TCHAR* NightVersion = TEXT("// TwinNight 1");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
+const TCHAR* NightVersion = TEXT("// TwinNight 2");       // 셰이더를 고치면 번호를 올린다. 번호가 같은 재질은 다시 만들지 않는다
 
 // 별과 하늘. 메시 하나에 둥근 하늘과 별(작은 사각형)이 함께 있다. 색은 UV1 과 UV2 에, 별 안의 자리(-1~1)는 UV0 에 들어 있다.
 // 하늘빛은 엔진의 대기에서 읽으므로 별이 없는 곳은 원래 하늘과 같다.
@@ -197,7 +197,7 @@ UMaterialExpressionCustom* Custom(UMaterial* Mat, const TCHAR* Code, std::initia
 	{
 		FCustomInput& Input = Out->Inputs.AddDefaulted_GetRef();
 		Input.InputName = Source.Name;
-		Input.Input.Connect(0, Source.Node);
+		Input.Input.Connect(Source.Node->IsA<UMaterialExpressionVectorParameter>() ? 5 : 0, Source.Node);      // 벡터 값은 다섯째 핀이 RGBA 다
 	}
 	return Out;
 }

@@ -323,7 +323,7 @@ void UTwinSkySubsystem::PlaceLamps()
 			{
 				return nullptr;
 			}
-			UInstancedStaticMeshComponent* Part = NewObject<UInstancedStaticMeshComponent>(Holder, *FString::Printf(TEXT("%s_%s"), Kind.Key, What));
+			UInstancedStaticMeshComponent* Part = NewObject<UInstancedStaticMeshComponent>(Holder, *FString::Printf(TEXT("%s_%s"), ANSI_TO_TCHAR(Kind.Key), What));
 			Part->SetStaticMesh(Mesh);
 			if (Skin)
 			{
