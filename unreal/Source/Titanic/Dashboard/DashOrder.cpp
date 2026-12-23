@@ -214,6 +214,17 @@ FString FDashClient::RequestJson(const ATwinFactory& Factory, const FDashEventIn
 	}
 	W->WriteValue(TEXT("next_seq"), NextSeq >= 0 ? NextSeq : MaxSeq + 1);
 
+	// 앞서 적용한 출고 지연으로 아직 나오지 않은 차. 뒤의 차가 먼저 나와 next_seq 앞에 남기도 한다
+	W->WriteArrayStart(TEXT("delayed"));
+	for (const TPair<int64, double>& Car : Factory.GetDelayedPlan())
+	{
+		W->WriteObjectStart();
+		W->WriteValue(TEXT("seq"), Car.Key);
+		W->WriteValue(TEXT("off_s"), FMath::FloorToInt64(Car.Value));
+		W->WriteObjectEnd();
+	}
+	W->WriteArrayEnd();
+
 	// 빈칸이 아닌 칸. 차가 오는 중인 칸은 reserved
 	W->WriteArrayStart(TEXT("slots"));
 	TSet<int32> Taken;

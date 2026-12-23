@@ -225,6 +225,8 @@ public:
 	double ClosedUntil(int32 Slot) const;
 	// 아직 공장을 나오지 않은 첫 차의 계획서 seq. 계획서가 없으면 -1
 	int64 GetNextPlanSeq() const;
+	// 출고 지연으로 늦춰졌고 아직 공장에서 나오지 않은 차. 계획서의 seq 와 늦춰진 출고 시각, seq 순서. 예약한 지연도 넣는다
+	TArray<TPair<int64, double>> GetDelayedPlan() const;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Twin|Simulation", meta = (ClampMin = "0.0"))
 	double LoadLeadHours = 8.0;

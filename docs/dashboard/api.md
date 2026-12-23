@@ -41,7 +41,8 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `base_s` | 이벤트 입력 창을 연 순간의 시뮬레이션 시각. 이때 재생이 멈춘다 |
 | `yard.plan_ref` | 읽은 생산계획서 파일 이름 (`production_plan.csv`). 계산 서버는 저장소 `backend/scorer/data/demo/production_plan.csv` 를 쓴다(Unreal 의 `unreal/Content/Data/sim/production_plan.csv` 와 같은 파일, [backend.md](backend.md)) |
 | `yard.layout` | 칸 구조 판 `{"slots": 12150, "hash": "54e623adc5deb644"}`. 칸 구조 파일은 요청에 싣지 않고 계산 서버가 저장소의 `yard_slots.csv`, `yard_access.csv` 를 쓴다. `hash` 가 다르면 계산 서버는 400 으로 거절한다. 셈하는 법은 [backend.md](backend.md) |
-| `yard.next_seq` | 아직 공장을 나오지 않은 첫 차의 `seq` |
+| `yard.next_seq` | 아직 공장을 나오지 않은 첫 차의 `seq`. 앞서 적용한 출고 지연으로 늦은 차는 이보다 앞 번호여도 아직 공장에 있을 수 있다(`yard.delayed`) |
+| `yard.delayed[]` **(제안)** | 앞서 적용한 출고 지연으로 늦춰졌고 `base_s` 에 아직 공장을 나오지 않은 차. `{"seq": 3701, "off_s": 50400}`. `off_s` 는 늦춰진 출고 시각. `next_seq` 앞뒤의 차가 모두 들어가며, 여기 있는 차는 생산계획서의 `plan_off_s` 대신 `off_s` 에 나온다(두 번 세지 않는다). 없으면 빈 목록. 이번 요청의 `events` 로 늦어질 차는 넣지 않는다 |
 | `yard.slots[]` | 빈칸이 아닌 칸만. `slot`, `state`(`occupied`, `reserved`), `vin` |
 | `yard.vehicles[]` | 공장을 나왔고 아직 실리지 않은 차. `vin`, `seq`, `region`, `ship`, `plan_off_s`(생산계획서의 공장 출고 계획 시각, 없으면 실제로 나온 시각), `state` |
 | `yard.robots` | 인계 구역별 조 수 `{"B": 40, "C": 16}`. 고장 난 조는 뺀 수 |
