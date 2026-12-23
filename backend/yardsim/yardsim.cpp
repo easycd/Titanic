@@ -25,6 +25,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <map>
 #include <set>
@@ -109,6 +110,9 @@ struct FSim
 	FProductionPlan Plan;
 	FSailingPlan Sailing;
 	double Now = 0.0;                                      // SimTime
+	// 되감기 시험(unreal/Tools/check/core_test/rewind.cpp)이 쓴다. 정하지 않으면 아무 일도 하지 않는다
+	std::function<void(double)> BeforeStep;                // 다음 일을 짜기 직전. 그 일의 시각
+	std::function<bool()> Pause;                           // true 면 일 하나를 마친 자리에서 멈춘다. Update 를 다시 부르면 이어진다
 
 	std::deque<FYardEvent> Events;
 	std::unordered_map<long long, int> VehicleOf;
@@ -598,7 +602,7 @@ struct FSim
 	}
 
 	// UpdateVehicleLog: 가장 이른 일부터 적으면서, 그 시각까지의 운영 일·선적·재배치를 먼저 짠다
-	void Update()
+	bool Update()
 	{
 		const double Never = std::numeric_limits<double>::max();
 		double InAt[2], OffAt[2];
@@ -628,6 +632,14 @@ struct FSim
 			const bool bYard = !Events.empty() && Events.front().T <= Now;
 			const double TYard = bYard ? Events.front().T : Never;
 			const double TNext = std::min({Now, TYard, TSrc, bOff ? TOff : Now, bIn ? TIn : Now});
+			if (Pause && Pause())
+			{
+				return false;
+			}
+			if (BeforeStep)
+			{
+				BeforeStep(TNext);
+			}
 			if (RunOps(TNext) || Pump(TNext, true) || Pump(TNext, false))
 			{
 				continue;
@@ -671,6 +683,7 @@ struct FSim
 				break;
 			}
 		}
+		return true;
 	}
 
 	bool Pump(double T, bool bLoading)
