@@ -82,7 +82,7 @@ FString EtaText(const FDashShipEta* E)
 	return FString::Printf(TEXT("%s · %s"), *TimeOfDay(E->ExpectedS), E->bOnTime ? TEXT("정시") : TEXT("지연"));
 }
 
-// 배 하나의 선적 시간(base_s 부터). 응답에는 배별 끝난 시각이 없어, 정시인 배는 늦어도 언제까지인지만 안다
+// 배 하나의 선적 시간(base_s 부터). 응답에 배별 끝난 시각(done_s)이 없으면, 정시인 배는 늦어도 언제까지인지만 안다
 struct FShipLoad
 {
 	double Seconds = -1.0;                                   // 음수면 모름
@@ -98,6 +98,10 @@ FShipLoad ShipLoad(const FDashOrder& O, int32 Level, const FString& Ship)
 	if (O.bFake)
 	{
 		Out.Seconds = S.LoadTimeS;                              // 가짜 응답의 load_time_s 는 먼저 떠나는 배만이다
+	}
+	else if (E && E->DoneS >= BaseS)
+	{
+		Out.Seconds = E->DoneS - BaseS;
 	}
 	else if (E && E->bOnTime)
 	{
@@ -788,7 +792,7 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 									}
 									const FShipLoad A = ShipLoad(Run.Order, 0, MeasuredShip(Run)), B = ShipLoad(Run.Order, Run.Level, MeasuredShip(Run));
 									const double S = A.Seconds - B.Seconds;
-									// 정시인 배는 언제까지인지만 알아서 "이상" 이다
+									// 끝난 시각이 없는 정시 배는 언제까지인지만 알아서 "이상" 이다
 									return A.Seconds < 0.0 || B.Seconds < 0.0 || A.bWithin ? FString(TEXT("예측값 -"))
 										: TEXT("예측값 ") + Span(S) + (B.bWithin ? TEXT(" 이상") : S < -30.0 ? TEXT(" 늘어남") : TEXT(""));
 								}), 13.0f, FSlateColor(Sub()))

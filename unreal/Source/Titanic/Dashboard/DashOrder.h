@@ -38,6 +38,7 @@ struct FDashShipEta
 {
 	FString Ship;
 	double PlannedS = 0.0, ExpectedS = 0.0;
+	double DoneS = -1.0;                                   // 그 배의 차를 모두 실은 시각. 칸이 없거나 null 이면 -1
 	bool bOnTime = true;
 };
 

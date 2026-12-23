@@ -1096,6 +1096,7 @@ void FDashClient::Parse(const FString& Body)
 						Ship->TryGetStringField(TEXT("ship"), Eta.Ship);
 						Eta.PlannedS = Number(Ship, TEXT("planned_s"));
 						Eta.ExpectedS = Number(Ship, TEXT("expected_s"));
+						Eta.DoneS = Maybe(Ship, TEXT("done_s"));
 						Ship->TryGetBoolField(TEXT("on_time"), Eta.bOnTime);
 					}
 				}
