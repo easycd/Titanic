@@ -152,18 +152,24 @@ FString LeftText(const FDashRun& Run)
 	return Num(Run.Actual.NotLoaded) + TEXT("대") + (Run.LeftByShip.Num() > 1 && Run.Actual.NotLoaded > 0 ? TEXT(" (") + Ships + TEXT(")") : FString());
 }
 
-// 미선적 차량의 미대응 예측값과 실제값. 견줄 수 없거나(값이 없음, 중간 측정, 미대응을 적용) 같으면 By 가 Cars 가 아니다
-FDashGain CarGain(const FDashRun& Run)
+// 미대응 예측값과 실제값에서 처음 달라진 것. 다 재지 않았거나 미대응을 적용했으면 Same. Cut 은 잰 배가 달라 쓰지 않는다
+FDashGain RunGain(const FDashRun& Run)
 {
-	FDashGain G;
-	const int32 N = Run.Order.Jobs[0].bSummary ? Run.Order.Jobs[0].Summary.NotLoaded : -1, A = Run.Actual.NotLoaded;
-	if (Run.bDone && !Run.bPartial && Run.Level > 0 && N >= 0 && A >= 0 && N != A)
+	if (!Run.bDone || Run.bPartial || Run.Level <= 0 || !Run.Order.Jobs[0].bSummary)
 	{
-		G.By = FDashGain::EBy::Cars;
-		G.None = N;
-		G.Plan = A;
+		return FDashGain();
+	}
+	FDashGain G = GainOf(Run.Order.Jobs[0].Summary, Run.Actual);
+	if (G.By == FDashGain::EBy::Time)
+	{
+		G.By = FDashGain::EBy::Same;
 	}
 	return G;
+}
+
+bool IsCount(const FDashGain& G)
+{
+	return G.By == FDashGain::EBy::Cars || G.By == FDashGain::EBy::Ships;
 }
 
 // 지연인데 몇 시간인지 모르는 배. 미선적 차량이 남으면 예상 출항이 계획 그대로다
@@ -201,11 +207,11 @@ TArray<FRow> Rows(const FDashRun& Run)
 		R.Tone[1] = N.NotLoaded > 0 ? 2 : 0;
 		R.Tone[2] = P.NotLoaded > 0 ? 2 : 0;
 		R.Tone[3] = bAct && A.NotLoaded > 0 ? 2 : 0;
-		const FDashGain G = CarGain(Run);
+		const FDashGain G = RunGain(Run);
 		R.Tone[5] = G.By != FDashGain::EBy::Cars ? 0 : G.IsWorse() ? 2 : 1;
 	}
 	{
-		FDashGain Versus = CarGain(Run);
+		FDashGain Versus = RunGain(Run);
 		Versus.Cut = N.LoadTimeS - A.LoadTimeS;
 		const bool bDone = Measured(Run);
 		const bool bSame = bDone && (O.bFake || P.Ships.Num() <= 1);   // 예측값이 여러 배면 잰 배와 견줄 수 없다
@@ -814,9 +820,9 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 		const FShipLoad None = ShipLoad(Run.Order, 0, MeasuredShip(Run));
 		return Run.Level == 0 ? TOptional<double>(0.0) : None.Seconds < 0.0 || None.bWithin ? TOptional<double>() : TOptional<double>(None.Seconds - Run.Actual.LoadTimeS);
 	};
-	// 미선적 차량 수가 미대응과 다르면 단축 시간 대신 그것을 크게
-	const auto Cars = [Owner]() { const FDash D = Owner.Pin(); return D.IsValid() && D->GetViewed().bActive ? CarGain(D->GetViewed()) : FDashGain(); };
-	const auto OnCars = [Cars](bool bCars) { return TAttribute<EVisibility>::CreateLambda([Cars, bCars]() { return (Cars().By == FDashGain::EBy::Cars) == bCars ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; }); };
+	// 미선적 차량 수나 지연 배 수가 미대응과 다르면 단축 시간 대신 그것을 크게
+	const auto Gain = [Owner]() { const FDash D = Owner.Pin(); return D.IsValid() && D->GetViewed().bActive ? RunGain(D->GetViewed()) : FDashGain(); };
+	const auto OnCount = [Gain](bool bCount) { return TAttribute<EVisibility>::CreateLambda([Gain, bCount]() { return IsCount(Gain()) == bCount ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; }); };
 	const auto Count = [Owner](TFunction<int64(const FDashRun&)> Fn, const TCHAR* Unit)
 	{
 		return BigNumber(RunText(Owner, [Fn](const FDashRun& Run) { return Num(Fn(Run)); }), FText::FromString(Unit), 34.0f, 19.0f, FSlateColor(FLinearColor::White));
@@ -848,10 +854,10 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 56.0f, 0.0f)
 						[
 							SNew(SVerticalBox)
-							+ SVerticalBox::Slot().AutoHeight()[Text(RunText(Owner, [](const FDashRun& Run) { const FString Ship = MeasuredShip(Run); return CarGain(Run).By == FDashGain::EBy::Cars ? FString(TEXT("미선적 차량 · 미대응 대비")) : (Ship.IsEmpty() ? Ship : Ship + TEXT(" ")) + TEXT("단축 시간 · 미대응 대비"); }), 13.0f, FSlateColor(Sub()))]
+							+ SVerticalBox::Slot().AutoHeight()[Text(RunText(Owner, [](const FDashRun& Run) { const FString Ship = MeasuredShip(Run); const FDashGain G = RunGain(Run); return IsCount(G) ? FString(G.By == FDashGain::EBy::Cars ? TEXT("미선적 차량 · 미대응 대비") : TEXT("지연 선박 · 미대응 대비")) : (Ship.IsEmpty() ? Ship : Ship + TEXT(" ")) + TEXT("단축 시간 · 미대응 대비"); }), 13.0f, FSlateColor(Sub()))]
 							+ SVerticalBox::Slot().AutoHeight()
 							[
-								SNew(SBox).Visibility(OnCars(false))
+								SNew(SBox).Visibility(OnCount(false))
 								[
 									BigTime(Cut, 72.0f, 30.0f, TAttribute<FSlateColor>::CreateLambda([Cut]() { return FSlateColor(Cut().Get(0.0) < -30.0 ? Late() : Accent()); }),
 										[Cut]() { return FString(Cut().Get(0.0) < -30.0 ? TEXT(" 늘어남") : TEXT("")); })
@@ -859,10 +865,11 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 							]
 							+ SVerticalBox::Slot().AutoHeight()
 							[
-								SNew(SBox).Visibility(OnCars(true))
+								SNew(SBox).Visibility(OnCount(true))
 								[
-									BigChange([Cars](bool bNone) { const FDashGain G = Cars(); return Num(bNone ? G.None : G.Plan); }, FText::FromString(TEXT("대")), 52.0f, 24.0f,
-										TAttribute<FSlateColor>::CreateLambda([Cars]() { return FSlateColor(Cars().IsWorse() ? Late() : Accent()); }))
+									BigChange([Gain](bool bNone) { const FDashGain G = Gain(); return Num(bNone ? G.None : G.Plan); },
+										RunText(Owner, [](const FDashRun& Run) { return FString(RunGain(Run).By == FDashGain::EBy::Cars ? TEXT("대") : TEXT("척")); }), 52.0f, 24.0f,
+										TAttribute<FSlateColor>::CreateLambda([Gain]() { return FSlateColor(Gain().IsWorse() ? Late() : Accent()); }))
 								]
 							]
 							+ SVerticalBox::Slot().AutoHeight()
@@ -875,7 +882,12 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 									{
 										return FString();
 									}
-									if (CarGain(Run).By == FDashGain::EBy::Cars)
+									const FDashGain G = RunGain(Run);
+									if (G.By == FDashGain::EBy::Ships)
+									{
+										return FString::Printf(TEXT("예측값 %d척"), LateShips(*P, Run.Actual));
+									}
+									if (G.By == FDashGain::EBy::Cars)
 									{
 										return P->NotLoaded < 0 ? FString(TEXT("예측값 -")) : FString::Printf(TEXT("예측값 %s대"), *Num(P->NotLoaded));
 									}
