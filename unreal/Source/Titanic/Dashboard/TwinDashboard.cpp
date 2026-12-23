@@ -359,7 +359,7 @@ void STwinDashboard::UndoApply()
 		return;
 	}
 	const double Base = Applied.Last().T0;
-	Client->Cancel();                                      // 나머지 단계를 아직 계산하는 중일 수 있다
+	Client->Cancel();                                      // 적용한 주문이면 화면에서만 버리고 서버에는 보내지 않는다 (Keep)
 	PreviewLevel = INDEX_NONE;
 	Replay(Base, Applied.Num() - 1, [this]()
 	{
@@ -984,6 +984,7 @@ void STwinDashboard::Apply(int32 Level)
 		UE_LOG(LogTitanic, Warning, TEXT("계산이 끝난 대응안이 아니라 적용하지 않았습니다."));
 		return;
 	}
+	Client->Keep();
 	FDashApplied Item;
 	Item.Order = Order;
 	Item.Level = Level;

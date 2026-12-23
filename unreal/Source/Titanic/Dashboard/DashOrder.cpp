@@ -855,8 +855,46 @@ bool FDashClient::CanSend(const ATwinFactory* Factory)
 	return Factory && Factory->IsSimulation();
 }
 
+void FDashClient::DropOrder() const
+{
+	// 가짜 응답은 서버에 없고, 적용한 주문은 실제값을 보낼 때까지 쓴다
+	const bool bLeft = Algo::AnyOf(Order.Jobs, [](const FDashJob& J) { return J.Status != EDashJob::Done && J.Status != EDashJob::Cancelled; });
+	if (!Order.bFake && !bKeep && !Order.OrderId.IsEmpty() && bLeft)
+	{
+		SendCancel(Order.OrderId);
+	}
+}
+
+void FDashClient::SendCancel(const FString& OrderId)
+{
+	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	if (Base.IsEmpty() || OrderId.IsEmpty())
+	{
+		return;
+	}
+	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(OrderEndpoint(Base, FString::Printf(TEXT("api/orders/%s/cancel"), *OrderId)));
+	Request->SetVerb(TEXT("POST"));
+	Request->SetTimeout(ReplyLimit);
+	Request->OnProcessRequestComplete().BindLambda([OrderId](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
+	{
+		const int32 Code = bOk && Response.IsValid() ? Response->GetResponseCode() : 0;
+		if (Code == 200)
+		{
+			UE_LOG(LogTitanic, Display, TEXT("서버의 계산을 취소했습니다: %s"), *OrderId);
+		}
+		else
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("서버의 계산을 취소하지 못했습니다 (응답 %d): %s"), Code, *OrderId);
+		}
+	});
+	Request->ProcessRequest();
+}
+
 void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Event)
 {
+	DropOrder();                                           // `수정` 뒤에 다시 요청했다. 앞 주문은 더 보지 않는다
+	bKeep = false;
 	if (!CanSend(&Factory))
 	{
 		Order = FDashOrder();
@@ -906,12 +944,21 @@ void FDashClient::Send()
 	Request->OnProcessRequestComplete().BindLambda([Weak, Key = IdempotencyKey](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
 	{
 		const TSharedPtr<FDashClient> Self = Weak.Pin();
+		const int32 Code = Response.IsValid() ? Response->GetResponseCode() : 0;
 		if (!Self.IsValid() || Self->IdempotencyKey != Key || Self->Order.Status != EDashOrder::Sending)
 		{
+			// 주문 번호가 오기 전에 그만뒀다. 이제 온 번호로 취소한다
+			TSharedPtr<FJsonObject> Late;
+			FString OrderId;
+			if (Self.IsValid() && bOk && (Code == 200 || Code == 202)
+				&& FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Late) && Late.IsValid()
+				&& Late->TryGetStringField(TEXT("order_id"), OrderId) && OrderId != Self->Order.OrderId)
+			{
+				SendCancel(OrderId);
+			}
 			return;
 		}
 		Self->bWaiting = false;
-		const int32 Code = Response.IsValid() ? Response->GetResponseCode() : 0;
 		if (!bOk || Code == 0)
 		{
 			// 서버에 연결되지 않았다(응답 없음). 이때만 가짜 응답을 쓴다
@@ -1066,7 +1113,8 @@ void FDashClient::Parse(const FString& Body)
 			J->TryGetStringField(TEXT("job_id"), Job.JobId);
 			FString Status;
 			J->TryGetStringField(TEXT("status"), Status);
-			Job.Status = Status == TEXT("DONE") ? EDashJob::Done : Status == TEXT("FAILED") ? EDashJob::Failed : Status == TEXT("RUNNING") ? EDashJob::Running : EDashJob::Queued;
+			Job.Status = Status == TEXT("DONE") ? EDashJob::Done : Status == TEXT("FAILED") ? EDashJob::Failed : Status == TEXT("RUNNING") ? EDashJob::Running
+				: Status == TEXT("CANCELLED") ? EDashJob::Cancelled : EDashJob::Queued;
 			J->TryGetStringField(TEXT("failure_reason"), Job.Failure);
 			const TSharedPtr<FJsonObject>* Summary = nullptr;
 			if (J->TryGetObjectField(TEXT("summary"), Summary))
@@ -1161,9 +1209,16 @@ void FDashClient::Parse(const FString& Body)
 	bool bAllEnded = true;
 	for (const FDashJob& Job : Order.Jobs)
 	{
-		bAllEnded &= Job.Status == EDashJob::Done || Job.Status == EDashJob::Failed;
+		bAllEnded &= Job.Status == EDashJob::Done || Job.Status == EDashJob::Failed || Job.Status == EDashJob::Cancelled;
 	}
-	if (Status == TEXT("DONE") || (bAllEnded && Order.Recommended != INDEX_NONE))
+	if (Status == TEXT("CANCELLED"))
+	{
+		// 취소된 요청은 더 바뀌지 않는다. 다시 묻지 않는다
+		Order.Status = EDashOrder::Done;
+		Order.Error = TEXT("취소된 요청입니다. 새로 요청해 주세요.");
+		Order.ElapsedS = FPlatformTime::Seconds() - Order.SentReal;
+	}
+	else if (Status == TEXT("DONE") || (bAllEnded && Order.Recommended != INDEX_NONE))
 	{
 		Order.Status = EDashOrder::Done;
 		Order.ElapsedS = FPlatformTime::Seconds() - Order.SentReal;
