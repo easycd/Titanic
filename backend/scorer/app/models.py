@@ -99,7 +99,7 @@ class YardState(Loose):
     next_seq: Optional[int] = None
     slots: list[SlotState] = Field(default_factory=list)
     vehicles: list[Vehicle] = Field(default_factory=list)
-    robots: dict[str, int] = Field(default_factory=lambda: {"B": 28, "C": 16})
+    robots: dict[str, int] = Field(default_factory=lambda: {"B": 40, "C": 16})   # Unreal 83fc301 에서 B 28 → 40
     layout: Optional[Layout] = None                             # api.md 확정 (2026-12-18)
     closed_slots: list[Union[ClosedRange, str]] = Field(default_factory=list)   # 범위 모양(확정). 예전 칸 이름 글자도 받는다
     ships: Optional[list[Ship]] = None                          # api.md 확정 (2026-12-18)
