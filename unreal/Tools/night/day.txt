@@ -1,0 +1,75 @@
+first_warm|22|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Sky 4|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0400_east|3|Titanic.Sky 4|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0400_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0500_east|3|Titanic.Sky 5|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0500_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0515_east|3|Titanic.Sky 5.25|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0515_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0530_east|3|Titanic.Sky 5.5|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0530_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0545_east|3|Titanic.Sky 5.75|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0545_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0600_east|3|Titanic.Sky 6|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0600_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0615_east|3|Titanic.Sky 6.25|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0615_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0630_east|3|Titanic.Sky 6.5|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0630_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0645_east|3|Titanic.Sky 6.75|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0645_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0700_east|3|Titanic.Sky 7|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0700_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0800_east|3|Titanic.Sky 8|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0800_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d0900_east|3|Titanic.Sky 9|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d0900_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1000_east|3|Titanic.Sky 10|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1000_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1100_east|3|Titanic.Sky 11|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1100_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1200_east|3|Titanic.Sky 12|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1200_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1300_east|3|Titanic.Sky 13|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1300_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1400_east|3|Titanic.Sky 14|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1400_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1500_east|3|Titanic.Sky 15|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1500_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1600_east|3|Titanic.Sky 16|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1600_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1700_east|3|Titanic.Sky 17|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1700_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1715_east|3|Titanic.Sky 17.25|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1715_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1730_east|3|Titanic.Sky 17.5|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1730_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1745_east|3|Titanic.Sky 17.75|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1745_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1800_east|3|Titanic.Sky 18|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1800_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1815_east|3|Titanic.Sky 18.25|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1815_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1830_east|3|Titanic.Sky 18.5|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1830_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1845_east|3|Titanic.Sky 18.75|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1845_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d1900_east|3|Titanic.Sky 19|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d1900_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d2000_east|3|Titanic.Sky 20|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d2000_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d2100_east|3|Titanic.Sky 21|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d2100_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d2200_east|3|Titanic.Sky 22|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d2200_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_d2300_east|3|Titanic.Sky 23|Titanic.Camera at 3330 -250 30 4019 474 279
+day_d2300_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_n0000_east|3|Titanic.Sky 24|Titanic.Camera at 3330 -250 30 4019 474 279
+day_n0000_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_n0100_east|3|Titanic.Sky 25|Titanic.Camera at 3330 -250 30 4019 474 279
+day_n0100_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_n0200_east|3|Titanic.Sky 26|Titanic.Camera at 3330 -250 30 4019 474 279
+day_n0200_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_n0300_east|3|Titanic.Sky 27|Titanic.Camera at 3330 -250 30 4019 474 279
+day_n0300_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279
+day_n0400_east|3|Titanic.Sky 28|Titanic.Camera at 3330 -250 30 4019 474 279
+day_n0400_west|1.5|Titanic.Camera at 3330 -250 30 2640 -974 279

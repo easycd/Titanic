@@ -49,6 +49,7 @@
 - [공장 조사](docs/factory-research.md)
 - [배치와 동작](docs/layout.md)
 - [언리얼 프로젝트](docs/unreal.md)
+- [낮과 밤](docs/day-night.md)
 - [야적장과 차량 기록](docs/yard.md)
 - [야적장 물류와 시뮬레이션 모드](docs/simulation.md)
 - [시연 진행 안내](docs/demo.md)

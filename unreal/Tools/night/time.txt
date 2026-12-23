@@ -1,0 +1,15 @@
+first_warm|22|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Sky auto|Titanic.Camera yard
+t_night|3
+t_noon_0|0.3|Titanic.Time 129600
+t_noon_1|3
+t_back_0|0.3|Titanic.Time 90000
+t_back_1|3
+t_dusk60_a|0.5|Titanic.Time 151000|Titanic.TimeScale 60
+t_dusk60_b|8
+t_dusk60_c|8
+t_dusk60_d|20
+t_dawn60_a|0.5|Titanic.Time 192600
+t_dawn60_b|10
+t_dawn60_c|20
+lights_off|4|Titanic.TimeScale 1|Titanic.Sky 23|Titanic.Camera at 3392 -195 7 3440 -150 0
+lights_on|4|Titanic.Sky.Lights 4

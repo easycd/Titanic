@@ -74,4 +74,5 @@ private:
 	FBox2D Hall = FBox2D(ForceInit);                       // 공장 건물 바닥 (cm)
 	TSharedPtr<class FExposureReader, ESPMode::ThreadSafe> Reader;
 	float Seen[2] = {0.0f, 0.0f};                          // 원래 화면에서 마지막으로 본 노출 (밖, 건물 안)
+	float SeenNight = 0.0f;                                // 그때의 밤 정도 (0 낮 ~ 1 밤)
 };

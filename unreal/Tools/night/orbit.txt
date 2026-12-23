@@ -1,0 +1,23 @@
+first_warm|22|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Sky 6.5|Titanic.Camera at 3330 -250 30 4019 474 279
+sun_0615|3|Titanic.Sky 6.25|Titanic.Camera at 3330 -250 30 4080 411 354
+sun_0700|3|Titanic.Sky 7|Titanic.Camera at 3330 -250 30 4080 411 354
+sun_0800|3|Titanic.Sky 8|Titanic.Camera at 3330 -250 30 4080 411 354
+sun_1000|3|Titanic.Sky 10|Titanic.Camera at 3330 -250 30 4054 -939 930
+sun_1215|3|Titanic.Sky 12.25|Titanic.Camera at 3330 -250 30 4054 -939 930
+sun_1430|3|Titanic.Sky 14.5|Titanic.Camera at 3330 -250 30 4054 -939 930
+sun_1630|3|Titanic.Sky 16.5|Titanic.Camera at 3330 -250 30 2747 -1063 354
+sun_1730|3|Titanic.Sky 17.5|Titanic.Camera at 3330 -250 30 2747 -1063 354
+sun_1806|3|Titanic.Sky 18.1|Titanic.Camera at 3330 -250 30 2747 -1063 354
+moon_1657|3|Titanic.Sky 16.95|Titanic.Camera at 3330 -250 30 4201 240 279
+moon_1730|3|Titanic.Sky 17.5|Titanic.Camera at 3330 -250 30 4201 240 279
+moon_1830|3|Titanic.Sky 18.5|Titanic.Camera at 3330 -250 30 4201 240 279
+moon_2100|3|Titanic.Sky 21|Titanic.Camera at 3330 -250 30 4054 -939 811
+moon_2236|3|Titanic.Sky 22.6|Titanic.Camera at 3330 -250 30 4054 -939 811
+moon_0030|3|Titanic.Sky 24.5|Titanic.Camera at 3330 -250 30 4054 -939 811
+moon_0300|3|Titanic.Sky 27|Titanic.Camera at 3330 -250 30 2806 -1101 279
+moon_0400|3|Titanic.Sky 28|Titanic.Camera at 3330 -250 30 2806 -1101 279
+moon_0424|3|Titanic.Sky 28.4|Titanic.Camera at 3330 -250 30 2806 -1101 279
+moon_close|3|Titanic.Sky 22.6|Titanic.Sky.MoonSize 10|Titanic.Camera at 3330 -250 30 4054 -939 1030
+moon_low_close|3|Titanic.Sky 17.6|Titanic.Camera at 3330 -250 30 4183 271 170
+moon_day_close|3|Titanic.Sky 17.3|Titanic.Camera at 3330 -250 30 4164 300 135
+moon_wide|3|Titanic.Sky.MoonSize 3|Titanic.Sky 22.6|Titanic.Camera at 3330 -250 30 4054 -939 607

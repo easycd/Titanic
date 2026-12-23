@@ -1,0 +1,19 @@
+first_warm|22|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Sky 23|Titanic.Camera yard
+yard_midnight|5|Titanic.Sky 23
+yard_dusk|5|Titanic.Sky dusk
+yard_dawn|5|Titanic.Sky dawn
+yard_noon|5|Titanic.Sky noon
+pier_night|5|Titanic.Sky 23|Titanic.Camera pier
+pier_dusk|5|Titanic.Sky 18.4
+road_night|5|Titanic.Sky 23|Titanic.Camera at 1880 -98 2.2 2060 -100 1.5
+road_near|5|Titanic.Camera at 1700 -112 3 1900 -120 1.5
+factory_front_night|5|Titanic.Camera at 395 -62 4 520 0 9
+factory_front_dusk|5|Titanic.Sky dusk
+moon|5|Titanic.Sky 23|Titanic.Camera at 3560 -330 6 3580 -430 95
+slots_night|5|Titanic.Camera at 3392 -195 7 3440 -150 0
+air_night|5|Titanic.Camera at 2900 -700 260 3300 0 0
+hall_night|5|Titanic.Camera factory
+hall_noon|5|Titanic.Sky noon
+digital_night|5|Titanic.Sky 23|Titanic.Camera yard|Titanic.Digital on
+digital_mid|3|Titanic.Digital hold 0.5
+digital_off|5|Titanic.Digital off
