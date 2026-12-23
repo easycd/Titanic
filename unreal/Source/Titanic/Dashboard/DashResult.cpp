@@ -245,6 +245,7 @@ TArray<FRow> Rows(const FDashRun& Run)
 		R.Tone[5] = Run.Level > 0 && EP && EN && EP->bOnTime != EN->bOnTime ? (EP->bOnTime ? 1 : 2) : 0;
 	}
 	Add(TEXT("재배치 차량"), Num(N.Moved) + TEXT("대"), Num(P.Moved) + TEXT("대"), Num(A.Moved) + TEXT("대"), SignedCount(A.Moved - P.Moved, TEXT("대")), SignedCount(P.Moved - N.Moved, TEXT("대")));
+	Add(TEXT("건너뛴 작업"), Num(N.Blocked) + TEXT("건"), Num(P.Blocked) + TEXT("건"), Num(A.Blocked) + TEXT("건"), SignedCount(A.Blocked - P.Blocked, TEXT("건")), SignedCount(P.Blocked - N.Blocked, TEXT("건")));
 	Add(TEXT("AMR 작업 시간"), Span(N.AmrWorkS), Span(P.AmrWorkS), Span(A.AmrWorkS), Signed(A.AmrWorkS - P.AmrWorkS), Signed(P.AmrWorkS - N.AmrWorkS));
 	Add(TEXT("재이동 횟수"), Num(N.Relocations) + TEXT("회"), Num(P.Relocations) + TEXT("회"), Num(A.Relocations) + TEXT("회"), SignedCount(A.Relocations - P.Relocations, TEXT("회")), SignedCount(P.Relocations - N.Relocations, TEXT("회")));
 	Add(TEXT("선적 순서 위반"), Num(N.OutOfOrder) + TEXT("대"), Num(P.OutOfOrder) + TEXT("대"), Num(A.OutOfOrder) + TEXT("대"), SignedCount(A.OutOfOrder - P.OutOfOrder, TEXT("대")), SignedCount(P.OutOfOrder - N.OutOfOrder, TEXT("대")));
@@ -705,7 +706,7 @@ TSharedRef<SWidget> Figure(const FOwner& Owner, TFunction<FString(const FDashRun
 
 TSharedRef<SWidget> Table(const FOwner& Owner)
 {
-	static const float Widths[6] = {330.0f, 220.0f, 220.0f, 250.0f, 160.0f, 0.0f};
+	static const float Widths[6] = {270.0f, 220.0f, 220.0f, 250.0f, 160.0f, 0.0f};
 	static const TCHAR* Heads[6] = {TEXT("지표"), TEXT("미대응"), TEXT("예측값"), TEXT("실제값"), TEXT("예측 오차"), TEXT("미대응 대비 예측값")};
 	constexpr int32 MaxRows = 12;
 	TSharedRef<SVerticalBox> List = SNew(SVerticalBox);
@@ -908,9 +909,7 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 								[](const FDashRun& Run)
 								{
 									const FDashSummary* P = LevelSummary(Run, Run.Level);
-									const FString Skipped = Run.Actual.Blocked > 0 ? FString::Printf(TEXT("실제 건너뜀 %s건"), *Num(Run.Actual.Blocked)) : FString();
-									const FString Part = P && Run.Parked0 > 0 ? FString::Printf(TEXT("%s대 중 %.1f%%"), *Num(Run.Parked0), 100.0 * P->Moved / Run.Parked0) : FString();
-									return Part + (Part.IsEmpty() || Skipped.IsEmpty() ? TEXT("") : TEXT(" · ")) + Skipped;
+									return P && Run.Parked0 > 0 ? FString::Printf(TEXT("%s대 중 %.1f%%"), *Num(Run.Parked0), 100.0 * P->Moved / Run.Parked0) : FString();
 								})
 						]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
