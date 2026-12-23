@@ -874,7 +874,9 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         # 정시: 출항 계획까지 대상 차를 모두 실었다. 갇혀서 못 실은 차가 있으면 시각과 상관없이 정시가 아니다 (팀 확인 전의 제안, 2026-12-21)
         # 배 지연(SHIP_DELAY)이 있으면 planned_s 는 정시 기준(ship_delay_on_time)의 출항, expected_s 는 늦춰진 출항부터 본다
         ships=[dict(ship=k, planned_s=round(on_time_dep[k]), expected_s=round(max(done_ship.get(k, base), s["departure_s"])),
-                    on_time=max(done_ship.get(k, base), s["departure_s"]) <= on_time_dep[k] and not not_loaded[k])
+                    on_time=max(done_ship.get(k, base), s["departure_s"]) <= on_time_dep[k] and not not_loaded[k],
+                    # 대상 차를 모두 실은 시각(출항으로 자르지 않음). 못 싣는 차가 남거나 실을 차가 없으면 None (제안, 재원 2026-12-22 요청)
+                    done_s=round(done_ship[k]) if k in done_ship and not not_loaded[k] else None)
                for k, s in sorted(ships.items())],
         not_loaded=sum(not_loaded.values()),        # 명세에 없는 칸(제안). 끝까지 막힌 칸에 갇혀 싣지 못한 대상 차
         amr_work_s=round(amr_work),

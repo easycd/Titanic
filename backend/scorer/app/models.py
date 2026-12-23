@@ -121,6 +121,7 @@ class ShipResult(BaseModel):
     planned_s: int
     expected_s: int
     on_time: bool
+    done_s: Optional[int] = None        # 제안. 대상 차를 모두 실은 시각. 못 싣는 차가 남거나 실을 차가 없으면 null
 
 
 class Summary(Loose):

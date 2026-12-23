@@ -69,3 +69,15 @@ def test_unknown_ship_in_detail():
     plan = main.get_plan(STATE["yard"].get("plan_ref", ""))
     _, d = M.evaluate(req, plan, yard=main.get_yard())
     assert d["unknown_ships"] == ["S9"]
+
+
+def test_ship_done_s_not_clipped():
+    """ships[].done_s 는 대상 차를 모두 실은 시각이고 출항으로 자르지 않는다. 못 싣는 차가 남으면 None (제안, 재원 2026-12-22)"""
+    out = main.run(EvaluateRequest(**dict(STATE, level="NONE", events=[dict(type="DELIVERY_DELAY", target="F2", count=1, delay_s=0, start_s=BASE)])))
+    for s in out["summary"]["ships"]:
+        if s["done_s"] is None:
+            continue
+        assert s["expected_s"] == max(s["done_s"], s["planned_s"])
+        if s["on_time"]:
+            assert s["done_s"] <= s["planned_s"]
+    assert any(s["done_s"] is not None and s["done_s"] < s["expected_s"] for s in out["summary"]["ships"])   # 제때 끝난 배는 출항보다 이른 시각이 보인다

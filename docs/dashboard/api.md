@@ -139,7 +139,7 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 | `exit_wait_avg_s`, `exit_wait_max_s` | 공장 출구에서 기다린 시간 | - |
 | `departures` | 출항 횟수 | - |
 | `moved` | 대응안이 재배치한 차 | 재배치 차량 |
-| `ships[]` | **제안.** 배마다 `ship`, `planned_s`, `expected_s`, `on_time` | 선박 출항, 정시·지연 |
+| `ships[]` | **제안.** 배마다 `ship`, `planned_s`, `expected_s`, `on_time`. M4·M5 에는 `done_s`(그 배의 대상 차를 모두 실은 시각, 출항으로 자르지 않음. 못 싣는 차가 남거나 실을 차가 없으면 `null`)도 준다 | 선박 출항, 정시·지연, 배별 선적 완료 |
 | `amr_work_s` | **제안.** 재배치에 로봇이 쓴 시간의 합 | AMR 작업 시간 |
 | `amr_distance_m` | **제안.** 모든 로봇이 `base_s` 부터 움직인 거리의 합 | AMR 이동 거리 |
 | `not_loaded` | **제안, M4 와 M5 에만(M6 에는 없음).** 끝까지 막힌 칸에 갇혀 배에 싣지 못하는 대상 차 | 못 싣는 차 |

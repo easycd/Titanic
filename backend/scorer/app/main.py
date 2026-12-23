@@ -162,6 +162,8 @@ async def evaluate(req: EvaluateRequest):
     body = resp.model_dump(mode="json", exclude_none=True)
     for k in NULLABLE:                                  # 셈하지 못한 칸은 빼지 않고 null 로
         body["summary"].setdefault(k, None)
+    for s in body["summary"].get("ships", []):          # 못 싣는 차가 남은 배의 done_s 도 빼지 않고 null 로 (api.md, 연창 #49 리뷰)
+        s.setdefault("done_s", None)
     return JSONResponse(content=body)
 
 

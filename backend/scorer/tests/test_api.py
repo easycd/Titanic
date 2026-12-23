@@ -220,6 +220,14 @@ def test_demo_at_1000(client):
     assert 30 * 60 < s1["expected_s"] - s1["planned_s"] < 90 * 60
 
 
+def test_ship_done_s_null_not_dropped(client, m3):
+    """못 싣는 차가 남은 배도 ships[] 에 done_s 칸이 null 로 있다. main.run 이 아니라 /evaluate 응답으로 본다 (연창 #49 리뷰)"""
+    body = client.post("/evaluate", json=m3).json()
+    ships = body["summary"]["ships"]
+    assert ships and all("done_s" in s for s in ships)
+    assert body["summary"]["not_loaded"] > 0 and any(s["done_s"] is None for s in ships)
+
+
 def test_bad_amr_target(client, m3):
     """AMR 번호가 아닌 값은 계산하지 않고 400 으로 돌려준다 (예전에는 500)."""
     body = dict(m3, events=[dict(type="AMR_FAULT", targets=["AMR-B05", "6"], start_s=m3["base_s"], duration_s=21600)])
