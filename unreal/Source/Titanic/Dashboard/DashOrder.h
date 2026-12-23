@@ -132,6 +132,8 @@ public:
 	void Submit(const ATwinFactory& Factory, const FDashEventInput& Event);
 	void Tick(double RealTime);                            // 결과 조회와 제한 시간
 	void Retry(int32 Level);                               // 실패한 단계를 다시 계산 (attempts)
+	// 사람이 그만뒀다. 늦게 온 응답은 버린다 (IdempotencyKey 가 달라진다). 서버의 취소 API 가 생기면 여기서만 부른다. 지금 서버는 보낸 계산을 끝까지 한다
+	void Cancel() { Clear(); }
 	void Clear() { Order = FDashOrder(); IdempotencyKey.Reset(); bWaiting = false; }
 	void Restore(const FDashOrder& In) { Order = In; bWaiting = false; }      // 다시 실행: 적용했던 응답을 되돌려 놓는다
 	const FDashOrder& Get() const { return Order; }

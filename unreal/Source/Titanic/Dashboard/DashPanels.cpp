@@ -704,6 +704,22 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 							+ SHorizontalBox::Slot().FillWidth(1.0f)
 							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
 							[
+								// 재는 동안에는 적용 취소, 다 재면 같은 자리에 결과 요약
+								SNew(SBox).HeightOverride(24.0f)
+								.Visibility_Lambda([Owner]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return D.IsValid() && D->GetRun().bActive && !D->GetRun().bDone ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+								.IsEnabled_Lambda([Owner]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return D.IsValid() && D->CanUndo(); })
+								[
+									Button(LOCTEXT("UndoApply", "적용 취소"), [Owner]()
+									{
+										if (const TSharedPtr<STwinDashboard> D = Owner.Pin())
+										{
+											D->UndoApply();
+										}
+									}, false, EButton::Normal, 12.0f, FMargin(8.0f, 0.0f))
+								]
+							]
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+							[
 								// 결과 요약을 닫고 이어서 재생한 뒤에 다시 연다
 								SNew(SBox).HeightOverride(24.0f)
 								.Visibility_Lambda([Owner]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return D.IsValid() && D->GetRun().bDone ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })

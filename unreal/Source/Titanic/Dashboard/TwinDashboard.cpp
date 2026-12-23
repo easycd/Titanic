@@ -295,6 +295,29 @@ void STwinDashboard::Rerun()
 	UE_LOG(LogTitanic, Display, TEXT("다시 실행: %.0f s 로 돌아가 대응안 비교를 다시 엽니다."), F->GetSimTime());
 }
 
+bool STwinDashboard::CanUndo() const
+{
+	return Run->bActive && !Run->bDone && !Applied.IsEmpty() && CanDrive() && !Snap().bDigitalChanging;
+}
+
+void STwinDashboard::UndoApply()
+{
+	ATwinFactory* F = Factory();
+	// 되감는 동안 화면이 멈춰서 그때 더 누른 것이 뒤늦게 들어온다. 받으면 앞서 적용한 대응안까지 취소된다
+	if (!F || !CanUndo() || FPlatformTime::Seconds() - UndoneAt < 0.5)
+	{
+		return;
+	}
+	const double Base = Applied.Last().T0;
+	Client->Cancel();                                      // 나머지 단계를 아직 계산하는 중일 수 있다
+	PreviewLevel = INDEX_NONE;
+	Replay(Base, Applied.Num() - 1);
+	F->bPaused = true;
+	SetMode(EDashMode::Play);
+	UndoneAt = FPlatformTime::Seconds();
+	UE_LOG(LogTitanic, Display, TEXT("적용 취소: %.0f s 로 돌아가 멈췄습니다. 남은 대응안 %d건"), F->GetSimTime(), Applied.Num());
+}
+
 void STwinDashboard::Replay(double T, int32 Count)
 {
 	ATwinFactory* F = Factory();
@@ -558,11 +581,16 @@ void STwinDashboard::OpenEventInput(int32 Kind)
 
 void STwinDashboard::CancelEvent()
 {
+	const EDashMode M = Mode == EDashMode::Map ? BeforeMap : Mode;
+	if (M != EDashMode::EventInput && M != EDashMode::Compare)
+	{
+		return;                                            // 이미 닫았다
+	}
 	if (ATwinFactory* F = Factory())
 	{
 		F->bPaused = bWasPaused;
 	}
-	Client->Clear();
+	Client->Cancel();
 	PreviewLevel = INDEX_NONE;
 	SetMode(EDashMode::Play);
 }
@@ -1251,7 +1279,7 @@ struct FDashScript
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 	TEXT("Titanic.Dashboard"),
-	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | dump | finish | summary | export | rerun | new | play | amr | run <명령; wait 초; shot 이름; quit>"),
+	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | undo | dump | finish | summary | export | rerun | new | play | amr | run <명령; wait 초; shot 이름; quit>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
@@ -1366,6 +1394,10 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 		else if (Verb == TEXT("cancel"))
 		{
 			Dashboard->CancelEvent();
+		}
+		else if (Verb == TEXT("undo"))
+		{
+			Dashboard->UndoApply();
 		}
 		else if (Verb == TEXT("dump"))
 		{

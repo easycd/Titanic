@@ -66,7 +66,7 @@ public:
 
 	// 이벤트 입력 창을 연다. Kind 는 EDashEvent 번호. 재생을 멈춘다
 	void OpenEventInput(int32 Kind);
-	void CancelEvent();                                    // 아무것도 보내지 않고 재생을 잇는다
+	void CancelEvent();                                    // 이벤트 입력, 계산 대기, 대응안 비교를 그만두고 재생을 잇는다
 	bool CanRequest() const;                               // 입력한 이벤트를 보낼 수 있다
 	bool CanSend() const;                                  // 시뮬레이션 모드라 계산할 수 있다
 	void RequestOrder();                                   // 입력한 이벤트로 대응안 계산을 요청한다
@@ -86,6 +86,8 @@ public:
 	void FinishRun(bool bPartial);                         // 지금까지로 재고 결과 요약을 연다
 	bool ExportResult(FString* OutPath = nullptr);         // 실제값 CSV 를 Saved/Dashboard 에
 	void ShowSummary();                                    // 다 잰 결과 요약을 다시 연다
+	bool CanUndo() const;                                  // 적용한 대응안을 재는 중이라 취소할 수 있다
+	void UndoApply();                                      // 마지막으로 적용한 대응안이 없던 상태로, 적용한 시각에 멈춘다. 앞서 적용한 것은 남는다
 	void Rerun();                                          // 이벤트를 넣은 시각으로 돌아가 대응안 비교 화면을 다시 연다
 	void NewScenario();                                    // 처음부터 다시 재생한다
 
@@ -143,6 +145,7 @@ private:
 	void ResetRun();
 	TArray<FDashApplied> Applied;                          // 지금 기록에 적용한 대응안. 시각 순서
 	void Start(const FDashApplied& Item);
+	double UndoneAt = -1.0;                                // 적용 취소를 마친 실제 시각. 되감는 동안 쌓인 누름을 버린다
 	void Replay(double T, int32 Count);                    // 처음부터 다시 쌓아 T 로. T 까지의 앞 Count 개를 다시 적용한다
 	int32 RevealIn = 0;                                    // 이만큼 프레임 뒤에 고른 칸이 보이게 격자를 옮긴다
 	FString Amr;
