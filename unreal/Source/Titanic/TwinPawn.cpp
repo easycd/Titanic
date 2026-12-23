@@ -76,7 +76,7 @@ void ATwinPawn::Tick(float DeltaSeconds)
 	AController* Player = GetController();
 	FVector Center;
 	double Yaw = 0.0;
-	if (!Factory || !Player || !Factory->VehiclePose(FollowSequence, Center, Yaw))
+	if (!Factory || !Player || Factory->IsHeld() || !Factory->VehiclePose(FollowSequence, Center, Yaw))
 	{
 		return;                                             // 잠깐 안 보이는 동안 (라인을 나와 운전 작업자를 기다릴 때) 은 제자리에서 기다린다
 	}

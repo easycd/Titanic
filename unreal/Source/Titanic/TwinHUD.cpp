@@ -160,7 +160,7 @@ void ATwinHUD::DrawHUD()
 	Drawn.Reset();
 	const ATwinFactory* Factory = ATwinFactory::Find(GetWorld());
 	const APlayerController* Player = GetOwningPlayerController();
-	if (!Factory || !Player || !Canvas)
+	if (!Factory || !Player || !Canvas || Factory->IsHeld())
 	{
 		return;
 	}

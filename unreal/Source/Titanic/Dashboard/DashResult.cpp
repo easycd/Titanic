@@ -372,24 +372,14 @@ double DashResult::Deadline(const ATwinFactory& Factory, const FDashRun& Run)
 	return Factory.GetSimTime() >= Departure ? Departure + Overtime : -1.0;
 }
 
-bool DashResult::Seek(ATwinFactory& Factory, FDashRun& Run, double T)
+double DashResult::FirstLook(const ATwinFactory& Factory, const FDashRun& Run)
 {
-	if (Run.bActive && !Run.bDone && Run.Ship >= 0)
+	if (!Run.bActive || Run.bDone || Run.Ship < 0)
 	{
-		// 잴 배가 떠난 뒤로는 조금씩 가면서 다 실었는지 본다
-		const double Departure = Factory.GetSailingPlan().Ships()[static_cast<size_t>(Run.Ship)].Departure;
-		for (double At = FMath::Max(Departure, Factory.GetSimTime()); At <= T; At += 300.0)
-		{
-			Factory.SeekTo(At);
-			Factory.SyncLog();
-			if (Tick(Factory, Run))
-			{
-				return true;
-			}
-		}
+		return -1.0;
 	}
-	Factory.SeekTo(T);
-	return false;
+	// 잴 배가 떠난 뒤로는 조금씩 가면서 다 실었는지 본다
+	return FMath::Max(Factory.GetSailingPlan().Ships()[static_cast<size_t>(Run.Ship)].Departure, Factory.GetSimTime());
 }
 
 int32 DashResult::NumMoved(const ATwinFactory& Factory, const FDashRun& Run)

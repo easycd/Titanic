@@ -29,6 +29,23 @@ struct FDashApplied
 	int32 Level = INDEX_NONE;
 	double T0 = 0.0;
 	double DoneAt = -1.0;                                  // 측정을 끝낸 시각. 음수면 아직
+	TSharedPtr<FDashRun> Began;                            // 적용한 직후의 측정. 저장본에서 이어 계산할 때 쓴다
+	TSharedPtr<FDashRun> Done;                             // 다 잰 측정
+};
+
+// 되감기와 건너뛰기. 기록을 여러 프레임에 나눠 쌓는다. 가는 길의 시각에 멈춰 할 일을 하고 다음 시각으로 간다
+struct FDashWork
+{
+	enum class EStage : uint8 { Begin, Finish, Look, Last };   // 대응안을 다시 적용, 측정을 끝냄, 다 실었는지 봄, 목표 시각
+	bool bActive = false;
+	EStage Stage = EStage::Last;
+	double From = 0.0, T = 0.0;                            // 이어 계산을 시작한 시각과 목표 시각
+	double LookAt = 0.0;
+	TArray<FDashApplied> Again;                            // 다시 적용할 대응안
+	int32 At = 0;                                          // 그 가운데 다음 것
+	int32 Stamp = 0;                                       // 공장 기록 번호. 밖에서 처음으로 돌리면 그만둔다
+	double Since = 0.0;                                    // 시작한 실제 시각
+	TFunction<void()> Then;                                // 다 쌓은 뒤에 할 일
 };
 
 class STwinDashboard : public SCompoundWidget
@@ -37,6 +54,7 @@ public:
 	SLATE_BEGIN_ARGS(STwinDashboard) {}
 	SLATE_END_ARGS()
 
+	virtual ~STwinDashboard() override;
 	void Construct(const FArguments& Args, ATwinHUD* InHud);
 	virtual void Tick(const FGeometry& Geometry, const double CurrentTime, const float DeltaTime) override;
 
@@ -56,7 +74,10 @@ public:
 	// 재생과 시각을 바꿀 수 있는 화면인가. 이벤트 입력과 비교는 기준 시각에 멈춰 있어야 한다
 	bool CanDrive() const;
 	bool BeginDrive();                                     // 바꿀 수 있으면 true. 결과 요약은 닫는다
-	void SeekTo(double T);                                 // 뒤로 가면 그때까지 적용한 대응안을 다시 적용한다
+	void SeekTo(double T);                                 // 뒤로 가면 그때까지 적용한 대응안은 남는다. 여러 프레임에 걸쳐 간다 (IsBusy)
+	bool IsBusy() const { return Work.bActive; }           // 되감거나 건너뛰는 중. 그동안 단추와 단축키를 받지 않는다
+	float WorkDone() const;                                // 그 진행 (0~1)
+	bool ShowWork() const;                                 // 진행 표시를 띄울 만큼 걸리고 있다
 	double NextStop() const;                               // 끝으로 단추가 갈 시각: 다음 출항. 재던 배가 출항 시각을 넘겼으면 측정이 끝나는 때. 없으면 음수
 
 	// 공장 좌표 (m) 의 점을 이 위젯 안의 위치로. 카메라 뒤면 false
@@ -145,10 +166,19 @@ private:
 	TSharedPtr<FDashRun> Run;
 	void ResetRun();
 	TArray<FDashApplied> Applied;                          // 지금 기록에 적용한 대응안. 시각 순서
-	void Start(const FDashApplied& Item);
+	void Start(FDashApplied Item);                         // 지금 시각에 적용하고 Applied 에 넣는다. 그 직전 상태를 저장한다
+	void ShowMoves(const FDashApplied& Item);
+	void Tag();                                            // 공장의 저장본에 붙일 표시: 적용한 수 × 2 + 마지막 것을 다 쟀으면 1
 	int32 SettleIn = 0;                                    // 적용 취소 뒤 화면이 다시 돌 때까지 남은 프레임
 	double SettledAt = -1.0;                               // 그 프레임들이 지난 실제 시각
-	void Replay(double T, int32 Count);                    // 처음부터 다시 쌓아 T 로. T 까지의 앞 Count 개를 다시 적용한다
+	// 가까운 저장본에서 이어 계산해 T 로. T 까지의 앞 Count 개만 남긴다. 다 가면 Then
+	void Replay(double T, int32 Count, TFunction<void()> Then = nullptr);
+	FDashWork Work;
+	void BeginWork(double T, TFunction<void()> Then);
+	void NextWork();                                       // 다음에 멈출 시각으로
+	bool StepWork(double Deadline);                        // 실제 시각 Deadline 까지 한다. 다 했으면 true
+	void EndWork();
+	TSharedRef<SWidget> BuildWork();
 	int32 RevealIn = 0;                                    // 이만큼 프레임 뒤에 고른 칸이 보이게 격자를 옮긴다
 	FString Amr;
 	FVector2f AmrCardAt = FVector2f(500.0f, 206.0f);       // 카드의 왼쪽 위

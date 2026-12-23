@@ -36,6 +36,8 @@ using namespace Dash;
 
 namespace
 {
+constexpr double WorkBudget = 0.025;                       // 되감는 동안 한 프레임에 기록을 쌓는 실제 시간 (초)
+
 enum class EIcon : uint8 { Restart, Play, Pause, End };
 
 TSharedRef<SWidget> Icon(EIcon Kind)
@@ -162,12 +164,23 @@ void STwinDashboard::Construct(const FArguments&, ATwinHUD* InHud)
 				BuildTopBar()
 			]
 		]
+		+ SOverlay::Slot()[BuildWork()]
 	];
 }
 
 void STwinDashboard::Tick(const FGeometry& Geometry, const double CurrentTime, const float DeltaTime)
 {
 	SCompoundWidget::Tick(Geometry, CurrentTime, DeltaTime);
+	if (IsBusy())
+	{
+		// 화면은 다 쌓은 뒤에 한 번만 다시 읽는다
+		Client->Tick(FPlatformTime::Seconds());
+		if (StepWork(FPlatformTime::Seconds() + WorkBudget))
+		{
+			EndWork();
+		}
+		return;
+	}
 	if (const ATwinHUD* Owner = Hud.Get())
 	{
 		Model->Refresh(Owner->GetWorld(), CurrentTime);
@@ -234,6 +247,10 @@ void STwinDashboard::ResetRun()
 
 void STwinDashboard::FinishRun(bool bPartial)
 {
+	if (IsBusy())
+	{
+		return;
+	}
 	ATwinFactory* F = Factory();
 	if (!F || !Run->bActive)
 	{
@@ -249,8 +266,13 @@ void STwinDashboard::FinishRun(bool bPartial)
 	if (!Applied.IsEmpty() && Applied.Last().DoneAt < 0.0)
 	{
 		Applied.Last().DoneAt = F->GetSimTime();
+		Applied.Last().Done = Run;
 	}
-	F->ClearRobotSplit();                                   // 대응안의 로봇 배분은 측정이 끝날 때까지다
+	{
+		const ATwinFactory::FPlanned Planned(*F);
+		F->ClearRobotSplit();                               // 대응안의 로봇 배분은 측정이 끝날 때까지다
+	}
+	Tag();
 	if (Run->Save == EDashSave::None)
 	{
 		DashResult::Send(Run.ToSharedRef());
@@ -281,22 +303,30 @@ bool STwinDashboard::ExportResult(FString* OutPath)
 void STwinDashboard::Rerun()
 {
 	ATwinFactory* F = Factory();
-	if (!F || !Run->bActive)
+	if (!F || !Run->bActive || IsBusy())
 	{
 		return;
 	}
 	const double Base = Run->T0;
 	// 적용한 뒤에 나머지 단계의 계산이 끝났을 수 있다
 	const FDashOrder Order = Client->Get().OrderId == Run->Order.OrderId && Client->Get().Status != EDashOrder::Idle ? Client->Get() : Run->Order;
-	Replay(Base, Applied.Num() - 1);                        // 이번 이벤트만 사라지고 앞서 적용한 것은 남는다
-	F->bPaused = true;
-	bWasPaused = false;
-	Client->Restore(Order);
-	Draft = Order.Event;
-	ImpactRead = -1.0;
-	PreviewLevel = INDEX_NONE;
-	SetMode(EDashMode::Compare);
-	UE_LOG(LogTitanic, Display, TEXT("다시 실행: %.0f s 로 돌아가 대응안 비교를 다시 엽니다."), F->GetSimTime());
+	// 이번 이벤트만 사라지고 앞서 적용한 것은 남는다
+	Replay(Base, Applied.Num() - 1, [this, Order]()
+	{
+		ATwinFactory* Now = Factory();
+		if (!Now)
+		{
+			return;
+		}
+		Now->bPaused = true;
+		bWasPaused = false;
+		Client->Restore(Order);
+		Draft = Order.Event;
+		ImpactRead = -1.0;
+		PreviewLevel = INDEX_NONE;
+		SetMode(EDashMode::Compare);
+		UE_LOG(LogTitanic, Display, TEXT("다시 실행: %.0f s 로 돌아가 대응안 비교를 다시 엽니다."), Now->GetSimTime());
+	});
 }
 
 bool STwinDashboard::CanUndo() const
@@ -321,17 +351,40 @@ void STwinDashboard::UndoApply()
 	const double Base = Applied.Last().T0;
 	Client->Cancel();                                      // 나머지 단계를 아직 계산하는 중일 수 있다
 	PreviewLevel = INDEX_NONE;
-	Replay(Base, Applied.Num() - 1);
-	F->bPaused = true;
-	SetMode(EDashMode::Play);
-	SettleIn = 3;
-	UE_LOG(LogTitanic, Display, TEXT("적용 취소: %.0f s 로 돌아가 멈췄습니다. 남은 대응안 %d건"), F->GetSimTime(), Applied.Num());
+	Replay(Base, Applied.Num() - 1, [this]()
+	{
+		if (ATwinFactory* Now = Factory())
+		{
+			Now->bPaused = true;
+			SetMode(EDashMode::Play);
+			UE_LOG(LogTitanic, Display, TEXT("적용 취소: %.0f s 로 돌아가 멈췄습니다. 남은 대응안 %d건"), Now->GetSimTime(), Applied.Num());
+		}
+	});
 }
 
-void STwinDashboard::Replay(double T, int32 Count)
+STwinDashboard::~STwinDashboard()
+{
+	if (IsBusy())
+	{
+		if (ATwinFactory* F = Factory())
+		{
+			F->SetHeld(false);
+		}
+	}
+}
+
+void STwinDashboard::Tag()
+{
+	if (ATwinFactory* F = Factory())
+	{
+		F->SetSaveTag(Applied.Num() * 2 + (!Applied.IsEmpty() && Applied.Last().DoneAt >= 0.0 ? 1 : 0));
+	}
+}
+
+void STwinDashboard::Replay(double T, int32 Count, TFunction<void()> Then)
 {
 	ATwinFactory* F = Factory();
-	if (!F)
+	if (!F || IsBusy())
 	{
 		return;
 	}
@@ -343,45 +396,259 @@ void STwinDashboard::Replay(double T, int32 Count)
 			Again.Add(Applied[I]);
 		}
 	}
+	if (Mode == EDashMode::Summary)
+	{
+		SetMode(EDashMode::Play);                          // 측정을 비우면 요약도 비므로 먼저 닫는다
+	}
 	ResetRun();
 	Model->ClearEvents();
 	Applied.Reset();
-	F->Restart();                                          // 기록은 앞으로만 쌓인다
-	for (FDashApplied& Item : Again)
+	// 남길 대응안만 적용한 저장본을 찾는다. 다 잰 뒤에 저장한 것은 다 잰 시각이 T 앞일 때만 쓴다
+	int32 Saved = 0;
+	if (!F->RestoreState(T, [&Again, T](int32 Stored)
 	{
-		F->SeekTo(Item.T0);
-		F->SyncLog();
-		Start(Item);
-		if (Item.DoneAt >= 0.0 && Item.DoneAt <= T)
+		const int32 N = Stored / 2;
+		return N == 0 || (N <= Again.Num() && ((Stored & 1) == 0 || (Again[N - 1].DoneAt >= 0.0 && Again[N - 1].DoneAt <= T && Again[N - 1].Done.IsValid())));
+	}, Saved))
+	{
+		Saved = 0;
+		F->Restart();
+	}
+	const int32 K = Saved / 2;
+	for (int32 I = 0; I < K; ++I)
+	{
+		Model->AddEvent(Again[I].Event);
+		Applied.Add(Again[I]);
+	}
+	BeginWork(T, MoveTemp(Then));
+	Work.Again = MoveTemp(Again);
+	Work.At = K;
+	if (K > 0)
+	{
+		FDashApplied& Item = Applied.Last();
+		ShowMoves(Item);
+		if (Saved & 1)
 		{
-			F->SeekTo(Item.DoneAt);
-			F->SyncLog();
-			DashResult::Measure(*F, *Run);
-			Run->bDone = true;
-			Run->Save = EDashSave::Saved;
-			F->ClearRobotSplit();
+			Run = Item.Done;
 		}
 		else
 		{
+			Run = MakeShared<FDashRun>(*Item.Began);
+			if (Item.DoneAt >= 0.0 && Item.DoneAt <= T)
+			{
+				Run->Stamp = F->GetRecordingStamp();
+				Work.Stage = FDashWork::EStage::Finish;     // 적용은 되어 있고 측정만 끝내면 된다
+				F->SeekTo(Item.DoneAt);
+				return;
+			}
 			Item.DoneAt = -1.0;
+			Item.Done.Reset();
 		}
-		Applied.Add(Item);
+		Run->Stamp = F->GetRecordingStamp();
 	}
-	F->SeekTo(T);
-	F->SyncLog();
+	NextWork();
 }
 
 void STwinDashboard::SeekTo(double T)
 {
 	ATwinFactory* F = Factory();
-	if (F && T < F->GetSimTime() && !Applied.IsEmpty())
+	if (!F || IsBusy())
+	{
+		return;
+	}
+	if (T < F->GetSimTime())
 	{
 		Replay(T, Applied.Num());
+		return;
 	}
-	else if (F && DashResult::Seek(*F, *Run, T))
+	BeginWork(T, nullptr);
+	Work.LookAt = DashResult::FirstLook(*F, *Run);
+	if (Work.LookAt >= 0.0 && Work.LookAt <= T)
 	{
-		FinishRun(false);
+		Work.Stage = FDashWork::EStage::Look;
+		F->SeekTo(Work.LookAt);
 	}
+	else
+	{
+		NextWork();
+	}
+}
+
+void STwinDashboard::BeginWork(double T, TFunction<void()> Then)
+{
+	ATwinFactory* F = Factory();
+	Work = FDashWork();
+	Work.bActive = true;
+	Work.From = F->GetLogTime();
+	Work.T = T;
+	Work.Stamp = F->GetRecordingStamp();
+	Work.Since = FPlatformTime::Seconds();
+	Work.Then = MoveTemp(Then);
+	F->SetHeld(true);
+}
+
+void STwinDashboard::NextWork()
+{
+	ATwinFactory* F = Factory();
+	const bool bMore = Work.Again.IsValidIndex(Work.At);
+	Work.Stage = bMore ? FDashWork::EStage::Begin : FDashWork::EStage::Last;
+	F->SeekTo(bMore ? Work.Again[Work.At].T0 : Work.T);
+}
+
+bool STwinDashboard::StepWork(double Deadline)
+{
+	ATwinFactory* F = Factory();
+	if (!F)
+	{
+		return true;
+	}
+	if (F->GetRecordingStamp() != Work.Stamp)
+	{
+		// 콘솔에서 처음으로 돌렸다. 대응안도 함께 사라진다
+		ResetRun();
+		Applied.Reset();
+		Model->ClearEvents();
+		Work.Then = nullptr;
+		return true;
+	}
+	while (F->CatchUp(Deadline))
+	{
+		switch (Work.Stage)
+		{
+		case FDashWork::EStage::Begin:
+		{
+			Start(Work.Again[Work.At]);
+			++Work.At;
+			FDashApplied& Item = Applied.Last();
+			if (Item.DoneAt >= 0.0 && Item.DoneAt <= Work.T)
+			{
+				Work.Stage = FDashWork::EStage::Finish;
+				F->SeekTo(Item.DoneAt);
+				break;
+			}
+			Item.DoneAt = -1.0;
+			Item.Done.Reset();
+			NextWork();
+			break;
+		}
+		case FDashWork::EStage::Finish:
+		{
+			FDashApplied& Item = Applied.Last();
+			if (Item.Done.IsValid())
+			{
+				Run = Item.Done;                            // 서버에 보낸 값 그대로
+				Run->Stamp = F->GetRecordingStamp();
+			}
+			else
+			{
+				DashResult::Measure(*F, *Run);
+				Run->bDone = true;
+				Run->Save = EDashSave::Saved;
+				Item.Done = Run;
+			}
+			{
+				const ATwinFactory::FPlanned Planned(*F);
+				F->ClearRobotSplit();
+			}
+			Tag();
+			NextWork();
+			break;
+		}
+		case FDashWork::EStage::Look:
+			if (DashResult::Tick(*F, *Run))
+			{
+				Work.Then = [this]() { FinishRun(false); };
+				return true;
+			}
+			Work.LookAt += DashResult::LookEvery;
+			if (Work.LookAt <= Work.T)
+			{
+				F->SeekTo(Work.LookAt);
+			}
+			else
+			{
+				NextWork();
+			}
+			break;
+		default:
+			return true;
+		}
+	}
+	return false;
+}
+
+void STwinDashboard::EndWork()
+{
+	const TFunction<void()> Then = MoveTemp(Work.Then);
+	const double Took = FPlatformTime::Seconds() - Work.Since;
+	const double From = Work.From;
+	Work = FDashWork();
+	ATwinFactory* F = Factory();
+	if (F)
+	{
+		F->SetHeld(false);
+		UE_LOG(LogTitanic, Display, TEXT("시각 이동: %.0f s 에서 이어 계산해 %.0f s 로, %.2f초"), From, F->GetSimTime(), Took);
+	}
+	if (Then)
+	{
+		Then();
+	}
+	SettleIn = 3;
+	Refresh();
+}
+
+float STwinDashboard::WorkDone() const
+{
+	const ATwinFactory* F = Factory();
+	return F && Work.T > Work.From ? static_cast<float>(FMath::Clamp((F->GetLogTime() - Work.From) / (Work.T - Work.From), 0.0, 1.0)) : 0.0f;
+}
+
+bool STwinDashboard::ShowWork() const
+{
+	return IsBusy() && FPlatformTime::Seconds() - Work.Since > 0.2;       // 바로 끝나는 것은 띄우지 않는다
+}
+
+TSharedRef<SWidget> STwinDashboard::BuildWork()
+{
+	const TWeakPtr<STwinDashboard> Weak = SharedThis(this);
+	const auto Done = [Weak]() { const TSharedPtr<STwinDashboard> D = Weak.Pin(); return D.IsValid() ? D->WorkDone() : 0.0f; };
+	return SNew(SBorder)
+		.BorderImage(WhiteBrush())
+		.BorderBackgroundColor(FLinearColor::Transparent)
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Center)
+		.OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent&) { return FReply::Handled(); })
+		.OnMouseDoubleClick_Lambda([](const FGeometry&, const FPointerEvent&) { return FReply::Handled(); })
+		.Visibility_Lambda([Weak]() { const TSharedPtr<STwinDashboard> D = Weak.Pin(); return D.IsValid() && D->IsBusy() ? EVisibility::Visible : EVisibility::Collapsed; })
+		[
+			SNew(SBox)
+			.WidthOverride(320.0f)
+			.Visibility_Lambda([Weak]() { const TSharedPtr<STwinDashboard> D = Weak.Pin(); return D.IsValid() && D->ShowWork() ? EVisibility::HitTestInvisible : EVisibility::Hidden; })
+			[
+				Sheet(
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.0f)[Text(LOCTEXT("Work", "계산 중"), 14.0f, FSlateColor(Ink()), true)]
+						+ SHorizontalBox::Slot().AutoWidth()
+						[
+							Text(TAttribute<FText>::CreateLambda([Done]() { return FText::FromString(FString::Printf(TEXT("%d%%"), FMath::FloorToInt32(Done() * 100.0f))); }), 14.0f, FSlateColor(Mark()), true)
+						]
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 10.0f, 0.0f, 0.0f)
+					[
+						SNew(SDashCanvas)
+						.Size(FVector2D(272.0, 4.0))
+						.OnPaint([Done](const FDashPainter& P)
+						{
+							P.Box(FVector2f::ZeroVector, FVector2f(P.Size().X, 4.0f), White(0.28f));
+							P.Box(FVector2f::ZeroVector, FVector2f(P.Size().X * Done(), 4.0f), Accent());
+						})
+					],
+					FMargin(24.0f, 18.0f))
+			]
+		];
 }
 
 double STwinDashboard::NextStop() const
@@ -404,7 +671,7 @@ double STwinDashboard::NextStop() const
 bool STwinDashboard::CanDrive() const
 {
 	const EDashMode M = Mode == EDashMode::Map ? BeforeMap : Mode;
-	return M == EDashMode::Play || M == EDashMode::Summary;
+	return !IsBusy() && (M == EDashMode::Play || M == EDashMode::Summary);
 }
 
 bool STwinDashboard::BeginDrive()
@@ -422,7 +689,7 @@ bool STwinDashboard::BeginDrive()
 
 void STwinDashboard::TogglePanels()
 {
-	if (Mode == EDashMode::Play)
+	if (Mode == EDashMode::Play && !IsBusy())
 	{
 		bHidden = !bHidden;
 	}
@@ -430,7 +697,7 @@ void STwinDashboard::TogglePanels()
 
 void STwinDashboard::ShowSummary()
 {
-	if (Run->bDone)
+	if (Run->bDone && !IsBusy())
 	{
 		if (ATwinFactory* F = Factory())
 		{
@@ -442,6 +709,10 @@ void STwinDashboard::ShowSummary()
 
 void STwinDashboard::NewScenario()
 {
+	if (IsBusy())
+	{
+		return;
+	}
 	ResetRun();
 	Applied.Reset();
 	Model->ClearEvents();
@@ -458,7 +729,8 @@ void STwinDashboard::NewScenario()
 
 void STwinDashboard::Refresh()
 {
-	if (const ATwinHUD* Owner = Hud.Get())
+	const ATwinHUD* Owner = IsBusy() ? nullptr : Hud.Get(); // 되감는 중에는 다 쌓은 뒤에 읽는다
+	if (Owner)
 	{
 		Model->Refresh(Owner->GetWorld(), FPlatformTime::Seconds(), true);
 	}
@@ -486,6 +758,10 @@ void STwinDashboard::SetMode(EDashMode InMode)
 
 void STwinDashboard::ToggleMap()
 {
+	if (IsBusy())
+	{
+		return;
+	}
 	const FDashVehicle& Car = Snap().Vehicle;
 	if (Mode != EDashMode::Map && Car.bValid && Snap().SlotZones.IsValidIndex(Car.SlotIndex) && Snap().Zones.IsValidIndex(Snap().SlotZones[Car.SlotIndex]))
 	{
@@ -569,6 +845,10 @@ bool STwinDashboard::FindVin(const FString& Tail)
 
 void STwinDashboard::OpenEventInput(int32 Kind)
 {
+	if (IsBusy())
+	{
+		return;
+	}
 	EventKind = Kind;
 	ATwinFactory* F = Factory();
 	if (Mode != EDashMode::EventInput && Mode != EDashMode::Compare)
@@ -690,9 +970,9 @@ void STwinDashboard::Apply(int32 Level)
 	}
 	if (ATwinFactory* F = Factory())
 	{
+		F->SyncLog();
 		Item.T0 = F->GetSimTime();
 		Start(Item);
-		Applied.Add(Item);
 		F->bPaused = false;
 	}
 	UE_LOG(LogTitanic, Display, TEXT("대응안 적용: %s (%s), 재배치 %d대, 칸 배정 %d대"), LevelName(Level), LevelCode(Level), Order.Jobs[Level].Moves.Num(), Order.Jobs[Level].Assignments.Num());
@@ -700,16 +980,28 @@ void STwinDashboard::Apply(int32 Level)
 	SetMode(EDashMode::Play);
 }
 
-void STwinDashboard::Start(const FDashApplied& Item)
+void STwinDashboard::Start(FDashApplied Item)
 {
 	ATwinFactory* F = Factory();
 	if (!F)
 	{
 		return;
 	}
+	F->SaveState();                                        // 적용 취소와 다시 실행은 여기로 돌아온다
 	Model->AddEvent(Item.Event);
 	Run = MakeShared<FDashRun>();                          // 앞선 측정의 요청이 아직 보내는 중일 수 있다
-	DashResult::Begin(*F, Item.Order, Item.Level, *Run);
+	{
+		const ATwinFactory::FPlanned Planned(*F);
+		DashResult::Begin(*F, Item.Order, Item.Level, *Run);
+	}
+	Item.Began = MakeShared<FDashRun>(*Run);
+	ShowMoves(Item);
+	Applied.Add(MoveTemp(Item));
+	Tag();
+}
+
+void STwinDashboard::ShowMoves(const FDashApplied& Item)
+{
 	const FDashJob& Job = Item.Order.Jobs[Item.Level];
 	TArray<FDashMoveRow> Rows;
 	for (const FDashMove& Move : Job.Moves)
@@ -1221,7 +1513,6 @@ TSharedRef<SWidget> STwinDashboard::BuildTimeline()
 			}
 			const FDashSnapshot& S = D->Snap();
 			D->SeekTo(FMath::Lerp(S.TimelineStart, S.TimelineEnd, FMath::Clamp(static_cast<double>(At.X / *Width), 0.0, 1.0)));
-			D->Refresh();
 			return true;
 		});
 }
@@ -1252,12 +1543,12 @@ struct FDashScript
 			return false;
 		}
 		const ATwinFactory* Factory = ATwinFactory::Find(W);
-		if (!Factory || !Factory->IsReady() || !DashboardOf(W))
+		if (!Factory || !Factory->IsReady() || !DashboardOf(W) || DashboardOf(W)->IsBusy())
 		{
-			return true;                                    // 공장과 화면이 준비될 때까지 기다린다
+			return true;                                    // 공장과 화면이 준비될 때까지, 되감는 중이면 다 갈 때까지 기다린다
 		}
 		const double Now = FPlatformTime::Seconds();
-		while (Next < Steps.Num() && Now >= WaitUntil)
+		while (Next < Steps.Num() && Now >= WaitUntil && !DashboardOf(W)->IsBusy())
 		{
 			const FString Step = Steps[Next++].TrimStartAndEnd();
 			if (Step.StartsWith(TEXT("wait ")))
@@ -1318,6 +1609,11 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 		if (!Dashboard)
 		{
 			UE_LOG(LogTitanic, Warning, TEXT("대시보드가 없습니다 (게임 실행 중에 쓰세요)."));
+			return;
+		}
+		if (Dashboard->IsBusy())
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("시각을 옮기는 중이라 받지 않았습니다: %s"), *Verb);
 			return;
 		}
 		if (Verb == TEXT("show"))

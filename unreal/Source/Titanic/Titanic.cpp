@@ -22,6 +22,11 @@ void WithFactory(UWorld* World, TFunctionRef<void(ATwinFactory&)> Fn)
 {
 	if (ATwinFactory* Factory = ATwinFactory::Find(World))
 	{
+		if (Factory->IsHeld())
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("시각을 옮기는 중이라 받지 않았습니다."));
+			return;
+		}
 		Fn(*Factory);
 	}
 	else

@@ -45,8 +45,9 @@ namespace DashResult
 void Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Level, FDashRun& Run);
 // 측정. 잰 배의 출항 시각이 지났고 그 배에 실을 차를 다 실었거나, 출항 6시간 뒤가 지나면 끝낸다. 끝난 순간 true
 bool Tick(const ATwinFactory& Factory, FDashRun& Run);
-// T 로 건너뛴다. 가는 길에 측정이 끝나면 거기서 멈추고 true
-bool Seek(ATwinFactory& Factory, FDashRun& Run, double T);
+// 앞으로 건너뛸 때 다 실었는지 처음 볼 시각. 그 뒤로 LookEvery 초마다 본다. 재는 중이 아니면 음수
+double FirstLook(const ATwinFactory& Factory, const FDashRun& Run);
+constexpr double LookEvery = 300.0;
 double Deadline(const ATwinFactory& Factory, const FDashRun& Run);   // 재던 배의 출항이 지났으면 늦어도 측정을 끝내는 시각, 아니면 음수
 int32 NumMoved(const ATwinFactory& Factory, const FDashRun& Run);      // 적용한 뒤로 옮긴 차와 칸 배정대로 온 차
 void Measure(const ATwinFactory& Factory, FDashRun& Run);  // 지금까지로 실제값을 채운다
