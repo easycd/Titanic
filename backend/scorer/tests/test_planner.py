@@ -219,6 +219,65 @@ def test_arrivals_match_model(demo, plan):
     assert len(late) == 4 and not {r["vin"] for _, _, r in got} & set(late)
 
 
+B1_END = dict(type="ZONE_CLOSED", target="B1", amount=1, start_s=57600, duration_s=None)
+
+
+def b1_ships(state):
+    """B1 에 서 있는 차의 배: {칸: 배}"""
+    ship = {v["vin"]: v.get("ship") for v in state["yard"]["vehicles"]}
+    return {s["slot"]: ship.get(s["vin"]) for s in state["yard"]["slots"]
+            if s["slot"].startswith("B1") and s.get("state") == "occupied"}
+
+
+def test_ship_trap_takes_whole_next_ship(yard, plan, monkeypatch):
+    """배 단위 갇힘(SHIP_TRAP): B1 끝까지 폐쇄에서 차마다의 어림이 폐쇄 전에 실린다고 본 S1 도 목록에 넣는다
+    (B1_PLANNER.md: 끄면 SMALL 이 B1 의 S1 가운데 일부만 옮긴다)."""
+    state = json.loads((DEMO / "yard_1000.json").read_text(encoding="utf-8"))
+    req = dict(level="SMALL", base_s=state["base_s"], yard=state["yard"], events=[B1_END])
+    at = b1_ships(state)
+    s1 = {s for s, k in at.items() if k == "S1"}
+    vin_at = {s["slot"]: s["vin"] for s in state["yard"]["slots"]}
+    s1_vins = {vin_at[s] for s in s1}
+
+    off = {m["vin"] for m in planner.propose(req, yard)[0]} & s1_vins
+    monkeypatch.setattr(planner, "SHIP_TRAP", True)
+    moves, _ = planner.propose(req, yard)
+    on = {m["vin"] for m in moves} & s1_vins
+    assert len(off) < len(s1) * 0.5 < len(on), (len(off), len(on), len(s1))
+    ships = {v["vin"]: v.get("ship") for v in state["yard"]["vehicles"]}
+    order = [ships.get(m["vin"]) for m in moves]
+    last_s1 = max(i for i, k in enumerate(order) if k == "S1")
+    assert order[last_s1 + 1:].count("S1") == 0 and len(moves) - last_s1 - 1 < len(moves) * 0.1
+
+
+def test_dig_order_cheap_stacks_first(yard):
+    """dig_order: 먼저 떠나는 배부터, 같은 배에서는 한 대 꺼내는 데 덜 옮기는 줄부터."""
+    by_stack: dict = {}
+    for sl in yard.order:
+        if yard.slot[sl]["lot"].startswith("B"):
+            by_stack.setdefault(yard.slot[sl]["stack"], []).append(sl)
+    deep = [sorted(v, key=lambda s: len(yard.nearer(s))) for v in by_stack.values() if len(v) >= 3][:2]
+    a, b = deep
+    occ = {sl: f"v{sl}" for sl in a[:3] + b[:1]}
+    ship = {a[2]: "S1", b[0]: "S1", a[0]: "S2"}
+    targets = [a[2], a[0], b[0]]
+    got = planner.dig_order(targets, yard, occ, ship, {"S1": 100.0, "S2": 200.0}, {})
+    assert got == [b[0], a[2], a[0]]          # b 줄은 1대, a 줄은 바깥 2대 + 1대. S2 는 뒤
+
+
+def test_ship_trapped_overlap(yard):
+    """선적 기간이 막힘과 겹치면 갇힌다. 막힘이 선적 전에 끝나거나 다 실은 뒤에 시작하면 아니다."""
+    sl = next(iter(yard.order))
+    spans = {"S1": (36000.0, 112000.0), "S2": (127600.0, 215000.0)}
+    tr = [({sl}, 57600.0, float("inf"))]
+    assert planner.ship_trapped(sl, "S1", spans, tr) and planner.ship_trapped(sl, "S2", spans, tr)
+    early = [({sl}, 0.0, 30000.0)]
+    assert not planner.ship_trapped(sl, "S1", spans, early)
+    late = [({sl}, 120000.0, 125000.0)]
+    assert not planner.ship_trapped(sl, "S1", spans, late) and not planner.ship_trapped(sl, "S2", spans, late)
+    assert not planner.ship_trapped(sl, "S3", spans, tr)
+
+
 def test_destination_index_matches_fillable(yard, demo):
     """받을 칸 찾기가 들고 있는 줄마다 다음 칸 목록이 차를 옮겨도 fillable 로 처음부터 훑은 것과 같다."""
     req = request(demo, "LARGE")

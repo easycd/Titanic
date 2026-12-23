@@ -216,6 +216,50 @@ def trapped(slot: str, when: float | None, tr) -> bool:
     return any(slot in sl and a - TRAP_MARGIN_S <= when < b + TRAP_MARGIN_S for sl, a, b in tr)
 
 
+# 배 단위 갇힘 (B1_PLANNER.md, 재원). 참이면 이미 서 있는 차는 차마다의 실을 차례 어림 대신, 그 배의 선적 기간
+# (기준 시각 또는 선적 시작 ~ 무대응에서 다 실린 시각)이 막힘과 겹치면 갇힌다고 보고, 다음 배 차부터, 같은 배에서는
+# 꺼내는 데 덜 옮기는 줄부터 옮긴다. 고르게 나눈 어림이 B1 의 앞 차례 S1 을 폐쇄 전에 실린다고 보지만 Core 에서는
+# 대부분 갇히기 때문이다. 다만 간이 모형도 그 차를 폐쇄 전에 싣는다고 보아 이 목록을 더 나쁘게 평가하므로
+# (yard_1000 B1 끝까지 MEDIUM 못 싣는 차 46 -> 221), 모형이 Core 와 맞을 때까지 끈다.
+# yardsim 으로 견줄 때는 환경 변수 PLANNER_SHIP_TRAP=1 로 켠다.
+SHIP_TRAP = os.environ.get("PLANNER_SHIP_TRAP") == "1"
+
+
+def ship_spans(req: dict, detail: dict) -> dict[str, tuple[float, float]]:
+    """배마다 (선적이 남은 기간의 시작, 무대응에서 다 실린 시각). 다 못 실으면 선적 마감."""
+    base = req.get("base_s", 0)
+    out = {}
+    for k, (a, b) in ship_windows(req).items():
+        done = detail.get("done_s", {}).get(k, b)
+        out[k] = (max(a, base), b if done > FOREVER_LIKE else done)
+    return out
+
+
+def ship_trapped(slot: str, ship: str | None, spans: dict, tr) -> bool:
+    """slot 에 선 ship 의 차가, 그 배를 싣는 기간 가운데 막힌 칸에 있게 되는가."""
+    if ship not in spans:
+        return False
+    lo, hi = spans[ship]
+    return any(slot in sl and lo < b + TRAP_MARGIN_S and a - TRAP_MARGIN_S <= hi for sl, a, b in tr)
+
+
+def dig_order(targets: list[str], yard, occ: dict, ship: dict[str, str | None], dep: dict[str, float],
+              est: dict[str, float]) -> list[str]:
+    """옮길 칸 차례: 먼저 떠나는 배의 차부터, 같은 배에서는 그 배의 차 한 대를 꺼내는 데 옮길 차(바깥 차 포함)가
+    적은 줄부터. 한 줄의 같은 배 차는 같이 꺼낸다. 폐쇄 전에 다 못 옮기면 꼬리가 잘리므로 싼 것을 앞에 둔다."""
+    groups: dict[tuple, list[str]] = {}
+    for sl in targets:
+        groups.setdefault((yard.slot[sl]["stack"], ship[sl]), []).append(sl)
+    cost = {}
+    for sls in groups.values():
+        deepest = max(sls, key=lambda s: len(yard.nearer(s)))
+        n_out = 1 + sum(1 for n in yard.nearer(deepest) if n in occ)
+        for sl in sls:
+            cost[sl] = n_out / len(sls)
+    return sorted(targets, key=lambda sl: (dep.get(ship[sl], FOREVER_LIKE), cost[sl], yard.slot[sl]["stack"],
+                                           est.get(occ[sl], 0.0)))
+
+
 class _Plan:
     """기준 시각의 칸 상태를 복사해 두고, 옮길 때마다 고친다. req 와 yard 는 고치지 않는다."""
 
@@ -454,13 +498,20 @@ def propose_scored(req: dict, yard) -> tuple[list[dict], list[dict], tuple | Non
 
     probe = _Plan(req, yard, closed)
 
+    spans = ship_spans(req, none_detail) if SHIP_TRAP else {}
+
     def is_target(sl):
         v = probe.vehicle.get(probe.occ[sl], {})
+        caught = (ship_trapped(sl, ship_of(v, nxt), spans, tr) if SHIP_TRAP
+                  else trapped(sl, est.get(v.get("vin")), tr))
         return (sl not in locked and probe.parked(sl) and probe.region_rank(probe.occ[sl]) != NOT_TARGET
-                and (ships is None or ship_of(v, nxt) in ships) and trapped(sl, est.get(v.get("vin")), tr))
+                and (ships is None or ship_of(v, nxt) in ships) and caught)
 
     targets = sorted((sl for sl in probe.occ if sl in closed and is_target(sl)),
                      key=lambda sl: est.get(probe.occ[sl], 0.0))
+    if SHIP_TRAP:
+        ship_at = {sl: ship_of(probe.vehicle.get(probe.occ[sl], {}), nxt) for sl in targets}
+        targets = dig_order(targets, yard, probe.occ, ship_at, {k: b for k, (_, b) in ship_windows(req).items()}, est)
 
     built: dict[tuple, tuple] = {}
 
