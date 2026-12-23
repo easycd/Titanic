@@ -278,16 +278,22 @@ void STwinDashboard::FinishRun(bool bPartial)
 		DashResult::Send(Run.ToSharedRef());
 	}
 	F->bPaused = true;
+	bPausedBefore = true;
+	Results.Remove(Run);
+	Results.Insert(Run, 0);
+	Results.SetNum(FMath::Min(Results.Num(), MaxResults));
+	Viewed = Run;
 	SetMode(EDashMode::Summary);
 	UE_LOG(LogTitanic, Display, TEXT("결과 요약: %s, 측정 %.0f ~ %.0f s%s"), LevelCode(Run->Level), Run->T0, Run->TEnd, Run->bPartial ? TEXT(" (중간 측정)") : TEXT(""));
 }
 
 bool STwinDashboard::ExportResult(FString* OutPath)
 {
+	FDashRun& Out = Mode == EDashMode::Summary && Viewed.IsValid() ? *Viewed : *Run;      // 요약 화면에 보이는 결과
 	FString Path;
-	Run->bExportFailed = !Run->bDone || !DashResult::ExportCsv(*Run, Path);
-	Run->ExportText = Run->bExportFailed ? FString(TEXT("CSV 저장 실패")) : TEXT("CSV 저장 완료 · Saved/Dashboard/") + FPaths::GetCleanFilename(Path);
-	if (Run->bExportFailed)
+	Out.bExportFailed = !Out.bDone || !DashResult::ExportCsv(Out, Path);
+	Out.ExportText = Out.bExportFailed ? FString(TEXT("CSV 저장 실패")) : TEXT("CSV 저장 완료 · Saved/Dashboard/") + FPaths::GetCleanFilename(Path);
+	if (Out.bExportFailed)
 	{
 		UE_LOG(LogTitanic, Warning, TEXT("결과 CSV 를 쓰지 못했습니다."));
 		return false;
@@ -697,13 +703,37 @@ void STwinDashboard::TogglePanels()
 
 void STwinDashboard::ShowSummary()
 {
-	if (Run->bDone && !IsBusy())
+	if (!CanDrive() || Mode == EDashMode::Summary || (!Run->bDone && Results.IsEmpty()))
 	{
-		if (ATwinFactory* F = Factory())
-		{
-			F->bPaused = true;
-		}
-		SetMode(EDashMode::Summary);
+		return;
+	}
+	if (ATwinFactory* F = Factory())
+	{
+		bPausedBefore = F->bPaused;
+		F->bPaused = true;
+	}
+	Viewed = Run->bDone ? Run : Results[0];
+	SetMode(EDashMode::Summary);
+}
+
+void STwinDashboard::CloseSummary()
+{
+	if (Mode != EDashMode::Summary)
+	{
+		return;
+	}
+	if (ATwinFactory* F = Factory())
+	{
+		F->bPaused = bPausedBefore;
+	}
+	SetMode(EDashMode::Play);
+}
+
+void STwinDashboard::ViewResult(int32 Index)
+{
+	if (Mode == EDashMode::Summary && Results.IsValidIndex(Index))
+	{
+		Viewed = Results[Index];
 	}
 }
 
@@ -1422,6 +1452,31 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[SNew(SBox).HeightOverride(28.0f)[Place(ETwinPlace::LineOff, LOCTEXT("GoDoor", "완성차 출구"))]]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)[SNew(SBox).HeightOverride(28.0f)[Place(ETwinPlace::Yard, LOCTEXT("GoYard", "야적장"))]]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)[SNew(SBox).HeightOverride(28.0f)[Place(ETwinPlace::Pier, LOCTEXT("GoPier", "선적부두"))]]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+				[
+					// 다 잰 결과가 생기면 나온다. 패널을 숨겨도 열 수 있다
+					SNew(SBox).HeightOverride(28.0f)
+					.Visibility_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && !D->GetResults().IsEmpty() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+					.IsEnabled_Lambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->CanDrive(); })
+					[Button(LOCTEXT("TopSummary", "결과 요약"), [Self]()
+						{
+							const TSharedPtr<STwinDashboard> D = Self();
+							if (!D.IsValid() || D->IsSettling())
+							{
+								return;
+							}
+							if (D->GetMode() == EDashMode::Summary)
+							{
+								D->CloseSummary();
+							}
+							else
+							{
+								D->ShowSummary();
+							}
+						},
+						TAttribute<bool>::CreateLambda([Self]() { const TSharedPtr<STwinDashboard> D = Self(); return D.IsValid() && D->GetMode() == EDashMode::Summary; }),
+						EButton::Normal, 12.5f, FMargin(11.0f, 0.0f))]
+				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap)
 				[
 					SNew(SBox).HeightOverride(28.0f)
@@ -1580,7 +1635,7 @@ struct FDashScript
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 	TEXT("Titanic.Dashboard"),
-	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | undo | dump | finish | summary | export | rerun | new | play | amr | run <명령; wait 초; shot 이름; quit>"),
+	TEXT("대시보드. show | hide | toggle | map | find | event | request | preview | apply | cancel | undo | dump | finish | summary [번호] | close | export | rerun | new | play | amr | run <명령; wait 초; shot 이름; quit>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
@@ -1729,7 +1784,16 @@ FAutoConsoleCommandWithWorldAndArgs GCmdDashboard(
 		}
 		else if (Verb == TEXT("summary"))
 		{
+			// summary 2 면 지난 결과 가운데 최근부터 두 번째
 			Dashboard->ShowSummary();
+			if (Args.Num() > 1)
+			{
+				Dashboard->ViewResult(FCString::Atoi(*Args[1]) - 1);
+			}
+		}
+		else if (Verb == TEXT("close"))
+		{
+			Dashboard->CloseSummary();
 		}
 		else if (Verb == TEXT("export"))
 		{

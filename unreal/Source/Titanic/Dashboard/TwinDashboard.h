@@ -106,7 +106,14 @@ public:
 	const FDashRun& GetRun() const { return *Run; }
 	void FinishRun(bool bPartial);                         // 지금까지로 재고 결과 요약을 연다
 	bool ExportResult(FString* OutPath = nullptr);         // 실제값 CSV 를 Saved/Dashboard 에
-	void ShowSummary();                                    // 다 잰 결과 요약을 다시 연다
+	void ShowSummary();                                    // 다 잰 결과 요약을 다시 연다. 지금 재는 것이 없거나 아직이면 가장 최근 결과
+	void CloseSummary();                                   // 요약을 닫고 열기 전의 재생 상태로
+	// 프로그램을 켠 뒤로 다 잰 결과. 최근 것부터. 되감거나 새 시나리오를 시작해도 남는다
+	static constexpr int32 MaxResults = 8;
+	const TArray<TSharedPtr<FDashRun>>& GetResults() const { return Results; }
+	void ViewResult(int32 Index);                          // 요약 화면에 그 결과를 보인다
+	const FDashRun& GetViewed() const { return Mode == EDashMode::Summary && Viewed.IsValid() ? *Viewed : *Run; }   // 요약 화면이 보이는 결과
+	bool IsViewingRun() const { return &GetViewed() == Run.Get(); }        // 지금 기록에 적용되어 있는 결과인가. 지난 결과는 다시 실행할 수 없다
 	bool CanUndo() const;                                  // 적용한 대응안을 재는 중이라 취소할 수 있다
 	void UndoApply();                                      // 마지막으로 적용한 대응안이 없던 상태로, 적용한 시각에 멈춘다. 앞서 적용한 것은 남는다
 	bool IsSettling() const;                               // 적용 취소로 되감은 직후. 멈춘 동안 쌓인 누름을 받지 않는다
@@ -164,6 +171,9 @@ private:
 	bool bWasPaused = false;                               // 입력 창을 열기 전에 멈춰 있었나
 	int32 EventKind = 0;
 	TSharedPtr<FDashRun> Run;
+	TArray<TSharedPtr<FDashRun>> Results;
+	TSharedPtr<FDashRun> Viewed;
+	bool bPausedBefore = true;                             // 요약을 열기 전에 멈춰 있었나
 	void ResetRun();
 	TArray<FDashApplied> Applied;                          // 지금 기록에 적용한 대응안. 시각 순서
 	void Start(FDashApplied Item);                         // 지금 시각에 적용하고 Applied 에 넣는다. 그 직전 상태를 저장한다
