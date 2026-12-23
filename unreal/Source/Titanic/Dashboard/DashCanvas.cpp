@@ -218,8 +218,43 @@ void FDashPainter::Gradient(const FVector2f& Pos, const FVector2f& Extent, const
 	FSlateDrawElement::MakeGradient(Out, Layer + Up, At(Geometry, Pos, Extent), List, bHorizontal ? Orient_Vertical : Orient_Horizontal, Effect);
 }
 
+namespace
+{
+TArray<TWeakPtr<SDashCanvas>> GCanvases;
+double GPainted = -1.0;                                    // 마지막으로 모두 다시 그린 때 (실제 시각)
+double GTouched = -1.0;                                    // 그때까지의 마지막 입력
+const double MaxStill = 0.25;                              // 이만큼 지나면 입력이 없어도 다시 그린다 (초)
+}
+
+void SDashCanvas::RepaintAll()
+{
+	GPainted = FPlatformTime::Seconds();
+	for (int32 I = GCanvases.Num() - 1; I >= 0; --I)
+	{
+		if (const TSharedPtr<SDashCanvas> Canvas = GCanvases[I].Pin())
+		{
+			Canvas->Invalidate(EInvalidateWidgetReason::Paint);
+		}
+		else
+		{
+			GCanvases.RemoveAtSwap(I, EAllowShrinking::No);
+		}
+	}
+}
+
+void SDashCanvas::Beat(double RealTime)
+{
+	const double Touched = FSlateApplication::Get().GetLastUserInteractionTime();
+	if (Touched != GTouched || RealTime - GPainted >= MaxStill)
+	{
+		GTouched = Touched;
+		RepaintAll();
+	}
+}
+
 void SDashCanvas::Construct(const FArguments& Args)
 {
+	GCanvases.Add(SharedThis(this));
 	Size = Args._Size;
 	Paint = Args._OnPaint;
 	Click = Args._OnClick;
