@@ -1,0 +1,10 @@
+start|5|Titanic.Sky 16|Titanic.Time 90000|Titanic.TimeScale 60|Titanic.Camera yard
+run1|20|
+p1_static|3|Titanic.Pause
+p1_auto|3|Titanic.Shadow parked auto
+run2|20|Titanic.Shadow parked static|Titanic.Pause
+p2_static|3|Titanic.Pause
+p2_auto|3|Titanic.Shadow parked auto
+rewind|8|Titanic.Shadow parked static|Titanic.Time 50000
+p3_static|3|
+p3_auto|3|Titanic.Shadow parked auto

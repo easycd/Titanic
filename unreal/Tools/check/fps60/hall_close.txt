@@ -1,0 +1,10 @@
+start|8|Titanic.Sky 12|Titanic.Time 3600|Titanic.TimeScale 1|Titanic.Pause
+h_line_off|4|Titanic.Shadow hall 0|Titanic.Camera at 44 37 3 52 43.5 0.5
+h_line_on|3|Titanic.Shadow hall 1
+h_line_contact|3|Titanic.Shadow hall 0|r.ContactShadows.Standalone 1
+h_under_off|4|Titanic.Shadow hall 0|Titanic.Camera at 47 40.5 1.6 53 44 0.3
+h_under_on|3|Titanic.Shadow hall 1
+h_under_contact|3|Titanic.Shadow hall 0|r.ContactShadows.Standalone 1
+h_sky_off|4|Titanic.Shadow hall 0|Titanic.Camera at 62 36 5 52 46 0
+h_sky_on|3|Titanic.Shadow hall 1
+h_sky_contact|3|Titanic.Shadow hall 0|r.ContactShadows.Standalone 1

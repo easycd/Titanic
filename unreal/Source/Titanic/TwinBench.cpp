@@ -4,6 +4,7 @@
 //   Titanic.AA <이름> [방식 이름의 일부 | @목록 파일] [quit]   안티에일리어싱 방식마다 멈춘 화면, 카메라를 돌리는 화면, 프레임 시간을 남긴다. 결과는 Saved/AA/<이름>/
 //   Titanic.Shadow <hall|yard|parked|world> <0|1|auto|static> [반지름 m]   한 묶음(또는 그보다 작은 것만)의 그림자를 끄고 켜거나 그림자 저장 방식을 바꾼다 (비용이 어디서 나오는지 볼 때)
 //   Titanic.Cull <묶음> <배수>                    반지름의 몇 배보다 멀면 그리지 않는다 (0 이면 늘 그린다)
+//   Titanic.Hide <이름의 일부|묶음> <1|0>         감추거나 다시 보인다
 //   Titanic.Geo                                  메시마다 삼각형 수와 놓인 수를 곱해 큰 것부터 적는다
 //   Titanic.Shots <목록 파일> [quit]   한 줄에 "이름|기다릴 초|명령|명령". 명령을 실행하고 기다린 뒤 한 장씩 남긴다. 결과는 Saved/Screenshots/Shots/
 #include "Components/InstancedStaticMeshComponent.h"
@@ -643,11 +644,27 @@ FAutoConsoleCommandWithWorldAndArgs GCmdCull(
 		UE_LOG(LogTitanic, Display, TEXT("[거리] %s: %d개"), *FString::Join(Args, TEXT(" ")), Count);
 	}));
 
+FAutoConsoleCommandWithWorldAndArgs GCmdHide(
+	TEXT("Titanic.Hide"), TEXT("메시 이름에 이 글자가 든 것을 감춘다. 인자: <이름의 일부> <1 감춤|0 보임>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		int32 Count = 0;
+		for (TObjectIterator<UStaticMeshComponent> It; It && Args.Num() > 1; ++It)
+		{
+			if (It->GetWorld() == World && It->IsRegistered() && It->GetStaticMesh() && (It->GetStaticMesh()->GetName().Contains(Args[0]) || ShadowGroup(**It) == Args[0]))
+			{
+				It->SetHiddenInGame(Args[1] == TEXT("1"));
+				++Count;
+			}
+		}
+		UE_LOG(LogTitanic, Display, TEXT("[감춤] %s: %d개"), *FString::Join(Args, TEXT(" ")), Count);
+	}));
+
 FAutoConsoleCommandWithWorldAndArgs GCmdGeo(
 	TEXT("Titanic.Geo"), TEXT("메시마다 삼각형 수 x 놓인 수를 큰 것부터 적는다"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
 	{
-		struct FRow { int64 Triangles = 0; int64 Placed = 0; float Radius = 0.0f; };
+		struct FRow { int64 Triangles = 0; int64 Placed = 0; float Radius = 0.0f; FString Lods; };
 		TMap<FString, FRow> Rows;
 		for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
 		{
@@ -659,6 +676,11 @@ FAutoConsoleCommandWithWorldAndArgs GCmdGeo(
 				Row.Triangles = Mesh->GetNumTriangles(0);
 				Row.Placed += Many ? Many->GetInstanceCount() : 1;
 				Row.Radius = Mesh->GetBounds().SphereRadius / 100.0f;
+				Row.Lods.Reset();
+				for (int32 Lod = 1; Lod < Mesh->GetNumLODs(); ++Lod)
+				{
+					Row.Lods += FString::Printf(TEXT("/%d"), Mesh->GetNumTriangles(Lod));
+				}
 			}
 		}
 		Rows.ValueSort([](const FRow& A, const FRow& B) { return A.Triangles * A.Placed > B.Triangles * B.Placed; });
@@ -667,7 +689,7 @@ FAutoConsoleCommandWithWorldAndArgs GCmdGeo(
 		{
 			if (Left-- > 0)
 			{
-				UE_LOG(LogTitanic, Display, TEXT("[메시] %s,%lld,%lld,%lld,%.1f"), *Row.Key, Row.Value.Triangles, Row.Value.Placed, Row.Value.Triangles * Row.Value.Placed, Row.Value.Radius);
+				UE_LOG(LogTitanic, Display, TEXT("[메시] %s,%lld,%lld,%lld,%.1f,%s"), *Row.Key, Row.Value.Triangles, Row.Value.Placed, Row.Value.Triangles * Row.Value.Placed, Row.Value.Radius, *Row.Value.Lods);
 			}
 		}
 	}));

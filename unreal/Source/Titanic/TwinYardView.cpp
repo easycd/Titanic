@@ -14,6 +14,9 @@
 
 namespace
 {
+// 세운 차를 이 크기의 구역마다 따로 묶는다. 차 한 대가 드나들면 그 묶음의 그림자가 모두 다시 그려져서, 묶음이 야적장 전체에 퍼져 있으면 빨리 감기에서 느리다.
+TAutoConsoleVariable<float> CVarParkedCell(TEXT("Titanic.ParkedCell"), 200.0f, TEXT("세운 차를 묶는 구역의 한 변 (m). 0 이면 나누지 않는다. 새로 세우는 차부터 바뀐다"));
+
 bool Same(const Twin::FMat4& A, const Twin::FMat4& B)
 {
 	for (int32 I = 0; I < 3; ++I)
@@ -600,7 +603,9 @@ void FTwinYardView::RebuildParked(const Twin::FYardFlow& Flow, double T, FColorO
 			Car = &ParkedCars.Add(Key);
 		}
 		const uint64 Kind = static_cast<uint64>(FMath::Clamp(KindOf(P.Sequence), 0, Kinds.Num() - 1));
-		Car->Group = (Kind << 32) | ColorOf(P.Sequence).ToFColor(true).ToPackedRGBA();
+		const double Cell = CVarParkedCell.GetValueOnGameThread();
+		const uint64 Area = Cell <= 0.0 ? 0 : (static_cast<uint64>(FMath::FloorToInt64(P.X / Cell) & 0xFFF) << 52) | (static_cast<uint64>(FMath::FloorToInt64(P.Y / Cell) & 0xFFF) << 40);
+		Car->Group = Area | (Kind << 32) | ColorOf(P.Sequence).ToFColor(true).ToPackedRGBA();
 		Car->Spot = Spot;
 		Car->Pass = ParkedPass;
 		Come.FindOrAdd(Car->Group).Add(Key);
@@ -628,10 +633,12 @@ void FTwinYardView::RebuildParked(const Twin::FYardFlow& Flow, double T, FColorO
 		if (!Component)
 		{
 			Component = NewObject<UHierarchicalInstancedStaticMeshComponent>(Holder, NAME_None, RF_Transient);
-			const FCarKind& Kind = Kinds[static_cast<int32>(Pair.Key >> 32)];
+			const FCarKind& Kind = Kinds[static_cast<int32>((Pair.Key >> 32) & 0xFF)];
 			Component->SetStaticMesh(Kind.Mesh.IsValid() ? Kind.Mesh.Get() : CarMesh.Get());
 			Component->SetMobility(EComponentMobility::Movable);
 			Component->SetupAttachment(Holder->GetRootComponent());
+			// 세운 차는 제자리에 있다. 한 번 그린 그림자를 두고 쓴다 (차를 넣고 빼면 그 자리만 다시 그린다)
+			Component->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
 			Component->RegisterComponent();
 			Holder->AddInstanceComponent(Component);
 			const uint32 Packed = static_cast<uint32>(Pair.Key & 0xFFFFFFFFu);
