@@ -380,6 +380,7 @@ struct FAntiAliasingTest
 {
 	TWeakObjectPtr<UWorld> World;
 	FString Label, Filter;
+	TArray<FString> Sites = {TEXT("yard"), TEXT("pier"), TEXT("factory")};   // 목록 파일의 "sites|이름+이름" 으로 바꾼다. 벤치의 바깥 장면 이름도 쓴다
 	TArray<TPair<FString, FString>> Methods;               // 이름, 콘솔 명령(| 로 나눈다)
 	bool bQuit = false;
 	int32 Place = 0, Index = -1, Stage = 0, Pan = 0;
@@ -393,13 +394,11 @@ struct FAntiAliasingTest
 
 	void Shot(const FString& Kind) const
 	{
-		static const TCHAR* Sites[] = {TEXT("yard"), TEXT("pier"), TEXT("factory")};
-		FScreenshotRequest::RequestScreenshot(FPaths::Combine(Folder(), FString::Printf(TEXT("%s_%s_%s.png"), Sites[Place], *Methods[Index].Key, *Kind)), false, false);
+		FScreenshotRequest::RequestScreenshot(FPaths::Combine(Folder(), FString::Printf(TEXT("%s_%s_%s.png"), *Sites[Place], *Methods[Index].Key, *Kind)), false, false);
 	}
 
 	bool Tick(float DeltaTime)
 	{
-		static const TCHAR* Sites[] = {TEXT("yard"), TEXT("pier"), TEXT("factory")};
 		ATwinFactory* Factory = ATwinFactory::Find(World.Get());
 		APlayerController* Player = World.IsValid() ? World->GetFirstPlayerController() : nullptr;
 		if (!World.IsValid())
@@ -411,6 +410,13 @@ struct FAntiAliasingTest
 		{
 			if (Index < 0 && Setup(World.Get(), Sites[Place], Busy, 1.0f, false))
 			{
+				for (const FScenario& S : Scenarios)
+				{
+					if (Sites[Place] == S.Name && !FCString::Strcmp(S.Place, TEXT("at")))
+					{
+						PawnOf(World.Get())->LookFrom(S.Eye.X, S.Eye.Y, S.Eye.Z, S.Target.X, S.Target.Y, S.Target.Z);
+					}
+				}
 				Index = 0;
 				Elapsed = 0.0f;
 			}
@@ -428,7 +434,7 @@ struct FAntiAliasingTest
 			{
 				Index = -1;
 				Stage = 0;
-				if (++Place < UE_ARRAY_COUNT(Sites))
+				if (++Place < Sites.Num())
 				{
 					return true;
 				}
@@ -466,7 +472,7 @@ struct FAntiAliasingTest
 				return true;
 			}
 			const float Span = Elapsed - 3.0f;
-			const FString Row = FString::Printf(TEXT("%s,%s,%.1f,%.2f,%.2f"), Sites[Place], *Methods[Index].Key, Frames / Span, Span * 1000.0f / Frames, Gpu / Frames);
+			const FString Row = FString::Printf(TEXT("%s,%s,%.1f,%.2f,%.2f"), *Sites[Place], *Methods[Index].Key, Frames / Span, Span * 1000.0f / Frames, Gpu / Frames);
 			Table += Row + TEXT("\n");
 			UE_LOG(LogTitanic, Display, TEXT("[AA] %s"), *Row);
 			Shot(TEXT("still"));
@@ -592,6 +598,11 @@ FAutoConsoleCommandWithWorldAndArgs GCmdAntiAliasing(
 				FString Name, Commands;
 				if (Line.Split(TEXT("|"), &Name, &Commands))
 				{
+					if (Name == TEXT("sites"))
+					{
+						Commands.ParseIntoArray(Test->Sites, TEXT("+"));
+						continue;
+					}
 					Reset = Reset.IsEmpty() ? Commands : Reset;
 					Test->Methods.Emplace(Name, Reset + TEXT("|") + Commands);
 				}
