@@ -1,0 +1,9 @@
+sites|ext_north+ext_yard_edge+ext_road+yard
+base|Titanic.Geo|r.StaticMeshLODDistanceScale 1|Titanic.Hide parked 0|Titanic.Shadow parked static|r.RayTracing.Geometry.InstancedStaticMeshes 1|foliage.ForceLOD -1
+lod2|r.StaticMeshLODDistanceScale 2
+lod4|r.StaticMeshLODDistanceScale 4
+last|foliage.ForceLOD 3
+noshadow|Titanic.Shadow parked 0
+nort|r.RayTracing.Geometry.InstancedStaticMeshes 0
+hidden|Titanic.Hide parked 1
+base2|r.StaticMeshLODDistanceScale 1

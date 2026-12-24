@@ -1,0 +1,11 @@
+sites|factory+yard
+base|r.Shadow.Virtual.ResolutionLodBiasDirectional -1.5|r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving -1.5|r.Shadow.RadiusThreshold 0.01|r.Shadow.Virtual.SMRT.RayCountDirectional 8|r.Shadow.Virtual.NonNanite.IncludeInCoarsePages 1|r.Shadow.Virtual.Cache.FramesStaticThreshold 100|r.Shadow.Virtual.Clipmap.LastLevel 22|r.Shadow.Virtual.DynamicRes.MaxPagePoolLoadFactor 0.85|r.ShadowQuality 5
+lod0|r.Shadow.Virtual.ResolutionLodBiasDirectional 0|r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving 0
+move0|r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving 0
+rad4|r.Shadow.RadiusThreshold 0.04
+smrt4|r.Shadow.Virtual.SMRT.RayCountDirectional 4
+coarse0|r.Shadow.Virtual.NonNanite.IncludeInCoarsePages 0
+last18|r.Shadow.Virtual.Clipmap.LastLevel 18
+all|r.Shadow.Virtual.ResolutionLodBiasDirectional 0|r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving 0|r.Shadow.RadiusThreshold 0.04|r.Shadow.Virtual.NonNanite.IncludeInCoarsePages 0
+off|r.ShadowQuality 0
+base2|r.ShadowQuality 5

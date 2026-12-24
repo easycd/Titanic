@@ -71,7 +71,7 @@ private:
 	TArray<FBody> Cars, Robots, Shuttles, Drivers;
 	TArray<FCarKind> Kinds;                                // 0 번은 GV90
 	TMap<FString, int32> KindByModel;
-	TMap<uint64, TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>> ParkedByColor;       // 차종과 색이 같은 차끼리 한 묶음
+	TMap<uint64, TWeakObjectPtr<UHierarchicalInstancedStaticMeshComponent>> ParkedByColor;       // 구역, 차종, 색이 같은 차끼리 한 묶음
 	// 화면에 놓아 둔 차. 달라진 차만 넣고 뺀다. 전부 지우고 다시 놓으면 그 프레임에 야적장이 통째로 빈다
 	struct FParkedCar
 	{
