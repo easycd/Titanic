@@ -61,6 +61,21 @@ def test_delay_pushes_followers(yard):
     assert pushed["incoming"] == 0                  # 뒤따르는 차도 한 시간씩 밀린다
 
 
+def test_delayed_cars_come_out_at_off_s(yard):
+    """yard.delayed: 앞서 늦춰져 아직 공장에 있는 차는 next_seq 앞이어도 나오고, plan_off_s 대신 off_s 에 나온다.
+    이미 늦춰진 차라 이번 출고 지연은 걸리지도, 대수로 세지도 않는다 (api.md, 2026-12-23 재원)."""
+    plan = [dict(seq=str(i), factory="F2", vin=f"V{i}", region="미국", ship="S1", plan_off_s=str(i * 100)) for i in range(1, 11)]
+    ev = [dict(type="DELIVERY_DELAY", target="F2", count=2, delay_s=3600, start_s=0)]
+    late = {3: 5000.0, 7: 6000.0}                   # 3 은 next_seq(5) 앞, 7 은 뒤
+    got = {seq: off for seq, _, off in M.planned_off(plan, ev, 5, None, late)}
+    assert sorted(got) == [3, 5, 6, 7, 8, 9, 10]    # 1, 2, 4 는 이미 나왔다
+    assert got[3] == 5000.0 and got[7] == 6000.0
+    assert got[5] == 500 + 3600 and got[6] == 600 + 3600 and got[8] == 800   # 이번 지연 두 대는 5, 6 (7 은 세지 않는다)
+    assert M.planned_off(plan, ev, 5) == M.planned_off(plan, ev, 5, None, {})   # 목록이 없으면 전과 같다
+    assert M.delayed_off(dict(delayed=[dict(seq=3, off_s=5000)])) == {3: 5000.0}
+    assert M.delayed_off(dict()) == {}
+
+
 def test_request_not_changed(yard):
     """같은 요청으로 네 단계를 부르므로 모형이 요청을 고치면 안 된다."""
     state = json.loads((ROOT / "data" / "demo" / "initial_yard.json").read_text(encoding="utf-8"))

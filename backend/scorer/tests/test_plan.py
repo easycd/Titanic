@@ -56,6 +56,18 @@ def test_already_out_cars_skipped(client):
     assert all(c["seq"] >= cut for c in body["changes"]) and body["changed"] == 38
 
 
+def test_delayed_cars_listed(client, plan):
+    """yard.delayed 의 차는 next_seq 앞이어도 표에 나오고, off_s 가 새 출고 시각이다. 이번 출고 지연은 다시 걸지 않는다."""
+    full = client.post("/plan", json=dict(plan_ref="production_plan.csv", events=[F2])).json()["changes"]
+    first = min(c["seq"] for c in full)
+    off = int(plan[first]["plan_off_s"]) + 5400
+    yard = dict(plan_ref="production_plan.csv", next_seq=first + 1, delayed=[dict(seq=first, off_s=off)])
+    body = client.post("/plan", json=dict(yard=yard, events=[F2])).json()
+    got = {c["seq"]: c for c in body["changes"]}
+    assert got[first]["new_plan_off_s"] == off and got[first]["delay_s"] == 5400
+    assert body["changed"] == 39                     # 늦춰진 1대 + 이번 F2 38대 (first 는 세지 않는다)
+
+
 def test_csv(client):
     r = client.post("/plan?format=csv", json=dict(plan_ref="production_plan.csv", events=[F2]))
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")

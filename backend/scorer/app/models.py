@@ -94,9 +94,16 @@ class Layout(Loose):
     hash: str
 
 
+class DelayedCar(Loose):
+    """앞서 적용한 출고 지연으로 늦춰졌고 base_s 에 아직 공장에 있는 차. off_s 는 늦춰진 출고 시각 (api.md, 2026-12-23 재원)"""
+    seq: int = Field(ge=0)
+    off_s: float
+
+
 class YardState(Loose):
     plan_ref: Optional[str] = None
     next_seq: Optional[int] = None
+    delayed: list[DelayedCar] = Field(default_factory=list)    # next_seq 앞뒤 모두. 없으면 빈 목록
     slots: list[SlotState] = Field(default_factory=list)
     vehicles: list[Vehicle] = Field(default_factory=list)
     robots: dict[str, int] = Field(default_factory=lambda: {"B": 40, "C": 16})   # Unreal 83fc301 에서 B 28 → 40

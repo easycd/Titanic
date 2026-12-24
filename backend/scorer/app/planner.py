@@ -189,8 +189,9 @@ def load_estimates(req: dict, plan_rows, detail: dict, nxt: str | None) -> dict[
         k = ship_of(v, nxt)
         if r != NOT_TARGET and k in windows:
             cars.setdefault(k, []).append((r, v.get("seq") or 0, v["vin"]))
+    late = simple_model.delayed_off(y)          # 늦춰져 아직 공장에 있는 차는 next_seq 앞이어도 센다
     for row in plan_rows or []:
-        if int(row["seq"]) < y.get("next_seq", 0):
+        if int(row["seq"]) < y.get("next_seq", 0) and int(row["seq"]) not in late:
             continue
         r = RANK.get(row.get("region"), NOT_TARGET)
         k = ship_of(row, nxt)
@@ -411,7 +412,8 @@ def arrivals(req: dict, plan) -> list[tuple[float, int, dict]]:
     y = req["yard"]
     parked = {s["vin"] for s in y.get("slots", []) if s.get("state") != "empty" and s.get("vin")}
     out = [(off + P["t_transit"].get(r["factory"], 400), seq, r)
-           for seq, r, off in simple_model.planned_off(plan, req.get("events", []), y.get("next_seq", 0), P)
+           for seq, r, off in simple_model.planned_off(plan, req.get("events", []), y.get("next_seq", 0), P,
+                                                       simple_model.delayed_off(y))
            if r["vin"] not in parked]
     out.sort(key=lambda a: a[0])
     return out

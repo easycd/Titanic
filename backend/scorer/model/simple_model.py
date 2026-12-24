@@ -253,17 +253,28 @@ def exit_waits(exits, park, p):
     return out
 
 
-def planned_off(plan, events, next_seq=0, p=None):
+def delayed_off(yard_state) -> dict[int, float]:
+    """yard.delayed: 앞서 적용한 출고 지연으로 늦춰졌고 base_s 에 아직 공장에 있는 차 {seq: 늦춰진 출고 시각} (api.md)"""
+    return {int(d["seq"]): float(d["off_s"]) for d in (yard_state or {}).get("delayed") or []}
+
+
+def planned_off(plan, events, next_seq=0, p=None, delayed=None):
     """생산계획서에 출고 지연(DELIVERY_DELAY)을 반영한 출고 시각. [(seq, 계획서 줄, 새 출고 시각)], 계획서 순서.
     next_seq 앞의 차(이미 나온 차)는 뺀다. 공장이 target 인 차 가운데 출고 시각이 start_s 이후인 앞 count 대가 delay_s 만큼 늦는다.
-    뒤따르는 차는 밀리지 않는다(delay_pushes_followers, 2026-12-18 재원). 평가(evaluate)와 바뀐 계획(C-10, /plan)이 같이 쓴다."""
+    뒤따르는 차는 밀리지 않는다(delay_pushes_followers, 2026-12-18 재원). 평가(evaluate)와 바뀐 계획(C-10, /plan)이 같이 쓴다.
+    delayed({seq: off_s}, yard.delayed)의 차는 next_seq 앞이어도 넣고, 계획서의 plan_off_s 대신 off_s 에 나온다.
+    이미 늦춰진 차라 이번 events 의 출고 지연은 이 차에 걸지도, count 로 세지도 않는다."""
     p = p or PARAMS
+    delayed = delayed or {}
     delays = [e for e in events if e.get("type") == "DELIVERY_DELAY"]
     left = [e["count"] for e in delays]             # 요청은 고치지 않는다 (단계마다 같은 요청으로 부른다)
     push = {}                                       # 공장 -> 뒤따르는 차가 밀리는 초 (delay_pushes_followers)
     out = []
     for r in (plan or []):
         seq = int(r["seq"])
+        if seq in delayed:
+            out.append((seq, r, delayed[seq]))
+            continue
         if seq < (next_seq or 0):
             continue
         off = int(r["plan_off_s"]) + push.get(r["factory"], 0)
@@ -277,10 +288,11 @@ def planned_off(plan, events, next_seq=0, p=None):
     return out
 
 
-def revised_plan(plan, events, next_seq=0, p=None):
-    """C-10 바뀐 생산계획. 출고 시각이 바뀐 차만, 원래 값과 새 값을 남긴다 (seq 순서)."""
+def revised_plan(plan, events, next_seq=0, p=None, delayed=None):
+    """C-10 바뀐 생산계획. 출고 시각이 바뀐 차만, 원래 값과 새 값을 남긴다 (seq 순서).
+    delayed(yard.delayed)의 차도 넣는다. evaluate·planner 와 같은 차를 보게 (2026-12-24 우린 #55 리뷰)"""
     changes = []
-    for seq, r, off in planned_off(plan, events, next_seq, p):
+    for seq, r, off in planned_off(plan, events, next_seq, p, delayed):
         old = int(r["plan_off_s"])
         if off != old:
             changes.append(dict(seq=seq, vin=r["vin"], factory=r["factory"], ship=r.get("ship") or None,
@@ -665,7 +677,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
     # 이미 칸에 있거나 오는 중(reserved)인 차는 빼고. 공장마다 따로 나와서 next_seq 뒤의 차가 벌써 나왔을 수 있다
     # (yard_1000: seq 3666~3671 가운데 4대가 reserved). 빼지 않으면 한 차가 칸 두 개를 차지한다
     arrivals = [(off + p["t_transit"].get(r["factory"], 400), seq, r)
-                for seq, r, off in planned_off(plan, events, y.get("next_seq", 0), p) if r["vin"] not in where]
+                for seq, r, off in planned_off(plan, events, y.get("next_seq", 0), p, delayed_off(y)) if r["vin"] not in where]
     arrivals.sort(key=lambda a: a[0])
     parked_at = {v: -FOREVER for v in occ.values()}  # 차가 칸에 선 시각. 기준 시각에 이미 선 차는 처음부터
     pointer = 0
