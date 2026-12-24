@@ -572,7 +572,7 @@ TAttribute<FText> ReadText(TFunction<FString()> Fn)
 }
 
 // 최적화 효과의 한 칸: 값, 증감률, 미대응과 대응안 막대. 값이 음수면 없는 값
-TSharedRef<SWidget> EffectMetric(const FOwner& Owner, const FText& Name, const TCHAR* UnitName, TFunction<double(const FDashSummary&)> Value, float Right = 28.0f)
+TSharedRef<SWidget> EffectMetric(const FOwner& Owner, const TAttribute<FText>& Name, const TCHAR* UnitName, TFunction<double(const FDashSummary&)> Value, float Right = 28.0f)
 {
 	const FString Suffix = UnitName;
 	const auto Get = [Owner, Value](bool bNone) { const FDashSummary* S = Predicted(Owner, bNone); return S ? Value(*S) : -1.0; };
@@ -696,7 +696,12 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 	{
 		const FDashSummary* S = Predicted(Owner, bNone);
 		const TSharedPtr<STwinDashboard> D = Owner.Pin();
-		return S && D.IsValid() ? Clock(D->GetRun().Order.BaseS + S->LoadTimeS, false) : FString(TEXT("-"));
+		return S && D.IsValid() && IsAllLoaded(*S) ? Clock(D->GetRun().Order.BaseS + S->LoadTimeS, false) : FString(TEXT("-"));
+	};
+	// 어느 배까지 센 숫자인지 붙인 이름. 적용한 대응안이 없으면 붙지 않는다
+	const auto Named = [Owner](TFunction<FString(const FDashOrder&)> Name)
+	{
+		return ReadText([Owner, Name]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return D.IsValid() ? Name(D->GetRun().Order) : FString(); });
 	};
 	// 배마다 한 줄. 없는 배의 줄은 접힌다
 	const TSharedRef<SVerticalBox> Ships = SNew(SVerticalBox);
@@ -804,7 +809,7 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 						+ SVerticalBox::Slot().AutoHeight()
 						[
 							SNew(SHorizontalBox)
-							+ SHorizontalBox::Slot().AutoWidth()[Text(LOCTEXT("LoadDone", "선적 완료 "), 14.0f)]
+							+ SHorizontalBox::Slot().AutoWidth()[Text(Named([](const FDashOrder& O) { return FirstShipName(O) + TEXT("선적 완료 "); }), 14.0f)]
 							+ SHorizontalBox::Slot().AutoWidth()[Text(ReadText([Done]() { return Done(true); }), 14.0f, FSlateColor(Sub()))]
 							+ SHorizontalBox::Slot().AutoWidth()[Text(FText::FromString(TEXT(" → ")), 14.0f)]
 							+ SHorizontalBox::Slot().AutoWidth()[Text(ReadText([Done]() { return Done(false); }), 14.0f, FSlateColor(Ink()), true)]
@@ -812,9 +817,9 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f, 20.0f, 0.0f)[Ships]
 					]
 				]
-				+ SHorizontalBox::Slot().FillWidth(356.0f)[EffectMetric(Owner, LOCTEXT("Rehandles", "재이동 횟수"), TEXT("회"), [](const FDashSummary& S) { return static_cast<double>(S.Relocations); })]
+				+ SHorizontalBox::Slot().FillWidth(356.0f)[EffectMetric(Owner, Named([](const FDashOrder& O) { return FirstShipName(O) + TEXT("재이동 횟수"); }), TEXT("회"), [](const FDashSummary& S) { return static_cast<double>(S.Relocations); })]
 				+ SHorizontalBox::Slot().FillWidth(356.0f)[EffectMetric(Owner, LOCTEXT("OutOfOrder", "선적 순서 위반"), TEXT("대"), [](const FDashSummary& S) { return static_cast<double>(S.OutOfOrder); })]
-				+ SHorizontalBox::Slot().FillWidth(328.0f)[EffectMetric(Owner, LOCTEXT("Distance", "AMR 이동 거리"), TEXT("km"), [](const FDashSummary& S) { return S.AmrDistanceM < 0.0 ? -1.0 : S.AmrDistanceM / 1000.0; }, 0.0f)]
+				+ SHorizontalBox::Slot().FillWidth(328.0f)[EffectMetric(Owner, Named(DistanceName), TEXT("km"), [](const FDashSummary& S) { return S.AmrDistanceM < 0.0 ? -1.0 : S.AmrDistanceM / 1000.0; }, 0.0f)]
 			]
 		];
 }

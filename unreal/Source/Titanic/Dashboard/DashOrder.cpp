@@ -804,6 +804,7 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 		// 전용 조가 옮기면 선적 조의 시간을 쓰지 않는다
 		// 주차 조를 줄여 선적 조를 늘리면 늘어난 시간의 대부분을 되찾는다 (고장 58분 지연이 정시로, 지연 31분 지연이 정시로 줄었다)
 		const double Relief = Event.Kind != EDashEvent::ZoneClosed && !Job.Robots.IsEmpty() ? 0.2 : 1.0;
+		S.bFirstShip = true;
 		S.LoadTimeS = FMath::RoundToDouble(BaseLoad + Extra * Relief * (1.0 - Cover) - Bonus + (Job.Robots.IsEmpty() ? S.Moved * OrderMoveS / Pairs * 0.15 : 0.0));
 		// 재이동과 순서 위반은 지금부터 늘어날 수 (실제값도 적용한 때부터 잰다)
 		S.Relocations = FMath::Max(0, FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.8) - (L == 3 ? (Pick[3].Num() - Pick[2].Num()) / 2 : 0));
@@ -859,6 +860,23 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 	}
 	Out.Recommended = Best;
 	Out.Status = EDashOrder::Done;
+}
+
+FString FDashOrder::FirstShip() const
+{
+	for (const FDashJob& Job : Jobs)
+	{
+		const FDashShipEta* First = nullptr;
+		for (const FDashShipEta& E : Job.Summary.Ships)
+		{
+			First = E.PlannedS > BaseS && (!First || E.PlannedS < First->PlannedS) ? &E : First;
+		}
+		if (First)
+		{
+			return First->Ship;
+		}
+	}
+	return FString();
 }
 
 bool FDashClient::CanSend(const ATwinFactory* Factory)
@@ -1160,6 +1178,7 @@ void FDashClient::Parse(const FString& Body)
 				Out.Blocked = static_cast<int32>(Number(S, TEXT("blocked")));
 				Out.NotLoaded = FMath::RoundToInt32(Maybe(S, TEXT("not_loaded")));
 				Out.LoadTimeS = Number(S, TEXT("load_time_s"));
+				Out.bFirstShip = Maybe(S, TEXT("load_time_all_s")) >= 0.0;
 				Out.ExitWaitAvgS = Maybe(S, TEXT("exit_wait_avg_s"));
 				Out.ExitWaitMaxS = Maybe(S, TEXT("exit_wait_max_s"));
 				Out.Departures = static_cast<int32>(Number(S, TEXT("departures")));
@@ -1167,6 +1186,8 @@ void FDashClient::Parse(const FString& Body)
 				Out.AmrWorkS = Number(S, TEXT("amr_work_s"));
 				Out.AmrDistanceM = Maybe(S, TEXT("amr_distance_m"));
 				Out.Ships.Reset();
+				Out.FirstNotLoaded = -1;
+				double FirstPlanned = 0.0;
 				const TArray<TSharedPtr<FJsonValue>>* Ships = nullptr;
 				if (S->TryGetArrayField(TEXT("ships"), Ships))
 				{
@@ -1177,8 +1198,12 @@ void FDashClient::Parse(const FString& Body)
 						Ship->TryGetStringField(TEXT("ship"), Eta.Ship);
 						Eta.PlannedS = Number(Ship, TEXT("planned_s"));
 						Eta.ExpectedS = Number(Ship, TEXT("expected_s"));
-						Eta.DoneS = Maybe(Ship, TEXT("done_s"));
 						Ship->TryGetBoolField(TEXT("on_time"), Eta.bOnTime);
+						if (Out.bFirstShip && Eta.PlannedS > Order.BaseS && (FirstPlanned <= 0.0 || Eta.PlannedS < FirstPlanned))
+						{
+							FirstPlanned = Eta.PlannedS;
+							Out.FirstNotLoaded = FMath::RoundToInt32(Maybe(Ship, TEXT("not_loaded")));
+						}
 					}
 				}
 			}

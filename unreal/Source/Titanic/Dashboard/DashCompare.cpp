@@ -656,7 +656,7 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 	const auto Ready = [Done, Picked, Level](STwinDashboard& D) { return Done(D) && (Picked(D) || D.GetPreview() == Level); };      // 단추가 적용인 카드
 	const auto IsPicked = [Owner, Picked]() { const FDash D = Owner.Pin(); return D.IsValid() && D->Snap().bReady && Picked(*D); };
 	const auto Count = [Level](STwinDashboard& D) { return CardBy(D) == FDashGain::EBy::Cars ? NotLoaded(D, Level) : LateCount(D, Level); };
-	const auto Metric = [&Owner](const FText& Name, TFunction<FString(STwinDashboard&)> Value) { return Kv(Text(Name, 13.0f, FSlateColor(Sub())), Text(Of(Owner, Value), 13.0f), CardPad); };
+	const auto Metric = [&Owner](const TAttribute<FText>& Name, TFunction<FString(STwinDashboard&)> Value) { return Kv(Text(Name, 13.0f, FSlateColor(Sub())), Text(Of(Owner, Value), 13.0f), CardPad); };
 	const TSharedRef<SWidget> Body =
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()
@@ -725,7 +725,7 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 					// 지연 선박이면 선적 시간의 차이도 여기에. 줄을 늘리면 추천 이유가 밀려난다
 					Text(Of(Owner, [Level](STwinDashboard& D)
 					{
-						return CardBy(D) == FDashGain::EBy::Cars ? FString(TEXT("미선적 차량")) : TEXT("지연 선박") + (Level > 0 && HasSummary(D, 0) ? TEXT(" · ") + LoadDiff(D, Level) : FString());
+						return CardBy(D) == FDashGain::EBy::Cars ? FString(TEXT("미선적 차량")) : TEXT("지연 선박") + (Level > 0 && HasSummary(D, 0) ? TEXT(" · ") + FirstShipName(D.GetOrder()) + TEXT("선적 ") + LoadDiff(D, Level) : FString());
 					}), 13.0f, FSlateColor(Sub()))
 				]
 			]
@@ -774,7 +774,7 @@ TSharedRef<SWidget> Card(const FOwner& Owner, int32 Level)
 					})
 				]
 			]
-			+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility(When(Owner, LoadsDiffer))[Metric(LOCTEXT("LoadDiff", "선적 시간 차이"), [Level](STwinDashboard& D) { return LoadDiff(D, Level); })]]
+			+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility(When(Owner, LoadsDiffer))[Metric(Of(Owner, [](STwinDashboard& D) { return FirstShipName(D.GetOrder()) + TEXT("선적 시간 차이"); }), [Level](STwinDashboard& D) { return LoadDiff(D, Level); })]]
 			+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility(When(Owner, [](STwinDashboard& D) { return !LoadsDiffer(D); }))[Metric(LOCTEXT("NotLoaded", "미선적 차량"), [Level](STwinDashboard& D) { return NotLoadedText(D, Level); })]]
 			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("Moved", "재배치 차량"), [Level](STwinDashboard& D) { return Num(D.GetOrder().Jobs[Level].Summary.Moved) + TEXT("대"); })]
 			+ SVerticalBox::Slot().AutoHeight()[Metric(LOCTEXT("AmrWork", "AMR 작업 시간"), [Level](STwinDashboard& D) { return Dur(D.GetOrder().Jobs[Level].Summary.AmrWorkS); })]
@@ -863,7 +863,7 @@ TSharedRef<SWidget> Cards(const FOwner& Owner)
 		[
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Title(LOCTEXT("CompareTitle", "대응안 비교"), 15.0f)]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10.0f, 0.0f, 0.0f, 0.0f)[Text(Of(Owner, [](STwinDashboard& D) { return FString(CardBy(D) == FDashGain::EBy::Cars ? TEXT("미선적 차량 · 예측값") : CardBy(D) == FDashGain::EBy::Ships ? TEXT("지연 선박 · 예측값") : TEXT("단축 시간 · 예측값")); }), 12.5f, FSlateColor(Sub()))]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10.0f, 0.0f, 0.0f, 0.0f)[Text(Of(Owner, [](STwinDashboard& D) { return FString(CardBy(D) == FDashGain::EBy::Cars ? TEXT("미선적 차량 · 예측값") : CardBy(D) == FDashGain::EBy::Ships ? TEXT("지연 선박 · 예측값") : *(FirstShipName(D.GetOrder()) + TEXT("선적 단축 시간 · 예측값"))); }), 12.5f, FSlateColor(Sub()))]
 			+ SHorizontalBox::Slot().FillWidth(1.0f)
 			// 계산이 끝나지 않았거나 서버의 답이 아닐 때만
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)

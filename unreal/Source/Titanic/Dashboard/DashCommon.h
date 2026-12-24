@@ -143,9 +143,16 @@ struct FDashGain
 	EBy By = EBy::Same;
 	int32 None = 0, Plan = 0;                              // Cars, Ships 의 미대응과 대응안 값
 	double Cut = 0.0;                                      // 줄어든 선적 시간 (초). 음수면 길어졌다
+	int32 More = 0;                                        // Cut 을 잰 배에 더 싣는 차. 음수면 덜 싣는다
 
 	bool IsWorse() const { return By == EBy::Time ? Cut < 0.0 : Plan > None; }
 };
+
+// 예측에서 다 싣고 끝났나. 미선적 차량이 남으면 LoadTimeS 는 실은 차까지라 선적 완료 시각이 아니다 (응답의 done_s 도 null)
+inline bool IsAllLoaded(const FDashSummary& S)
+{
+	return (S.FirstNotLoaded >= 0 ? S.FirstNotLoaded : S.NotLoaded) <= 0;
+}
 
 // 두 요약에 다 있는 배 가운데 지연인 배 수
 inline int32 LateShips(const FDashSummary& S, const FDashSummary& Other)
@@ -179,6 +186,9 @@ inline FDashGain GainOf(const FDashSummary& None, const FDashSummary& Plan)
 	{
 		G.By = FDashGain::EBy::Time;
 	}
+	// 선적 시간이 먼저 떠나는 배까지면 그 배의 미선적 차량으로 본다. 배별 수가 없으면 합계로
+	G.More = None.FirstNotLoaded >= 0 && Plan.FirstNotLoaded >= 0 ? None.FirstNotLoaded - Plan.FirstNotLoaded
+		: G.By == FDashGain::EBy::Cars ? G.None - G.Plan : 0;
 	return G;
 }
 
@@ -190,9 +200,28 @@ inline FString TimeGainText(const FDashGain& G)
 		return TEXT("동일");
 	}
 	const FString Time = Duration(FMath::Abs(G.Cut));
-	const bool bCars = G.By == FDashGain::EBy::Cars;
-	return G.Cut > 0.0 ? (bCars && G.Plan > G.None ? TEXT("덜 싣는 만큼 ") + Time + TEXT(" 짧아짐") : Time + TEXT(" 단축"))
-		: bCars && G.Plan < G.None ? TEXT("더 싣는 만큼 ") + Time + TEXT(" 길어짐") : Time + TEXT(" 늘어남");
+	return G.Cut > 0.0 ? (G.More < 0 ? TEXT("덜 싣는 만큼 ") + Time + TEXT(" 짧아짐") : Time + TEXT(" 단축"))
+		: G.More > 0 ? TEXT("더 싣는 만큼 ") + Time + TEXT(" 길어짐") : Time + TEXT(" 늘어남");
+}
+
+// 먼저 떠나는 배까지만 센 숫자의 이름 앞에 붙인다: "S1 ". 모든 배를 센 옛 응답이면 빈 글
+inline FString FirstShipName(const FDashOrder& O)
+{
+	for (const FDashJob& Job : O.Jobs)
+	{
+		if (Job.bSummary && Job.Summary.bFirstShip)
+		{
+			const FString Ship = O.FirstShip();
+			return Ship.IsEmpty() ? Ship : Ship + TEXT(" ");
+		}
+	}
+	return FString();
+}
+
+inline FString DistanceName(const FDashOrder& O)
+{
+	const FString Ship = FirstShipName(O);
+	return Ship.IsEmpty() ? FString(TEXT("AMR 이동 거리")) : TEXT("AMR 이동 거리 · ") + Ship + TEXT("출항까지");
 }
 
 // 큰 글씨 818대 → 21대
