@@ -38,8 +38,6 @@ struct FDashShipEta
 {
 	FString Ship;
 	double PlannedS = 0.0, ExpectedS = 0.0;
-	double DoneS = -1.0;                                   // 그 배의 차를 모두 실은 시각. 칸이 없거나 null 이면 -1
-	int32 NotLoaded = -1;                                  // 그 배의 미선적 차량. 칸이 없거나 null 이면 -1
 	bool bOnTime = true;
 };
 
@@ -48,10 +46,9 @@ struct FDashSummary
 {
 	int32 Relocations = 0, OutOfOrder = 0, Blocked = 0, Departures = 0, Moved = 0;
 	int32 NotLoaded = -1;                                  // 미선적 차량: 끝까지 막힌 칸에 갇혀 배에 싣지 못하는 차. 칸이 없거나 null 이면 -1 (0 과 다르다)
-	// 선적 시간(base_s 부터, 초). 모르면 -1. 서버의 load_time_s 는 load_time_all_s 가 있으면 먼저 떠나는 배(잰 배)만, 없으면(옛 응답) 모든 배다.
-	// LoadFirstS 가 있으면 Relocations, Departures, AmrDistanceM 도 먼저 떠나는 배의 구간이다. 실제값과 가짜 응답은 늘 그렇다
-	double LoadFirstS = -1.0, LoadAllS = -1.0;
-	double ExitWaitAvgS = 0.0, ExitWaitMaxS = 0.0, AmrWorkS = 0.0, AmrDistanceM = 0.0;   // 서버가 null 로 준 ExitWait*, AmrDistanceM 은 -1 (값 없음)
+	// LoadTimeS, Relocations, AmrDistanceM 이 먼저 떠나는 배까지다. 서버 응답은 load_time_all_s 가 있으면 그렇고, 없으면(옛 응답) 모든 배다
+	bool bFirstShip = false;
+	double LoadTimeS = 0.0, ExitWaitAvgS = 0.0, ExitWaitMaxS = 0.0, AmrWorkS = 0.0, AmrDistanceM = 0.0;   // 서버가 null 로 준 ExitWait*, AmrDistanceM 은 -1 (값 없음)
 	TArray<FDashShipEta> Ships;
 };
 
@@ -122,8 +119,7 @@ struct FDashOrder
 	double SentReal = 0.0, ElapsedS = 0.0;                 // 요청을 보낸 실제 시각, 결과까지 걸린 시간
 
 	bool IsFinished() const { return Status == EDashOrder::Done || Status == EDashOrder::Failed; }
-	FString FirstShip() const;                             // 먼저 떠나는 배 (잰 배). 응답에 배가 없으면 빈 글
-	int32 NumShips() const;
+	FString FirstShip() const;                             // 먼저 떠나는 배. 응답에 배가 없으면 빈 글
 };
 
 class FDashClient : public TSharedFromThis<FDashClient>

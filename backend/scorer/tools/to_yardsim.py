@@ -142,7 +142,8 @@ def export_level(req: dict, result: dict, out: Path, yard: M.Yard, plan) -> dict
 
 def measured_summary(req: dict, result: dict, yard: M.Yard, plan) -> dict:
     """같은 대응안을 잰 배(다음에 떠나는 배)만으로 다시 센 요약. yardsim·Unreal 실제값은 그 배가 다 실릴 때까지만 잰다.
-    expected.json(서버 응답, 두 배 모두)과 견주면 load_time_s, relocations, amr_distance_m 이 구간 차이로 크게 갈린다"""
+    서버 응답(expected.json)도 2026-12-23 부터 같은 구간으로 센다. 이쪽은 다른 배의 차를 아예 싣지 않는다고 본 값이라
+    S1 이 출항보다 늦게 끝날 때 그 사이에 실린 다른 배의 차 거리만큼 amr_distance_m 이 작다"""
     summary, _ = M.evaluate(req, plan, result.get("moves", []), result.get("assignments", []), yard=yard,
                             robots_plan=result.get("robots"), params=dict(measure_next_ship=True))
     return summary

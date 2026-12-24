@@ -804,7 +804,8 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 		// 전용 조가 옮기면 선적 조의 시간을 쓰지 않는다
 		// 주차 조를 줄여 선적 조를 늘리면 늘어난 시간의 대부분을 되찾는다 (고장 58분 지연이 정시로, 지연 31분 지연이 정시로 줄었다)
 		const double Relief = Event.Kind != EDashEvent::ZoneClosed && !Job.Robots.IsEmpty() ? 0.2 : 1.0;
-		S.LoadFirstS = FMath::RoundToDouble(BaseLoad + Extra * Relief * (1.0 - Cover) - Bonus + (Job.Robots.IsEmpty() ? S.Moved * OrderMoveS / Pairs * 0.15 : 0.0));
+		S.bFirstShip = true;
+		S.LoadTimeS = FMath::RoundToDouble(BaseLoad + Extra * Relief * (1.0 - Cover) - Bonus + (Job.Robots.IsEmpty() ? S.Moved * OrderMoveS / Pairs * 0.15 : 0.0));
 		// 재이동과 순서 위반은 지금부터 늘어날 수 (실제값도 적용한 때부터 잰다)
 		S.Relocations = FMath::Max(0, FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.8) - (L == 3 ? (Pick[3].Num() - Pick[2].Num()) / 2 : 0));
 		S.OutOfOrder = FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.02);
@@ -812,7 +813,7 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 		S.Departures = 1;
 		S.AmrWorkS = S.Moved * OrderMoveS;
 		// 모든 로봇이 base_s 부터 그 배를 다 실을 때까지 움직인 거리 (실제값과 같은 뜻)
-		S.AmrDistanceM = FMath::RoundToDouble(MetersPerS * (FMath::Max(FirstDeparture, T + S.LoadFirstS) - T) + S.Moved * OrderMoveM + S.Relocations * 120.0);
+		S.AmrDistanceM = FMath::RoundToDouble(MetersPerS * (FMath::Max(FirstDeparture, T + S.LoadTimeS) - T) + S.Moved * OrderMoveM + S.Relocations * 120.0);
 		for (int32 I = 0; I < static_cast<int32>(Sailing.Ships().size()); ++I)
 		{
 			const Twin::FSailing& Plan = Sailing.Ships()[static_cast<size_t>(I)];
@@ -825,7 +826,7 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 			Eta.PlannedS = Plan.Departure;
 			// 끝까지(또는 출항 뒤까지) 막힌 칸에 그 배의 차가 남으면 다 싣지 못한다. Unreal 은 출항 6시간 뒤까지 기다렸다가 잰다
 			const bool bStuck = I == First && Event.Kind == EDashEvent::ZoneClosed && Stuck[L] > 0 && (Event.DurationS < 0.0 || Event.StartS + Event.DurationS > Plan.Departure);
-			const double Late = I != First ? 0.0 : bStuck ? 6.0 * 3600.0 : FMath::Max(0.0, T + S.LoadFirstS - Plan.Departure);
+			const double Late = I != First ? 0.0 : bStuck ? 6.0 * 3600.0 : FMath::Max(0.0, T + S.LoadTimeS - Plan.Departure);
 			Eta.ExpectedS = Plan.Departure + FMath::RoundToDouble(Late);
 			Eta.bOnTime = Late <= 0.0;
 		}
@@ -853,7 +854,7 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 		Best = 0;
 		for (int32 L = 1; L < DashLevels; ++L)
 		{
-			Best = Out.Jobs[L].Summary.LoadFirstS < Out.Jobs[Best].Summary.LoadFirstS ? L : Best;
+			Best = Out.Jobs[L].Summary.LoadTimeS < Out.Jobs[Best].Summary.LoadTimeS ? L : Best;
 		}
 		Out.Reason = TEXT("정시 출항이 가능한 대응안이 없어 선적 소요 시간이 가장 짧은 대응안을 권합니다.");
 	}
@@ -870,22 +871,12 @@ FString FDashOrder::FirstShip() const
 		{
 			First = E.PlannedS > BaseS && (!First || E.PlannedS < First->PlannedS) ? &E : First;
 		}
-		if (First || !Job.Summary.Ships.IsEmpty())
+		if (First)
 		{
-			return First ? First->Ship : Job.Summary.Ships[0].Ship;
+			return First->Ship;
 		}
 	}
 	return FString();
-}
-
-int32 FDashOrder::NumShips() const
-{
-	int32 N = 0;
-	for (const FDashJob& Job : Jobs)
-	{
-		N = FMath::Max(N, Job.Summary.Ships.Num());
-	}
-	return N;
 }
 
 bool FDashClient::CanSend(const ATwinFactory* Factory)
@@ -1186,8 +1177,8 @@ void FDashClient::Parse(const FString& Body)
 				Out.OutOfOrder = static_cast<int32>(Number(S, TEXT("out_of_order")));
 				Out.Blocked = static_cast<int32>(Number(S, TEXT("blocked")));
 				Out.NotLoaded = FMath::RoundToInt32(Maybe(S, TEXT("not_loaded")));
-				Out.LoadAllS = Maybe(S, TEXT("load_time_all_s"));
-				(Out.LoadAllS >= 0.0 ? Out.LoadFirstS : Out.LoadAllS) = Number(S, TEXT("load_time_s"));
+				Out.LoadTimeS = Number(S, TEXT("load_time_s"));
+				Out.bFirstShip = Maybe(S, TEXT("load_time_all_s")) >= 0.0;
 				Out.ExitWaitAvgS = Maybe(S, TEXT("exit_wait_avg_s"));
 				Out.ExitWaitMaxS = Maybe(S, TEXT("exit_wait_max_s"));
 				Out.Departures = static_cast<int32>(Number(S, TEXT("departures")));
@@ -1205,8 +1196,6 @@ void FDashClient::Parse(const FString& Body)
 						Ship->TryGetStringField(TEXT("ship"), Eta.Ship);
 						Eta.PlannedS = Number(Ship, TEXT("planned_s"));
 						Eta.ExpectedS = Number(Ship, TEXT("expected_s"));
-						Eta.DoneS = Maybe(Ship, TEXT("done_s"));
-						Eta.NotLoaded = FMath::RoundToInt32(Maybe(Ship, TEXT("not_loaded")));
 						Ship->TryGetBoolField(TEXT("on_time"), Eta.bOnTime);
 					}
 				}

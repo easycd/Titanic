@@ -135,8 +135,6 @@ TSharedRef<SWidget> BigTime(TFunction<TOptional<double>()> Seconds, float Px, fl
 // 큰 숫자 하나와 단위
 TSharedRef<SWidget> BigNumber(const TAttribute<FText>& Value, const TAttribute<FText>& Unit, float Px, float UnitPx, const TAttribute<FSlateColor>& Color);
 
-enum class EDashSpan : uint8 { All, First };               // 선적 시간을 세는 구간: 모든 배, 먼저 떠나는 배(잰 배)
-
 // 미대응과 견줘 무엇이 달라졌나. 미선적 차량, 지연 배 수, 선적 시간 차례로 본다. 차를 더 실으면 선적이 늦게 끝나므로 시간부터 보면 좋아진 것이 나빠 보인다.
 // 비교 카드, 최적화 효과, 결과 요약이 함께 쓴다
 struct FDashGain
@@ -144,9 +142,7 @@ struct FDashGain
 	enum class EBy : uint8 { Same, Cars, Ships, Time };
 	EBy By = EBy::Same;
 	int32 None = 0, Plan = 0;                              // Cars, Ships 의 미대응과 대응안 값
-	EDashSpan Span = EDashSpan::All;                       // Cut, More 의 구간
 	double Cut = 0.0;                                      // 줄어든 선적 시간 (초). 음수면 길어졌다
-	int32 More = 0;                                        // 그 구간에서 미대응보다 더 싣는 차. 모르면 0
 
 	bool IsWorse() const { return By == EBy::Time ? Cut < 0.0 : Plan > None; }
 };
@@ -162,79 +158,10 @@ inline int32 LateShips(const FDashSummary& S, const FDashSummary& Other)
 	return N;
 }
 
-inline double LoadS(const FDashSummary& S, EDashSpan Span)
-{
-	return Span == EDashSpan::First ? S.LoadFirstS : S.LoadAllS;
-}
-
-// 네 단계의 선적 시간을 견줄 구간. 계산 서버의 추천처럼 모든 배로 본다. 모든 배의 끝이 단계마다 같으면(뒤의 배가 끝을 정한다) 먼저 떠나는 배로 본다.
-// 한 응답 안에서는 비교 카드, 최적화 효과, 결과 요약이 같은 구간을 쓴다
-inline EDashSpan SpanOf(const FDashOrder& O)
-{
-	const auto Has = [&O](EDashSpan Span)
-	{
-		for (const FDashJob& Job : O.Jobs)
-		{
-			if (Job.bSummary && LoadS(Job.Summary, Span) < 0.0)
-			{
-				return false;
-			}
-		}
-		return true;
-	};
-	const auto Differs = [&O](EDashSpan Span)
-	{
-		for (int32 L = 1; O.Jobs[0].bSummary && L < DashLevels; ++L)
-		{
-			if (O.Jobs[L].bSummary && FMath::Abs(LoadS(O.Jobs[0].Summary, Span) - LoadS(O.Jobs[L].Summary, Span)) >= 30.0)
-			{
-				return true;
-			}
-		}
-		return false;
-	};
-	return !Has(EDashSpan::First) ? EDashSpan::All : !Has(EDashSpan::All) ? EDashSpan::First
-		: Differs(EDashSpan::All) || !Differs(EDashSpan::First) ? EDashSpan::All : EDashSpan::First;
-}
-
-// 화면 글 앞에 붙는 구간: "전체 ", "S1 "
-inline FString SpanName(const FDashOrder& O, EDashSpan Span)
-{
-	const FString Name = Span == EDashSpan::All && O.NumShips() > 1 ? FString(TEXT("전체")) : O.FirstShip();
-	return Name.IsEmpty() ? Name : Name + TEXT(" ");
-}
-
-// 재이동 횟수와 AMR 이동 거리는 응답에 따라 먼저 떠나는 배의 구간이다 (FDashSummary)
-inline FString RehandleName(const FDashOrder& O, const FDashSummary& S)
-{
-	return (S.LoadFirstS >= 0.0 ? SpanName(O, EDashSpan::First) : FString()) + TEXT("재이동 횟수");
-}
-
-inline FString DistanceName(const FDashOrder& O, const FDashSummary& S)
-{
-	const FString Ship = S.LoadFirstS >= 0.0 ? O.FirstShip() : FString();
-	return Ship.IsEmpty() ? FString(TEXT("AMR 이동 거리")) : TEXT("AMR 이동 거리 · ") + Ship + TEXT(" 출항까지");
-}
-
-inline FDashGain GainOf(const FDashOrder& O, int32 Level, EDashSpan Span)
+inline FDashGain GainOf(const FDashSummary& None, const FDashSummary& Plan)
 {
 	FDashGain G;
-	G.Span = Span;
-	if (Level < 0 || Level >= DashLevels || !O.Jobs[0].bSummary || !O.Jobs[Level].bSummary)
-	{
-		return G;
-	}
-	const FDashSummary& None = O.Jobs[0].Summary;
-	const FDashSummary& Plan = O.Jobs[Level].Summary;
-	const double A = LoadS(None, Span), B = LoadS(Plan, Span);
-	G.Cut = A >= 0.0 && B >= 0.0 ? A - B : 0.0;
-	const auto Left = [&O, Span](const FDashSummary& S)
-	{
-		const FString Ship = O.FirstShip();
-		const FDashShipEta* E = S.Ships.FindByPredicate([&Ship](const FDashShipEta& X) { return X.Ship == Ship; });
-		return Span == EDashSpan::All ? S.NotLoaded : E ? E->NotLoaded : -1;
-	};
-	G.More = Left(None) >= 0 && Left(Plan) >= 0 ? Left(None) - Left(Plan) : 0;
+	G.Cut = None.LoadTimeS - Plan.LoadTimeS;
 	const int32 LateNone = LateShips(None, Plan), LatePlan = LateShips(Plan, None);
 	if (None.NotLoaded >= 0 && Plan.NotLoaded >= 0 && None.NotLoaded != Plan.NotLoaded)
 	{
@@ -255,11 +182,6 @@ inline FDashGain GainOf(const FDashOrder& O, int32 Level, EDashSpan Span)
 	return G;
 }
 
-inline FDashGain GainOf(const FDashOrder& O, int32 Level)
-{
-	return GainOf(O, Level, SpanOf(O));
-}
-
 // 선적 시간의 차이. 싣는 차 수가 다르면 그 때문이라는 것을 함께 적는다
 inline FString TimeGainText(const FDashGain& G)
 {
@@ -268,8 +190,29 @@ inline FString TimeGainText(const FDashGain& G)
 		return TEXT("동일");
 	}
 	const FString Time = Duration(FMath::Abs(G.Cut));
-	return G.Cut > 0.0 ? (G.More < 0 ? TEXT("덜 싣는 만큼 ") + Time + TEXT(" 짧아짐") : Time + TEXT(" 단축"))
-		: G.More > 0 ? TEXT("더 싣는 만큼 ") + Time + TEXT(" 길어짐") : Time + TEXT(" 늘어남");
+	const bool bCars = G.By == FDashGain::EBy::Cars;
+	return G.Cut > 0.0 ? (bCars && G.Plan > G.None ? TEXT("덜 싣는 만큼 ") + Time + TEXT(" 짧아짐") : Time + TEXT(" 단축"))
+		: bCars && G.Plan < G.None ? TEXT("더 싣는 만큼 ") + Time + TEXT(" 길어짐") : Time + TEXT(" 늘어남");
+}
+
+// 먼저 떠나는 배까지만 센 숫자의 이름 앞에 붙인다: "S1 ". 모든 배를 센 옛 응답이면 빈 글
+inline FString FirstShipName(const FDashOrder& O)
+{
+	for (const FDashJob& Job : O.Jobs)
+	{
+		if (Job.bSummary && Job.Summary.bFirstShip)
+		{
+			const FString Ship = O.FirstShip();
+			return Ship.IsEmpty() ? Ship : Ship + TEXT(" ");
+		}
+	}
+	return FString();
+}
+
+inline FString DistanceName(const FDashOrder& O)
+{
+	const FString Ship = FirstShipName(O);
+	return Ship.IsEmpty() ? FString(TEXT("AMR 이동 거리")) : TEXT("AMR 이동 거리 · ") + Ship + TEXT("출항까지");
 }
 
 // 큰 글씨 818대 → 21대

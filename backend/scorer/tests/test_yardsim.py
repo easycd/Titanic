@@ -83,15 +83,18 @@ def test_rejects_what_core_rejects(tmp_path):
 
 
 def test_expected_next_counts_measured_ship_only(b1):
-    """expected_next.json 은 같은 대응안을 잰 배(S1)만으로 다시 센 요약이다. yardsim·Unreal 실제값과 같은 구간이라
-    두 배 모두를 센 expected.json 보다 load_time_s 와 relocations 가 작고, 배는 S1 하나다"""
+    """expected_next.json 은 같은 대응안을 잰 배(S1)만으로 다시 센 요약이다. 서버 응답(expected.json)도 2026-12-23 부터
+    요약 숫자를 잰 배의 구간으로 세므로 load_time_s, relocations, departures 가 같다. 서버 응답은 배를 둘 다 남기고,
+    두 배가 모두 끝나는 때를 load_time_all_s 로 따로 준다"""
     out, _ = b1
     for lv in ("NONE", "MEDIUM"):
         full = json.loads((out / lv / "expected.json").read_text(encoding="utf-8"))
         nxt = json.loads((out / lv / "expected_next.json").read_text(encoding="utf-8"))
         assert [s["ship"] for s in nxt["ships"]] == ["S1"] and len(full["ships"]) == 2
-        assert nxt["load_time_s"] < full["load_time_s"]
-        assert nxt["relocations"] <= full["relocations"]
+        for k in ("load_time_s", "relocations", "departures"):
+            assert nxt[k] == full[k], k
+        assert full["load_time_all_s"] > full["load_time_s"]
+        assert sum(s["not_loaded"] for s in full["ships"]) == full["not_loaded"]
         assert nxt["moved"] == full["moved"]                             # 대응안은 같다
         s1 = next(s for s in full["ships"] if s["ship"] == "S1")
         assert next(s for s in nxt["ships"] if s["ship"] == "S1")["planned_s"] == s1["planned_s"]
