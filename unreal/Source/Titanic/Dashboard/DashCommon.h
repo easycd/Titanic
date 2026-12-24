@@ -143,6 +143,7 @@ struct FDashGain
 	EBy By = EBy::Same;
 	int32 None = 0, Plan = 0;                              // Cars, Ships 의 미대응과 대응안 값
 	double Cut = 0.0;                                      // 줄어든 선적 시간 (초). 음수면 길어졌다
+	int32 More = 0;                                        // Cut 을 잰 배에 더 싣는 차. 음수면 덜 싣는다
 
 	bool IsWorse() const { return By == EBy::Time ? Cut < 0.0 : Plan > None; }
 };
@@ -179,6 +180,9 @@ inline FDashGain GainOf(const FDashSummary& None, const FDashSummary& Plan)
 	{
 		G.By = FDashGain::EBy::Time;
 	}
+	// 선적 시간이 먼저 떠나는 배까지면 그 배의 미선적 차량으로 본다. 배별 수가 없으면 합계로
+	G.More = None.FirstNotLoaded >= 0 && Plan.FirstNotLoaded >= 0 ? None.FirstNotLoaded - Plan.FirstNotLoaded
+		: G.By == FDashGain::EBy::Cars ? G.None - G.Plan : 0;
 	return G;
 }
 
@@ -190,9 +194,8 @@ inline FString TimeGainText(const FDashGain& G)
 		return TEXT("동일");
 	}
 	const FString Time = Duration(FMath::Abs(G.Cut));
-	const bool bCars = G.By == FDashGain::EBy::Cars;
-	return G.Cut > 0.0 ? (bCars && G.Plan > G.None ? TEXT("덜 싣는 만큼 ") + Time + TEXT(" 짧아짐") : Time + TEXT(" 단축"))
-		: bCars && G.Plan < G.None ? TEXT("더 싣는 만큼 ") + Time + TEXT(" 길어짐") : Time + TEXT(" 늘어남");
+	return G.Cut > 0.0 ? (G.More < 0 ? TEXT("덜 싣는 만큼 ") + Time + TEXT(" 짧아짐") : Time + TEXT(" 단축"))
+		: G.More > 0 ? TEXT("더 싣는 만큼 ") + Time + TEXT(" 길어짐") : Time + TEXT(" 늘어남");
 }
 
 // 먼저 떠나는 배까지만 센 숫자의 이름 앞에 붙인다: "S1 ". 모든 배를 센 옛 응답이면 빈 글

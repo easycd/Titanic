@@ -48,6 +48,7 @@ struct FDashSummary
 	int32 NotLoaded = -1;                                  // 미선적 차량: 끝까지 막힌 칸에 갇혀 배에 싣지 못하는 차. 칸이 없거나 null 이면 -1 (0 과 다르다)
 	// LoadTimeS, Relocations, AmrDistanceM 이 먼저 떠나는 배까지다. 서버 응답은 load_time_all_s 가 있으면 그렇고, 없으면(옛 응답) 모든 배다
 	bool bFirstShip = false;
+	int32 FirstNotLoaded = -1;                             // 먼저 떠나는 배의 미선적 차량 (ships[].not_loaded). 모르면 -1
 	double LoadTimeS = 0.0, ExitWaitAvgS = 0.0, ExitWaitMaxS = 0.0, AmrWorkS = 0.0, AmrDistanceM = 0.0;   // 서버가 null 로 준 ExitWait*, AmrDistanceM 은 -1 (값 없음)
 	TArray<FDashShipEta> Ships;
 };

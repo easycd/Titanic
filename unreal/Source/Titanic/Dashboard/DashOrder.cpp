@@ -1186,6 +1186,8 @@ void FDashClient::Parse(const FString& Body)
 				Out.AmrWorkS = Number(S, TEXT("amr_work_s"));
 				Out.AmrDistanceM = Maybe(S, TEXT("amr_distance_m"));
 				Out.Ships.Reset();
+				Out.FirstNotLoaded = -1;
+				double FirstPlanned = 0.0;
 				const TArray<TSharedPtr<FJsonValue>>* Ships = nullptr;
 				if (S->TryGetArrayField(TEXT("ships"), Ships))
 				{
@@ -1197,6 +1199,11 @@ void FDashClient::Parse(const FString& Body)
 						Eta.PlannedS = Number(Ship, TEXT("planned_s"));
 						Eta.ExpectedS = Number(Ship, TEXT("expected_s"));
 						Ship->TryGetBoolField(TEXT("on_time"), Eta.bOnTime);
+						if (Out.bFirstShip && Eta.PlannedS > Order.BaseS && (FirstPlanned <= 0.0 || Eta.PlannedS < FirstPlanned))
+						{
+							FirstPlanned = Eta.PlannedS;
+							Out.FirstNotLoaded = FMath::RoundToInt32(Maybe(Ship, TEXT("not_loaded")));
+						}
 					}
 				}
 			}
