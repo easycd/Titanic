@@ -751,6 +751,11 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
 
     # 6. 옮겨 세움 (선적 대상 전체가 선 모습으로 센다. 줄임: 차가 들어오고 나가는 차례는 보지 않는다)
     moved_out = relocations_in(yard, occ, lambda v: target.get(v, (NOT_TARGET, None, 0))[0])
+    # 잰 배(base_s 뒤에 처음 떠나는 배)만 싣는다고 보고 센 옮겨 세움. 다른 배의 차는 앞을 막으면 옮길 차로 본다.
+    # 요약의 relocations, amr_distance_m 은 이 구간으로 센다 (Unreal·yardsim 실제값과 같은 구간, 2026-12-23 재원·연창 동의)
+    measured = min((k for k in ships if ships[k]["departure_s"] > base), key=lambda k: ships[k]["departure_s"], default=None)
+    moved_next = relocations_in(yard, occ, lambda v: (target[v][0] if v in target and target[v][1] == measured else NOT_TARGET))
+    pre_dist = amr_dist                             # 기준 시각의 재배치까지 움직인 거리. 어느 구간이든 들어간다
     reloc_time = {}
     reloc_count = {}
     spare = {}                                      # 주차장 -> 옮겨 세울 때 갈 칸 (기본 채움 차례로 처음 비어 있고 안쪽이 찬 칸)
@@ -763,6 +768,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         to = spare.get(yard.slot[sl]["lot"], sl)    # 줄임: 옮길 때마다 같은 칸까지의 거리로 본다
         reloc_time[key] = reloc_time.get(key, 0.0) + move_time(yard, sl, to, p)
         amr_dist += move_dist(yard, sl, to, p) * p["k_reloc"]
+    reloc_dist_next = sum(move_dist(yard, sl, spare.get(yard.slot[sl]["lot"], sl), p) for sl, _ in moved_next) * p["k_reloc"]
     for v, (r, _, _) in target.items():
         key = (p["hub_of_lot"][yard.slot[where[v]]["lot"]], r)
         reloc_count[key] = reloc_count.get(key, 0) + 1
@@ -875,28 +881,47 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         load=round(sum(job_dist(yard, where[v], target[v][1], p) for v in done)),
         park=round(sum(d for t0, d in parks if base <= t0 <= end)))
 
+    # 잰 배의 구간 (2026-12-23 재원·연창 동의). Unreal·yardsim 의 실제값(M6)은 base_s 부터 잰 배가 다 실릴 때까지 잰다.
+    # 선적 시간은 그 배의 마지막 차가 실린 때까지, 옮겨 세움과 거리는 그 배의 출항과 선적 완료 가운데 늦은 때까지(Unreal Totals 와 같다).
+    # 두 배 모두 끝나는 때는 load_time_all_s 로 따로 준다. 추천과 대응안 고르기는 그 값을 본다.
+    # 줄임: 그 구간 안에 실린 다른 배의 차는 거리에 넣지만, 그 차를 꺼내느라 옮겨 세운 것은 넣지 않는다
+    if measured is not None:
+        m_end = done_ship.get(measured, base)
+        win_end = max(m_end, ships[measured]["departure_s"])
+        load_time = m_end - base
+        relocations = len(moved_next) * p["k_reloc"]
+        dist = (pre_dist + reloc_dist_next + sum(job_dist(yard, where[v], target[v][1], p) for v, d in done.items() if d <= win_end)
+                + sum(d for t0, d in parks if base <= t0 <= win_end))
+        departures = int(measured in done_ship and not not_loaded[measured])
+    else:                                           # 기준 시각 뒤에 떠나는 배가 없다. 모든 배로 센다
+        load_time, relocations, dist = end - base, len(moved_out) * p["k_reloc"], amr_dist
+        departures = sum(1 for k in ships if k in done_ship and not not_loaded[k])
+    detail["measured_ship"] = measured
+
     summary = dict(
-        relocations=round(len(moved_out) * p["k_reloc"]),
+        relocations=round(relocations),             # 잰 배를 꺼내며 앞을 막은 차를 옮겨 세운 횟수
         out_of_order=out_of_order,
         blocked=blocked,
         # blocked 가운데 사용 불가가 시작되기 전에 시간이 모자라 못 옮긴 재배치 줄 (제안). Unreal 도 이 줄을 건너뛰고 blocked 에 더한다(api.md).
         # 대응안 생성은 이 줄만 걸린 안을 버리지 않고, 남은 차가 갇히는 만큼은 not_loaded 로 점수에 들어간다 (연창 12-23)
         late_moves=late_moves,
-        load_time_s=round(end - base),              # base_s 부터 마지막 대상 차가 실리기까지 (재원과 정함)
+        load_time_s=round(load_time),               # base_s 부터 잰 배의 마지막 대상 차가 실리기까지 (backend.md "다음에 떠나는 배")
+        load_time_all_s=round(end - base),          # 제안. base_s 부터 모든 배의 마지막 대상 차가 실리기까지. 추천·대응안 고르기가 본다
         exit_wait_avg_s=round(sum(all_waits) / len(all_waits)) if all_waits else 0,
         exit_wait_max_s=round(max(all_waits)) if all_waits else 0,
-        departures=sum(1 for k in ships if k in done_ship and not not_loaded[k]),   # 대상 차를 모두 실은 배
+        departures=departures,                      # 잰 배가 대상 차를 모두 싣고 떠났으면 1
         moved=moved,
         # 정시: 출항 계획까지 대상 차를 모두 실었다. 갇혀서 못 실은 차가 있으면 시각과 상관없이 정시가 아니다 (팀 확인 전의 제안, 2026-12-21)
         # 배 지연(SHIP_DELAY)이 있으면 planned_s 는 정시 기준(ship_delay_on_time)의 출항, expected_s 는 늦춰진 출항부터 본다
         ships=[dict(ship=k, planned_s=round(on_time_dep[k]), expected_s=round(max(done_ship.get(k, base), s["departure_s"])),
                     on_time=max(done_ship.get(k, base), s["departure_s"]) <= on_time_dep[k] and not not_loaded[k],
                     # 대상 차를 모두 실은 시각(출항으로 자르지 않음). 못 싣는 차가 남거나 실을 차가 없으면 None (제안, 재원 2026-12-22 요청)
-                    done_s=round(done_ship[k]) if k in done_ship and not not_loaded[k] else None)
+                    done_s=round(done_ship[k]) if k in done_ship and not not_loaded[k] else None,
+                    not_loaded=not_loaded[k])           # 제안. 그 배의 대상 차 가운데 끝까지 막힌 칸에 갇혀 못 싣는 차 (재원 2026-12-23 요청)
                for k, s in sorted(ships.items())],
         not_loaded=sum(not_loaded.values()),        # 명세에 없는 칸(제안). 끝까지 막힌 칸에 갇혀 싣지 못한 대상 차
         amr_work_s=round(amr_work),
-        amr_distance_m=round(amr_dist),             # 계산값. Unreal 측정과 아직 맞춰 보지 않았다 (MODEL.md)
+        amr_distance_m=round(dist),                 # 잰 배의 구간에 움직인 거리. 계산값 (MODEL.md)
     )
     return summary, detail
 

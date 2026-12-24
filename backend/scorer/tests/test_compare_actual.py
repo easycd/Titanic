@@ -69,8 +69,10 @@ def test_folder_and_csv(tmp_path):
 
 
 def test_folder_prefers_measured_ship(tmp_path, capsys):
-    """expected_next.json(잰 배만 센 예측)이 있으면 그것과 견주고, --all-ships 면 expected.json 과 견준다"""
-    pred = next(j for j in ORDER["jobs"] if j["level"] == "MEDIUM")["summary"]
+    """expected_next.json(잰 배만 센 예측)이 있으면 그것과 견주고, --all-ships 면 expected.json 과 견준다.
+    여기 expected.json 은 2026-12-23 전 서버 응답(모든 배를 셈, load_time_all_s 없음)이라 구간이 다르다고 적는다"""
+    pred = dict(next(j for j in ORDER["jobs"] if j["level"] == "MEDIUM")["summary"])
+    pred.pop("load_time_all_s")
     nxt = dict(pred, load_time_s=ACTUAL["summary"]["load_time_s"])
     (tmp_path / "MEDIUM").mkdir()
     (tmp_path / "MEDIUM" / "expected.json").write_text(json.dumps(pred), encoding="utf-8")
@@ -83,6 +85,21 @@ def test_folder_prefers_measured_ship(tmp_path, capsys):
     assert got["load_time_s"]["predicted"] == pred["load_time_s"]
     assert C._main([str(tmp_path), "--all-ships"]) == 0
     assert "구간이 달라요" in capsys.readouterr().out
+
+
+def test_window_note_new_server(tmp_path):
+    """2026-12-23 뒤 서버 응답(load_time_all_s 가 있음)은 실제값과 같은 구간이라 결과 조회와 폴더 모두 안내를 붙이지 않는다"""
+    order = tmp_path / "order.json"
+    order.write_text(json.dumps(ORDER), encoding="utf-8")
+    assert C.window_note(order) is None
+    pred = next(j for j in ORDER["jobs"] if j["level"] == "MEDIUM")["summary"]
+    (tmp_path / "MEDIUM").mkdir()
+    (tmp_path / "MEDIUM" / "expected.json").write_text(json.dumps(pred), encoding="utf-8")
+    assert C.window_note(tmp_path, all_ships=True) is None
+    old = dict(ORDER, jobs=[dict(j, summary={k: v for k, v in j["summary"].items() if k != "load_time_all_s"}) if "summary" in j else j
+                            for j in ORDER["jobs"]])
+    order.write_text(json.dumps(old), encoding="utf-8")
+    assert "구간이 달라요" in C.window_note(order)
 
 
 def test_empty_folder(tmp_path):

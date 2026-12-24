@@ -122,13 +122,15 @@ class ShipResult(BaseModel):
     expected_s: int
     on_time: bool
     done_s: Optional[int] = None        # 제안. 대상 차를 모두 실은 시각. 못 싣는 차가 남거나 실을 차가 없으면 null
+    not_loaded: Optional[int] = None    # 제안. 그 배의 대상 차 가운데 끝까지 막힌 칸에 갇혀 못 싣는 차
 
 
 class Summary(Loose):
     relocations: int
     out_of_order: int
     blocked: int
-    load_time_s: int
+    load_time_s: int                                            # 잰 배(base_s 뒤에 처음 떠나는 배)의 마지막 대상 차까지
+    load_time_all_s: Optional[int] = None                       # 제안. 모든 배의 마지막 대상 차까지. 추천이 본다. 없으면 load_time_s
     exit_wait_avg_s: Optional[int] = None                       # 계산 서버가 셈하지 못하면 null (api.md, 9efae03)
     exit_wait_max_s: Optional[int] = None
     departures: int

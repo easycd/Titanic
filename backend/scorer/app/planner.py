@@ -461,7 +461,9 @@ def score_key(summary: dict, n_moves: int) -> tuple:
     덜 실으면 선적이 빨리 끝나므로, 안 보면 끝까지 폐쇄에서 무대응이 이긴다 (recommend.py 와 같은 차례).
     못 옮길 줄은 그 차가 갇히면 이미 못 싣는 차로 들어가므로, 같을 때 헛 줄이 적은 안을 고르는 데만 쓴다."""
     late = sum(1 for x in summary.get("ships", []) if not x.get("on_time"))
-    return late, summary.get("not_loaded") or 0, summary["load_time_s"], summary.get("late_moves") or 0, n_moves
+    # 선적 시간은 모든 배가 끝나는 때(load_time_all_s)로 본다. load_time_s 는 잰 배까지라 다음 배를 늦추는 안을 못 가린다 (재원 12-23)
+    load_all = summary.get("load_time_all_s", summary["load_time_s"])
+    return late, summary.get("not_loaded") or 0, load_all, summary.get("late_moves") or 0, n_moves
 
 
 def _score(req: dict, plan_rows, yard, moves, assignments, default_park) -> tuple:
