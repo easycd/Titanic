@@ -218,6 +218,8 @@ void UTwinSkySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 
 	SunPower = Sun->GetLightComponent()->Intensity;
 	SunColor = Sun->GetLightComponent()->GetLightColor();
+	// 반투명과 물, 안개에 쓰는 방향광은 하나뿐이고 해가 맡는다. 우선순위는 0 이 가장 낮아서(음수는 0 이 된다) 달을 내리지 않고 해를 올린다
+	CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent())->SetForwardShadingPriority(1);
 	AmbientPower = Ambient ? Ambient->GetLightComponent()->Intensity : 1.0f;
 	FogColor = Fog ? Fog->GetComponent()->FogInscatteringLuminance : FLinearColor::Black;
 
@@ -237,7 +239,6 @@ void UTwinSkySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		Light->SetAtmosphereSunLight(true);
 		Light->SetAtmosphereSunLightIndex(1);
 		Light->SetAtmosphereSunDiskColorScale(FLinearColor::Black);          // 달의 모습은 모델이 맡는다
-		Light->SetForwardShadingPriority(-1);
 		Light->SetVisibility(false);
 	}
 
