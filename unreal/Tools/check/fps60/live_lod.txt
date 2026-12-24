@@ -1,0 +1,8 @@
+sites|yard
+base|foliage.LODDistanceScale 1|Titanic.Shadow yard 1|Titanic.Shadow parked static
+f07|foliage.LODDistanceScale 0.7
+f05|foliage.LODDistanceScale 0.5
+f03|foliage.LODDistanceScale 0.35
+mov0|Titanic.Shadow yard 0
+park0|Titanic.Shadow parked 0
+base2|foliage.LODDistanceScale 1

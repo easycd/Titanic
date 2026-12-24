@@ -1,0 +1,9 @@
+sites|factory
+base|Titanic.Cull hall 0|r.RayTracing.Culling 0|Titanic.TimeScale 60
+cull250|Titanic.Cull hall 250|Titanic.TimeScale 60
+cull120|Titanic.Cull hall 120|Titanic.TimeScale 60
+cull80|Titanic.Cull hall 80|Titanic.TimeScale 60
+rtcull|r.RayTracing.Culling 3|r.RayTracing.Culling.Radius 5000|r.RayTracing.Culling.Angle 2|Titanic.TimeScale 60
+nort|r.RayTracing.Geometry.StaticMeshes 0|Titanic.TimeScale 60
+far4|r.RayTracing.Geometry.StaticMeshes 1|Titanic.FarEvery 16|Titanic.TimeScale 60
+base2|Titanic.FarEvery 8|Titanic.TimeScale 60
