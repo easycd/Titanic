@@ -1416,7 +1416,7 @@ TSharedRef<SWidget> STwinDashboard::BuildTopBar()
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						Text(LOCTEXT("Title", "야적장 주차 최적화 시뮬레이션"), 15.5f, FSlateColor(FLinearColor::White), true)
+						Text(LOCTEXT("Title", "YardSim"), 15.5f, FSlateColor(FLinearColor::White), true)
 					]
 					+ SVerticalBox::Slot().AutoHeight()
 					[

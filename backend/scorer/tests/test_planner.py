@@ -154,6 +154,22 @@ def test_short_time_lines_not_rejected(yard, plan, level):
     assert key(s) < key(summary_of(req, yard, plan, [], []))
 
 
+def test_delayed_cars_counted(demo, plan):
+    """yard.delayed 의 차는 next_seq 앞이어도 도착 차와 실을 차례 어림에 든다 (간이 모형과 같은 출고 시각)."""
+    state = json.loads((DEMO / "yard_1000.json").read_text(encoding="utf-8"))
+    y = copy.deepcopy(state["yard"])
+    parked = {s["vin"] for s in y["slots"] if s.get("state") != "empty"}
+    row = next(r for r in reversed(plan) if int(r["seq"]) < y["next_seq"] and r["vin"] not in parked
+               and r["vin"] not in {v["vin"] for v in y["vehicles"]})
+    req = dict(level="MEDIUM", base_s=state["base_s"], yard=y, events=[])
+    assert row["vin"] not in {r["vin"] for _, _, r in planner.arrivals(req, plan)}
+    y["delayed"] = [dict(seq=int(row["seq"]), off_s=state["base_s"] + 1800)]
+    got = {r["vin"]: t for t, _, r in planner.arrivals(req, plan)}
+    assert got[row["vin"]] == state["base_s"] + 1800 + M.PARAMS["t_transit"].get(row["factory"], 400)
+    _, detail = planner.baseline(req, M.Yard(), plan)
+    assert row["vin"] in planner.load_estimates(req, plan, detail, planner.first_ship(req))
+
+
 def test_first_ship_skips_departed(demo):
     """다음에 떠날 배는 선적 마감이 기준 시각 뒤인 배 (우린 리뷰 1)."""
     state, _ = demo

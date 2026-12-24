@@ -189,7 +189,8 @@ async def revised_plan(req: PlanRequest, format: str = "json"):
     if plan is None:
         return error(400, "INVALID_FIELD", f"생산계획서 {plan_ref} 를 찾지 못했습니다.", "plan_ref")
     events = [e.model_dump(mode="json", exclude_none=True) for e in req.events]
-    changes = simple_model.revised_plan(plan, events, next_seq or 0)
+    delayed = {d.seq: d.off_s for d in req.yard.delayed} if req.yard else {}
+    changes = simple_model.revised_plan(plan, events, next_seq or 0, delayed=delayed)
     if format == "csv":
         out = io.StringIO()
         w = csv.DictWriter(out, fieldnames=PLAN_COLUMNS, lineterminator="\n")
