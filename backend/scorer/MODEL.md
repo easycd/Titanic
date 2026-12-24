@@ -565,4 +565,18 @@ yardsim(develop d09db2a)으로 B1 끝까지 폐쇄를 재 보니 MEDIUM 의 재�
 - B1 끝까지는 갇힌 S1 차 때문에 yardsim 이 다 싣지 못해 출항 6시간 뒤까지 잰다. 그래서 `load_time_s` 와 S1 출항 시각은 견주지 않는다
 - `amr_distance_m` 은 같은 구간에서 모형이 35~46% 적다. 모형은 선적, 주차, 재배치, 옮겨 세움을 모두 세지만 길을 직선 두 토막(가로 + 세로)으로 보고, 코어는 통로를 따라간 동선(열쇠 점)의 길이를 더한다. 어디서 갈리는지는 아직 보지 않았다
 - `relocations` 는 모형이 10%쯤 많다. B1 끝까지는 갇힌 칸 앞의 옮겨 세움을 모형이 더 센다(NONE 947 대 619)
-- 서버 응답도 잰 배까지로 바꿀지는 정하지 않았다(재원, 연창). 바꾸면 추천과 Unreal 대응안 카드의 숫자가 바뀐다
+- 서버 응답도 잰 배까지로 바꿨다(2026-12-23, 재원·연창 동의). 아래 "서버 응답의 구간"
+
+### 서버 응답의 구간 (2026-12-23)
+
+요약의 `load_time_s`, `relocations`, `departures`, `amr_distance_m` 을 잰 배의 구간으로 센다. 실제값과 같은 구간이라 비교표의 구간 차이가 없어진다.
+
+- 잰 배: `base_s` 뒤에 처음 떠나는 배(`measure_next_ship` 과 같은 기준). `detail.measured_ship`
+- `load_time_s`: 잰 배의 마지막 대상 차가 실린 때까지. 두 배가 모두 끝나는 때는 `load_time_all_s`(제안)로 따로 준다
+- `relocations`: 잰 배의 차를 꺼내며 앞을 막은 차만 센다(다른 배의 차는 앞을 막으면 옮길 차로 본다)
+- `amr_distance_m`: 잰 배의 출항과 선적 완료 가운데 늦은 때까지(Unreal `Totals` 와 같다, 재원). 그 사이 실린 다른 배의 차 거리도 넣는다. 줄임: 그 차를 꺼내느라 옮겨 세운 거리는 넣지 않는다
+- `departures`: 잰 배가 대상 차를 모두 싣고 떠났으면 1
+- `ships[]` 는 모든 배를 그대로 주고, 배마다 `not_loaded`(제안)를 더 준다
+- 대응안 고르기(`planner.py` `score_key`)와 추천(`recommend.py`)은 두 배 기준을 유지해 `load_time_all_s` 를 본다(재원). 그래서 대응안과 추천은 바뀌지 않는다: 시연 상태 2개 × 시연 조건 2벌(지금, 지우 제안) × 이벤트 3개 × 네 단계의 `moves`·`assignments`·`robots`·`ships`·추천 이유가 develop 과 같다(계산)
+- 추천 이유 문장의 "선적이 ○ 일찍/늦게 끝납니다"는 `load_time_s`(잰 배)로 쓴다. 대시보드 카드의 단축 시간(무대응 `load_time_s` - 단계 `load_time_s`)과 숫자가 맞게 하려고, 고르는 차례는 그대로 두 배다(2026-12-24). 그래서 이유 문장의 시간만 develop 과 다를 수 있다
+- `measure_next_ship=True`(`expected_next.json`)와 견주면 시연 이벤트 셋, NONE·MEDIUM 에서 `load_time_s`, `relocations`, `departures` 가 같고, `amr_distance_m` 은 S1 이 늦게 끝나는 AMR 고장과 출고 지연에서 서버 쪽이 2~3% 크다(위 줄임의 반대쪽, 계산)

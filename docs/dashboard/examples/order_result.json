@@ -13,12 +13,12 @@
       "level": "NONE",
       "status": "DONE",
       "summary": {
-        "relocations": 285, "out_of_order": 6, "blocked": 0, "load_time_s": 117270,
+        "relocations": 285, "out_of_order": 6, "blocked": 0, "load_time_s": 105000, "load_time_all_s": 243200,
         "exit_wait_avg_s": 4, "exit_wait_max_s": 95, "departures": 1, "moved": 0,
         "amr_work_s": 0, "amr_distance_m": 412000, "not_loaded": 0,
         "ships": [
-          {"ship": "S1", "planned_s": 133200, "expected_s": 141000, "on_time": false, "done_s": 141000},
-          {"ship": "S2", "planned_s": 280800, "expected_s": 280800, "on_time": true, "done_s": 279200}
+          {"ship": "S1", "planned_s": 133200, "expected_s": 141000, "on_time": false, "done_s": 141000, "not_loaded": 0},
+          {"ship": "S2", "planned_s": 280800, "expected_s": 280800, "on_time": true, "done_s": 279200, "not_loaded": 0}
         ]
       },
       "assignments": [],
@@ -29,12 +29,12 @@
       "level": "SMALL",
       "status": "DONE",
       "summary": {
-        "relocations": 120, "out_of_order": 3, "blocked": 0, "load_time_s": 112100,
+        "relocations": 120, "out_of_order": 3, "blocked": 0, "load_time_s": 100200, "load_time_all_s": 243200,
         "exit_wait_avg_s": 4, "exit_wait_max_s": 95, "departures": 1, "moved": 86,
         "amr_work_s": 4600, "amr_distance_m": 361000, "not_loaded": 0,
         "ships": [
-          {"ship": "S1", "planned_s": 133200, "expected_s": 136200, "on_time": false, "done_s": 136200},
-          {"ship": "S2", "planned_s": 280800, "expected_s": 280800, "on_time": true, "done_s": 279200}
+          {"ship": "S1", "planned_s": 133200, "expected_s": 136200, "on_time": false, "done_s": 136200, "not_loaded": 0},
+          {"ship": "S2", "planned_s": 280800, "expected_s": 280800, "on_time": true, "done_s": 279200, "not_loaded": 0}
         ]
       },
       "assignments": [],
@@ -48,12 +48,12 @@
       "level": "MEDIUM",
       "status": "DONE",
       "summary": {
-        "relocations": 44, "out_of_order": 1, "blocked": 0, "load_time_s": 108630,
+        "relocations": 44, "out_of_order": 1, "blocked": 0, "load_time_s": 91120, "load_time_all_s": 243200,
         "exit_wait_avg_s": 4, "exit_wait_max_s": 95, "departures": 1, "moved": 214,
         "amr_work_s": 11400, "amr_distance_m": 325000, "not_loaded": 0,
         "ships": [
-          {"ship": "S1", "planned_s": 133200, "expected_s": 133200, "on_time": true, "done_s": 127120},
-          {"ship": "S2", "planned_s": 280800, "expected_s": 280800, "on_time": true, "done_s": 279200}
+          {"ship": "S1", "planned_s": 133200, "expected_s": 133200, "on_time": true, "done_s": 127120, "not_loaded": 0},
+          {"ship": "S2", "planned_s": 280800, "expected_s": 280800, "on_time": true, "done_s": 279200, "not_loaded": 0}
         ]
       },
       "assignments": [

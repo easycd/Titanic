@@ -1,7 +1,7 @@
 """추천 (C-09, 연창·우린). 기준은 정해지지 않았다(명세 정해지지 않은 것 "추천의 기준").
 
 정하기 전까지 쓰는 임시 규칙. 도현의 가짜 계산 서버(backend/fake-scorer/app/recommend.py, PR #8)와 같은 차례로 고른다 (2026-12-18 도현과 맞춤).
-- 배가 모두 정시인 단계가 있으면 그 가운데 옮기는 차(moved) → 선적 시간(load_time_s) → 덜 바꾸는 단계 차례로 (backend.md 의 Unreal 가짜 응답 규칙)
+- 배가 모두 정시인 단계가 있으면 그 가운데 옮기는 차(moved) → 모든 배의 선적 시간(load_time_all_s) → 덜 바꾸는 단계 차례로 (backend.md 의 Unreal 가짜 응답 규칙)
 - 없으면 늦는 배의 수 → 못 싣는 차(not_loaded) → 선적 시간 → 옮기는 차 → 덜 바꾸는 단계 차례로.
   못 싣는 차를 선적 시간보다 먼저 본다. 차를 덜 실으면 선적이 빨리 끝나서, 안 보면 B1 끝까지 폐쇄에서 무대응을 권한다 (2026-12-21).
   대응안 생성(planner.score_key, #12)과 같은 차례다
@@ -28,6 +28,13 @@ def _not_loaded(r: LevelResult) -> int:
     return r.summary.not_loaded or 0
 
 
+def _load(r: LevelResult) -> int:
+    """모든 배가 끝나는 때까지의 선적 시간. load_time_s 는 잰 배까지라(2026-12-23), 추천은 두 배를 다 본다 (재원·연창 동의).
+    가짜 계산 서버처럼 load_time_all_s 가 없으면 load_time_s"""
+    s = r.summary
+    return s.load_time_all_s if s.load_time_all_s is not None else s.load_time_s
+
+
 NOISE_S = 3600     # Unreal 도 칸 배치에 따라 S1 끝 시각이 ±1시간쯤 흔들린다 (재원 측정, MODEL.md C-08 마무리)
 
 
@@ -49,6 +56,8 @@ def _with_base(best: LevelResult, base: LevelResult | None, lead: str) -> str:
         fewer.append(f"늦는 배가 {_late(base)}척에서 {_late(best)}척으로")
     if _not_loaded(best) < _not_loaded(base):
         fewer.append(f"못 싣는 차가 {_not_loaded(base)}대에서 {_not_loaded(best)}대로")
+    # 문장의 선적 시간은 잰 배(load_time_s)로 쓴다. 대시보드 카드의 단축 시간과 같은 값이라야 숫자가 맞는다.
+    # 고르는 차례는 그대로 두 배(_load)다 (2026-12-24)
     d = base.summary.load_time_s - best.summary.load_time_s
     sentences = []
     if fewer:
@@ -76,7 +85,7 @@ def recommend(results: list[LevelResult], events: list[Event] | None = None) -> 
     if with_ships:
         on_time = [r for r in with_ships if _late(r) == 0]
         if on_time:
-            best = min(on_time, key=lambda r: (r.summary.moved, r.summary.load_time_s, _rank(r)))
+            best = min(on_time, key=lambda r: (r.summary.moved, _load(r), _rank(r)))
             if best.level.value == "NONE":
                 reason = "무대응으로도 배가 모두 제때 떠나 바꾸지 않습니다."
             else:
@@ -90,13 +99,13 @@ def recommend(results: list[LevelResult], events: list[Event] | None = None) -> 
                 if base is not None and _late(base):
                     reason += f" 무대응이면 {_late(base)}척이 늦습니다."
         else:
-            best = min(with_ships, key=lambda r: (_late(r), _not_loaded(r), r.summary.load_time_s, r.summary.moved, _rank(r)))
+            best = min(with_ships, key=lambda r: (_late(r), _not_loaded(r), _load(r), r.summary.moved, _rank(r)))
             if best.level.value == "NONE":
                 reason = f"어느 단계도 무대응보다 나아지지 않아 바꾸지 않습니다(늦는 배 {_late(best)}척)."
             else:
                 reason = _with_base(best, base if base in with_ships else None,
                                     f"모든 배가 제때 떠나는 단계가 없어, 늦는 배가 가장 적은({_late(best)}척) 단계를 권합니다.")
     else:
-        best = min(results, key=lambda r: (r.summary.load_time_s, r.summary.moved, _rank(r)))
-        reason = f"배마다 정시 여부가 없어, 선적이 가장 빨리 끝나는 단계를 권합니다({best.summary.load_time_s / 3600:.1f}시간)."
+        best = min(results, key=lambda r: (_load(r), r.summary.moved, _rank(r)))
+        reason = f"배마다 정시 여부가 없어, 선적이 가장 빨리 끝나는 단계를 권합니다({_load(best) / 3600:.1f}시간)."
     return RecommendResponse(level=best.level, reason=f"{NAME[best.level.value]}: {reason}")
