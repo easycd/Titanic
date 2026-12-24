@@ -1,0 +1,8 @@
+sites|factory+yard
+base|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2
+u2|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 2
+u2r1|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1
+h150|r.TSR.History.ScreenPercentage 150|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2
+h150u2r1|r.TSR.History.ScreenPercentage 150|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1
+h100|r.TSR.History.ScreenPercentage 100|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1
+base2|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2

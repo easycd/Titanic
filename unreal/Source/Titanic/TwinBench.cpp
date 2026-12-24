@@ -2,10 +2,16 @@
 //   Titanic.Bench <이름> [시점 이름의 일부, 여러 개는 + 로] [quit]   시점마다 6초를 두고 10초를 잰다. 결과는 Saved/Bench/<이름>/
 //   Titanic.Frames <이름> <장소> <시각> <배속> [장 수] [회전 도/초] [디지털] [quit]   시간을 1/30초로 고정하고 이어지는 화면을 그대로 남긴다. 결과는 Saved/Screenshots/Frames/<이름>/
 //   Titanic.AA <이름> [방식 이름의 일부 | @목록 파일] [quit]   안티에일리어싱 방식마다 멈춘 화면, 카메라를 돌리는 화면, 프레임 시간을 남긴다. 결과는 Saved/AA/<이름>/
+//   Titanic.Shadow <hall|yard|parked|world> <0|1|auto|static> [반지름 m]   한 묶음(또는 그보다 작은 것만)의 그림자를 끄고 켜거나 그림자 저장 방식을 바꾼다 (비용이 어디서 나오는지 볼 때)
+//   Titanic.Cull <묶음> <배수>                    반지름의 몇 배보다 멀면 그리지 않는다 (0 이면 늘 그린다)
+//   Titanic.Hide <이름의 일부|묶음> <1|0>         감추거나 다시 보인다
+//   Titanic.Geo                                  메시마다 삼각형 수와 놓인 수를 곱해 큰 것부터 적는다
 //   Titanic.Shots <목록 파일> [quit]   한 줄에 "이름|기다릴 초|명령|명령". 명령을 실행하고 기다린 뒤 한 장씩 남긴다. 결과는 Saved/Screenshots/Shots/
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Containers/Ticker.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -18,6 +24,8 @@
 #include "TwinDigitalView.h"
 #include "TwinFactory.h"
 #include "TwinPawn.h"
+#include "TwinUnit.h"
+#include "UObject/UObjectIterator.h"
 #include "UnrealClient.h"
 
 #if !UE_BUILD_SHIPPING
@@ -191,7 +199,7 @@ struct FBench
 			return true;
 		}
 		const FScenario& S = Scenarios[Index];
-		Elapsed += DeltaTime;
+		Elapsed += bMeasuring ? DeltaTime : FMath::Min(DeltaTime, 0.1f);   // 시각을 건너뛰는 긴 프레임이 기다린 시간으로 세어져 멈칫이 측정에 섞이지 않게 한다
 		if (!bMeasuring)
 		{
 			int64 Sequence = 0;
@@ -380,6 +388,7 @@ struct FAntiAliasingTest
 {
 	TWeakObjectPtr<UWorld> World;
 	FString Label, Filter;
+	TArray<FString> Sites = {TEXT("yard"), TEXT("pier"), TEXT("factory")};   // 목록 파일의 "sites|이름+이름" 으로 바꾼다. 벤치의 바깥 장면 이름도 쓴다
 	TArray<TPair<FString, FString>> Methods;               // 이름, 콘솔 명령(| 로 나눈다)
 	bool bQuit = false;
 	int32 Place = 0, Index = -1, Stage = 0, Pan = 0;
@@ -393,13 +402,11 @@ struct FAntiAliasingTest
 
 	void Shot(const FString& Kind) const
 	{
-		static const TCHAR* Sites[] = {TEXT("yard"), TEXT("pier"), TEXT("factory")};
-		FScreenshotRequest::RequestScreenshot(FPaths::Combine(Folder(), FString::Printf(TEXT("%s_%s_%s.png"), Sites[Place], *Methods[Index].Key, *Kind)), false, false);
+		FScreenshotRequest::RequestScreenshot(FPaths::Combine(Folder(), FString::Printf(TEXT("%s_%s_%s.png"), *Sites[Place], *Methods[Index].Key, *Kind)), false, false);
 	}
 
 	bool Tick(float DeltaTime)
 	{
-		static const TCHAR* Sites[] = {TEXT("yard"), TEXT("pier"), TEXT("factory")};
 		ATwinFactory* Factory = ATwinFactory::Find(World.Get());
 		APlayerController* Player = World.IsValid() ? World->GetFirstPlayerController() : nullptr;
 		if (!World.IsValid())
@@ -409,8 +416,15 @@ struct FAntiAliasingTest
 		Elapsed += DeltaTime;
 		if (Stage == 0)                                     // 장소로 가서 화면이 가라앉으면 시간을 멈춘다
 		{
-			if (Index < 0 && Setup(World.Get(), Sites[Place], Busy, 1.0f, false))
+			if (Index < 0 && Setup(World.Get(), Sites[Place], Busy, Filter.Contains(TEXT("live")) ? 16.0f : 1.0f, false))
 			{
+				for (const FScenario& S : Scenarios)
+				{
+					if (Sites[Place] == S.Name && !FCString::Strcmp(S.Place, TEXT("at")))
+					{
+						PawnOf(World.Get())->LookFrom(S.Eye.X, S.Eye.Y, S.Eye.Z, S.Target.X, S.Target.Y, S.Target.Z);
+					}
+				}
 				Index = 0;
 				Elapsed = 0.0f;
 			}
@@ -418,7 +432,7 @@ struct FAntiAliasingTest
 			{
 				return true;
 			}
-			Factory->bPaused = !Filter.Contains(TEXT("live"));   // 목록 이름에 live 가 있으면 멈추지 않고 잰다
+			Factory->bPaused = !Filter.Contains(TEXT("live"));   // 목록 이름에 live 가 있으면 멈추지 않고 16배속으로 잰다 (움직이는 차의 그림자 비용이 드러난다)
 			Start = Player->GetControlRotation();
 			Stage = 1;
 		}
@@ -428,7 +442,7 @@ struct FAntiAliasingTest
 			{
 				Index = -1;
 				Stage = 0;
-				if (++Place < UE_ARRAY_COUNT(Sites))
+				if (++Place < Sites.Num())
 				{
 					return true;
 				}
@@ -466,7 +480,7 @@ struct FAntiAliasingTest
 				return true;
 			}
 			const float Span = Elapsed - 3.0f;
-			const FString Row = FString::Printf(TEXT("%s,%s,%.1f,%.2f,%.2f"), Sites[Place], *Methods[Index].Key, Frames / Span, Span * 1000.0f / Frames, Gpu / Frames);
+			const FString Row = FString::Printf(TEXT("%s,%s,%.1f,%.2f,%.2f"), *Sites[Place], *Methods[Index].Key, Frames / Span, Span * 1000.0f / Frames, Gpu / Frames);
 			Table += Row + TEXT("\n");
 			UE_LOG(LogTitanic, Display, TEXT("[AA] %s"), *Row);
 			Shot(TEXT("still"));
@@ -573,6 +587,113 @@ FAutoConsoleCommandWithWorldAndArgs GCmdShots(
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Shots](float DeltaTime) { return Shots->Tick(DeltaTime); }));
 	}));
 
+// 그림자 비용을 나눠 보는 묶음: hall 공장 안에서 움직이는 것, yard 밖에서 움직이는 것, parked 세워 둔 차, world 나머지(건물, 땅, 나무)
+FString ShadowGroup(const UStaticMeshComponent& Part)
+{
+	const ATwinUnit* Unit = Cast<ATwinUnit>(Part.GetOwner());
+	if (Part.IsA<UInstancedStaticMeshComponent>())
+	{
+		return Unit ? TEXT("parked") : TEXT("world");
+	}
+	if (!Unit)
+	{
+		return TEXT("world");
+	}
+	const FVector At = Part.Bounds.Origin / 100.0;
+	return At.X > -5.0 && At.X < 185.0 && FMath::Abs(At.Y) < 113.0 ? TEXT("hall") : TEXT("yard");
+}
+
+FAutoConsoleCommandWithWorldAndArgs GCmdShadow(
+	TEXT("Titanic.Shadow"), TEXT("한 묶음의 그림자를 바꾼다. 인자: <hall|yard|parked|world> <0|1|auto|static>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		int32 Count = 0;
+		for (TObjectIterator<UStaticMeshComponent> It; It && Args.Num() > 1; ++It)
+		{
+			if (It->GetWorld() != World || !It->IsRegistered() || ShadowGroup(**It) != Args[0] || (Args.Num() > 2 && It->Bounds.SphereRadius > FCString::Atof(*Args[2]) * 100.0f))
+			{
+				continue;
+			}
+			if (Args[1] == TEXT("static") || Args[1] == TEXT("auto"))
+			{
+				It->ShadowCacheInvalidationBehavior = Args[1] == TEXT("static") ? EShadowCacheInvalidationBehavior::Static : EShadowCacheInvalidationBehavior::Auto;
+				It->MarkRenderStateDirty();
+			}
+			else
+			{
+				It->SetCastShadow(Args[1] != TEXT("0"));
+			}
+			++Count;
+		}
+		UE_LOG(LogTitanic, Display, TEXT("[그림자] %s: %d개"), *FString::Join(Args, TEXT(" ")), Count);
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdCull(
+	TEXT("Titanic.Cull"), TEXT("한 묶음을 반지름의 몇 배보다 멀면 그리지 않는다. 인자: <hall|yard|parked|world> <배수, 0 이면 늘 그린다>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		int32 Count = 0;
+		for (TObjectIterator<UStaticMeshComponent> It; It && Args.Num() > 1; ++It)
+		{
+			if (It->GetWorld() == World && It->IsRegistered() && ShadowGroup(**It) == Args[0])
+			{
+				It->SetCullDistance(It->Bounds.SphereRadius * FCString::Atof(*Args[1]));
+				++Count;
+			}
+		}
+		UE_LOG(LogTitanic, Display, TEXT("[거리] %s: %d개"), *FString::Join(Args, TEXT(" ")), Count);
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdHide(
+	TEXT("Titanic.Hide"), TEXT("메시 이름에 이 글자가 든 것을 감춘다. 인자: <이름의 일부> <1 감춤|0 보임>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		int32 Count = 0;
+		for (TObjectIterator<UStaticMeshComponent> It; It && Args.Num() > 1; ++It)
+		{
+			if (It->GetWorld() == World && It->IsRegistered() && It->GetStaticMesh() && (It->GetStaticMesh()->GetName().Contains(Args[0]) || ShadowGroup(**It) == Args[0]))
+			{
+				It->SetHiddenInGame(Args[1] == TEXT("1"));
+				++Count;
+			}
+		}
+		UE_LOG(LogTitanic, Display, TEXT("[감춤] %s: %d개"), *FString::Join(Args, TEXT(" ")), Count);
+	}));
+
+FAutoConsoleCommandWithWorldAndArgs GCmdGeo(
+	TEXT("Titanic.Geo"), TEXT("메시마다 삼각형 수 x 놓인 수를 큰 것부터 적는다"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>&, UWorld* World)
+	{
+		struct FRow { int64 Triangles = 0; int64 Placed = 0; float Radius = 0.0f; FString Lods; };
+		TMap<FString, FRow> Rows;
+		for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
+		{
+			const UStaticMesh* Mesh = It->GetWorld() == World && It->IsRegistered() ? It->GetStaticMesh() : nullptr;
+			if (Mesh)
+			{
+				const UInstancedStaticMeshComponent* Many = Cast<UInstancedStaticMeshComponent>(*It);
+				FRow& Row = Rows.FindOrAdd(ShadowGroup(**It) + TEXT(",") + Mesh->GetName());
+				Row.Triangles = Mesh->GetNumTriangles(0);
+				Row.Placed += Many ? Many->GetInstanceCount() : 1;
+				Row.Radius = Mesh->GetBounds().SphereRadius / 100.0f;
+				Row.Lods.Reset();
+				for (int32 Lod = 1; Lod < Mesh->GetNumLODs(); ++Lod)
+				{
+					Row.Lods += FString::Printf(TEXT("/%d"), Mesh->GetNumTriangles(Lod));
+				}
+			}
+		}
+		Rows.ValueSort([](const FRow& A, const FRow& B) { return A.Triangles * A.Placed > B.Triangles * B.Placed; });
+		int32 Left = 60;
+		for (const TPair<FString, FRow>& Row : Rows)
+		{
+			if (Left-- > 0)
+			{
+				UE_LOG(LogTitanic, Display, TEXT("[메시] %s,%lld,%lld,%lld,%.1f,%s"), *Row.Key, Row.Value.Triangles, Row.Value.Placed, Row.Value.Triangles * Row.Value.Placed, Row.Value.Radius, *Row.Value.Lods);
+			}
+		}
+	}));
+
 FAutoConsoleCommandWithWorldAndArgs GCmdAntiAliasing(
 	TEXT("Titanic.AA"), TEXT("안티에일리어싱 방식을 견준다. 인자: <이름> [방식 이름의 일부] [quit]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
@@ -592,6 +713,11 @@ FAutoConsoleCommandWithWorldAndArgs GCmdAntiAliasing(
 				FString Name, Commands;
 				if (Line.Split(TEXT("|"), &Name, &Commands))
 				{
+					if (Name == TEXT("sites"))
+					{
+						Commands.ParseIntoArray(Test->Sites, TEXT("+"));
+						continue;
+					}
 					Reset = Reset.IsEmpty() ? Commands : Reset;
 					Test->Methods.Emplace(Name, Reset + TEXT("|") + Commands);
 				}

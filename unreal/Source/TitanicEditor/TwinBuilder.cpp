@@ -716,8 +716,8 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 	if (MeshName.EndsWith(TEXT("_yard")))
 	{
 		// 야적장에는 같은 차가 수천 대 선다. 가까운 차만 원래 모델로 그리고 먼 차는 엔진이 줄인 단계로 그린다.
-		static const float Percent[] = {1.0f, 0.3f, 0.08f, 0.02f};
-		static const float Screen[] = {1.0f, 0.3f, 0.1f, 0.035f};
+		static const float Percent[] = {1.0f, 0.3f, 0.08f, 0.02f, 0.005f, 0.0015f};
+		static const float Screen[] = {1.0f, 0.3f, 0.1f, 0.035f, 0.016f, 0.007f};
 		const int32 NumLods = UE_ARRAY_COUNT(Percent);
 		const FMeshBuildSettings Base = Settings;
 		Mesh->SetNumSourceModels(NumLods);

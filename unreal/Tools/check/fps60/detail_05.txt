@@ -1,0 +1,25 @@
+start|8|Titanic.Sky 12|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Pause|Titanic.Camera yard
+d05_a00|3|Titanic.Camera at 2700 -190 4 2700 -130 0
+d05_a01|0.7|Titanic.Camera at 2700 -185 4 2700 -125 0
+d05_a02|0.7|Titanic.Camera at 2700 -180 4 2700 -120 0
+d05_a03|0.7|Titanic.Camera at 2700 -175 4 2700 -115 0
+d05_a04|0.7|Titanic.Camera at 2700 -170 4 2700 -110 0
+d05_a05|0.7|Titanic.Camera at 2700 -165 4 2700 -105 0
+d05_a06|0.7|Titanic.Camera at 2700 -160 4 2700 -100 0
+d05_a07|0.7|Titanic.Camera at 2700 -155 4 2700 -95 0
+d05_a08|0.7|Titanic.Camera at 2700 -150 4 2700 -90 0
+d05_a09|0.7|Titanic.Camera at 2700 -145 4 2700 -85 0
+d05_a10|0.7|Titanic.Camera at 2700 -140 4 2700 -80 0
+d05_a11|0.7|Titanic.Camera at 2700 -135 4 2700 -75 0
+d05_b00|3|Titanic.Camera at 2580 -190 4 2580 -130 0
+d05_b01|0.7|Titanic.Camera at 2580 -185 4 2580 -125 0
+d05_b02|0.7|Titanic.Camera at 2580 -180 4 2580 -120 0
+d05_b03|0.7|Titanic.Camera at 2580 -175 4 2580 -115 0
+d05_b04|0.7|Titanic.Camera at 2580 -170 4 2580 -110 0
+d05_b05|0.7|Titanic.Camera at 2580 -165 4 2580 -105 0
+d05_b06|0.7|Titanic.Camera at 2580 -160 4 2580 -100 0
+d05_b07|0.7|Titanic.Camera at 2580 -155 4 2580 -95 0
+d05_b08|0.7|Titanic.Camera at 2580 -150 4 2580 -90 0
+d05_b09|0.7|Titanic.Camera at 2580 -145 4 2580 -85 0
+d05_b10|0.7|Titanic.Camera at 2580 -140 4 2580 -80 0
+d05_b11|0.7|Titanic.Camera at 2580 -135 4 2580 -75 0

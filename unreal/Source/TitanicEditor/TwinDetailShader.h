@@ -8,7 +8,7 @@
 #include "CoreMinimal.h"
 
 // 그래프를 다시 만들어야 하는지 판단하는 표시. 셰이더를 고치면 숫자를 올린다.
-static const TCHAR* TwinDetailVersion = TEXT("// TwinDetail 9");
+static const TCHAR* TwinDetailVersion = TEXT("// TwinDetail 10");
 
 // 컴파일러의 문자열 길이 제한 때문에 여러 토막으로 나눠 잇는다.
 static const TCHAR* TwinDetailCode =
@@ -49,8 +49,10 @@ struct FTwinDetail
 FTwinDetail D;
 float3 P = WP * 0.01;
 float3 Nn = normalize(VN);
-float3 dPx = ddx(P), dPy = ddy(P);
-float2 dUx = ddx(UV), dUy = ddy(UV);
+// 화면 비율을 낮춰 그려도 TSR 이 원래 크기로 되살리므로, 무늬와 선을 지우는 기준은 그린 화소가 아니라 보이는 화소의 크기로 잡는다 (텍스처와 같은 방식)
+float Shown = View.MaterialTextureDerivativeMultiply;
+float3 dPx = ddx(P) * Shown, dPy = ddy(P) * Shown;
+float2 dUx = ddx(UV) * Shown, dUy = ddy(UV) * Shown;
 float Px = max(length(dPx), length(dPy));                 // 화소 하나가 덮는 길이 (m)
 float3 Col = Base;
 OutRough = Rough;

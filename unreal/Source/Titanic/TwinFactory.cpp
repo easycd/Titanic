@@ -384,6 +384,7 @@ void ATwinFactory::SpawnUnits()
 			const Twin::FSlot& Slot = Slots[static_cast<size_t>(S)];
 			const FString MeshName = UTF8_TO_TCHAR(Scene.MeshName(Slot).c_str());
 			UStaticMeshComponent* Part = Unit->AddPart(UTF8_TO_TCHAR(Slot.Label.c_str()), FindMesh(MeshName));
+			Part->SetCastShadow(false);                    // 지붕 밑이라 햇빛 그림자가 거의 안 보이는데, 움직이는 부품 수천 개를 매 프레임 다시 그린다
 			Views[S].Component = Part;
 			if (Car == INDEX_NONE)
 			{
