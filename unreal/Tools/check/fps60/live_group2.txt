@@ -1,0 +1,12 @@
+sites|factory+yard
+base|Titanic.Shadow hall 1|Titanic.Shadow parked auto|r.Shadow.LODDistanceFactor 1|r.Shadow.Virtual.Cache.FramesStaticThreshold 100|Titanic.Cull hall 0
+pstatic|Titanic.Shadow parked static
+p_lod3|Titanic.Shadow parked static|r.Shadow.LODDistanceFactor 3
+hall05|Titanic.Shadow parked static|Titanic.Shadow hall 0 0.5
+hall10|Titanic.Shadow parked static|Titanic.Shadow hall 0 1.0
+hall0|Titanic.Shadow parked static|Titanic.Shadow hall 0
+thr10|Titanic.Shadow parked static|r.Shadow.Virtual.Cache.FramesStaticThreshold 10
+cull400|Titanic.Shadow parked static|Titanic.Cull hall 400
+cull250|Titanic.Shadow parked static|Titanic.Cull hall 250
+cull150|Titanic.Shadow parked static|Titanic.Cull hall 150
+base2|Titanic.Shadow parked auto
