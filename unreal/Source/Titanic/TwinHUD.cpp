@@ -9,11 +9,14 @@
 #include "Rendering/SlateRenderer.h"
 #include "Styling/CoreStyle.h"
 #include "TwinPawn.h"
+#include "Dashboard/DashCanvas.h"
 #include "Dashboard/TwinDashboard.h"
+#include "HAL/IConsoleManager.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SLeafWidget.h"
+#include "Widgets/SViewport.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -43,6 +46,21 @@ ATwinPawn* PawnOf(const AHUD* Hud)
 	const APlayerController* Player = Hud ? Hud->GetOwningPlayerController() : nullptr;
 	return Player ? Cast<ATwinPawn>(Player->GetPawnOrSpectator()) : nullptr;
 }
+
+// stat fps 같은 엔진 글씨와 콘솔을 그리는 위젯은 내용이 바뀌어도 다시 그려 달라고 하지 않는다. 늘 다시 그리게 둔다
+void KeepDebugCanvas(const TSharedRef<SWidget>& Widget)
+{
+	if (Widget->GetType() == TEXT("SDebugCanvas"))
+	{
+		Widget->ForceVolatile(true);
+		return;
+	}
+	FChildren* Children = Widget->GetAllChildren();
+	for (int32 I = 0; I < Children->Num(); ++I)
+	{
+		KeepDebugCanvas(Children->GetChildAt(I));
+	}
+}
 }
 
 // 차량 위의 표시를 그리는 위젯. 누를 수 없고 화면 전체를 덮는다.
@@ -56,6 +74,7 @@ public:
 	{
 		Hud = InHud;
 		SetVisibility(EVisibility::HitTestInvisible);
+		ForceVolatile(true);                               // 차를 따라 매 프레임 움직인다
 	}
 
 	virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D::ZeroVector; }
@@ -132,6 +151,18 @@ void ATwinHUD::BeginPlay()
 	Super::BeginPlay();
 	if (GEngine && GEngine->GameViewport && FSlateApplication::IsInitialized())
 	{
+		// 바뀐 위젯만 다시 그린다. 에디터 창까지 바뀌지 않게 게임으로 띄웠을 때만 켠다
+		if (!GIsEditor)
+		{
+			if (IConsoleVariable* Global = IConsoleManager::Get().FindConsoleVariable(TEXT("Slate.EnableGlobalInvalidation")))
+			{
+				Global->Set(1, ECVF_SetByCode);
+			}
+			if (const TSharedPtr<SViewport> View = GEngine->GameViewport->GetGameViewportWidget())
+			{
+				KeepDebugCanvas(View.ToSharedRef());
+			}
+		}
 		Dashboard = SNew(STwinDashboard, this);
 		GEngine->GameViewport->AddViewportWidgetContent(Dashboard.ToSharedRef(), 10);
 		LabelLayer = SNew(STwinLabels, this);
@@ -157,6 +188,23 @@ void ATwinHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void ATwinHUD::DrawHUD()
 {
 	Super::DrawHUD();
+	if (Dashboard.IsValid())
+	{
+		// 구역 이름표와 재배치 선은 땅에 붙어 있다. 키를 누른 채 움직이면 입력이 새로 들어오지 않으므로 카메라를 따로 본다
+		FVector At = SeenFrom;
+		FRotator Toward = SeenToward;
+		if (const APlayerController* Viewer = GetOwningPlayerController())
+		{
+			Viewer->GetPlayerViewPoint(At, Toward);
+		}
+		if (!At.Equals(SeenFrom, 0.1) || !Toward.Equals(SeenToward, 0.001))
+		{
+			SeenFrom = At;
+			SeenToward = Toward;
+			SDashCanvas::RepaintAll();
+		}
+		SDashCanvas::Beat(FPlatformTime::Seconds());
+	}
 	Drawn.Reset();
 	const ATwinFactory* Factory = ATwinFactory::Find(GetWorld());
 	const APlayerController* Player = GetOwningPlayerController();

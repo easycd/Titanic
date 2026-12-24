@@ -161,6 +161,15 @@ TSharedRef<SWidget> BigNumber(const TAttribute<FText>& Value, const TAttribute<F
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)[Text(Value, Px, Color, true)]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)[Unit(UnitText, Px, UnitPx, Color, 0.0f)];
 }
+
+TSharedRef<SWidget> BigChange(TFunction<FString(bool bNone)> Value, const TAttribute<FText>& UnitText, float Px, float UnitPx, const TAttribute<FSlateColor>& Color)
+{
+	const auto Part = [Value](bool bNone) { return TAttribute<FText>::CreateLambda([Value, bNone]() { return FText::FromString(Value(bNone)); }); };
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)[BigNumber(Part(true), UnitText, Px, UnitPx, FSlateColor(Sub()))]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)[Unit(FText::FromString(TEXT(" → ")), Px, UnitPx, FSlateColor(Sub()), 0.0f)]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)[BigNumber(Part(false), UnitText, Px, UnitPx, Color)];
+}
 }
 
 namespace DashPanels
@@ -563,12 +572,20 @@ TAttribute<FText> ReadText(TFunction<FString()> Fn)
 }
 
 // 최적화 효과의 한 칸: 값, 증감률, 미대응과 대응안 막대. 값이 음수면 없는 값
-TSharedRef<SWidget> EffectMetric(const FOwner& Owner, const FText& Name, const TCHAR* UnitName, TFunction<double(const FDashSummary&)> Value, float Right = 28.0f)
+TSharedRef<SWidget> EffectMetric(const FOwner& Owner, const TAttribute<FText>& Name, const TCHAR* UnitName, TFunction<double(const FDashSummary&)> Value, float Right = 28.0f)
 {
 	const FString Suffix = UnitName;
 	const auto Get = [Owner, Value](bool bNone) { const FDashSummary* S = Predicted(Owner, bNone); return S ? Value(*S) : -1.0; };
 	const auto Digits = [](double V) { return V < 0.0 ? FString(TEXT("-")) : Num(FMath::RoundToInt64(V)); };
 	const auto WithUnit = [Digits, Suffix](double V) { return V < 0.0 ? FString(TEXT("-")) : Digits(V) + (Suffix == TEXT("km") ? FString(TEXT(" km")) : Suffix); };
+	// 차를 더 실어 늘었거나 덜 실어 줄어든 값은 좋다 나쁘다로 칠하지 않는다
+	const auto bByLoad = [Owner](double More)
+	{
+		const FDashSummary* N = Predicted(Owner, true);
+		const FDashSummary* S = Predicted(Owner, false);
+		const FDashGain G = N && S ? GainOf(*N, *S) : FDashGain();
+		return G.By == FDashGain::EBy::Cars && (More > 0.0) == (G.Plan < G.None);
+	};
 	const auto Bar = [&](const FText& Label, bool bNone)
 	{
 		return SNew(SHorizontalBox)
@@ -616,7 +633,7 @@ TSharedRef<SWidget> EffectMetric(const FOwner& Owner, const FText& Name, const T
 						}
 						const int32 Percent = FMath::RoundToInt32(100.0 * (V - N) / N);
 						return FString::Printf(TEXT("%s%d%%"), Percent > 0 ? TEXT("+") : Percent < 0 ? TEXT("−") : TEXT(""), FMath::Abs(Percent));
-					}), 19.0f, TAttribute<FSlateColor>::CreateLambda([Get]() { const double N = Get(true), More = N > 0.0 ? (Get(false) - N) / N : 0.0; return FSlateColor(FMath::Abs(More) < 0.005 ? Sub() : More > 0.0 ? Late() : OnTime()); }), true)
+					}), 19.0f, TAttribute<FSlateColor>::CreateLambda([Get, bByLoad]() { const double N = Get(true), More = N > 0.0 ? (Get(false) - N) / N : 0.0; return FSlateColor(FMath::Abs(More) < 0.005 || bByLoad(More) ? Sub() : More > 0.0 ? Late() : OnTime()); }), true)
 				]
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)[Bar(LOCTEXT("None", "미대응"), true)]
@@ -666,11 +683,25 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 		const FDashSummary* S = Predicted(Owner, false);
 		return N && S ? TOptional<double>(N->LoadTimeS - S->LoadTimeS) : TOptional<double>();
 	};
+	const auto Gain = [Owner]()
+	{
+		const FDashSummary* N = Predicted(Owner, true);
+		const FDashSummary* S = Predicted(Owner, false);
+		return N && S ? GainOf(*N, *S) : FDashGain();
+	};
+	const auto IsCount = [Gain]() { const FDashGain G = Gain(); return G.By == FDashGain::EBy::Cars || G.By == FDashGain::EBy::Ships; };
+	const TAttribute<FSlateColor> Tone = TAttribute<FSlateColor>::CreateLambda([Gain]() { return FSlateColor(Gain().IsWorse() ? Late() : Accent()); });
+	const TAttribute<EVisibility> OnCount = TAttribute<EVisibility>::CreateLambda([IsCount]() { return IsCount() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; });
 	const auto Done = [Owner](bool bNone)
 	{
 		const FDashSummary* S = Predicted(Owner, bNone);
 		const TSharedPtr<STwinDashboard> D = Owner.Pin();
-		return S && D.IsValid() ? Clock(D->GetRun().Order.BaseS + S->LoadTimeS, false) : FString(TEXT("-"));
+		return S && D.IsValid() && IsAllLoaded(*S) ? Clock(D->GetRun().Order.BaseS + S->LoadTimeS, false) : FString(TEXT("-"));
+	};
+	// 어느 배까지 센 숫자인지 붙인 이름. 적용한 대응안이 없으면 붙지 않는다
+	const auto Named = [Owner](TFunction<FString(const FDashOrder&)> Name)
+	{
+		return ReadText([Owner, Name]() { const TSharedPtr<STwinDashboard> D = Owner.Pin(); return D.IsValid() ? Name(D->GetRun().Order) : FString(); });
 	};
 	// 배마다 한 줄. 없는 배의 줄은 접힌다
 	const TSharedRef<SVerticalBox> Ships = SNew(SVerticalBox);
@@ -752,12 +783,33 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 						]
 						+ SVerticalBox::Slot().AutoHeight()
 						[
-							BigTime(Cut, 62.0f, 26.0f, FSlateColor(Accent()), [Cut]() { return FString(Cut().Get(0.0) < -30.0 ? TEXT(" 늘어남") : TEXT(" 단축")); })
+							SNew(SBox).Visibility_Lambda([IsCount]() { return IsCount() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })
+							[
+								BigTime(Cut, 62.0f, 26.0f, Tone, [Gain]() { const FDashGain G = Gain(); return FString(G.By != FDashGain::EBy::Time ? TEXT("") : G.IsWorse() ? TEXT(" 늘어남") : TEXT(" 단축")); })
+							]
+						]
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							// 미선적 차량이나 지연 배 수가 달라졌으면 그것을 크게, 선적 시간은 아래에 작게
+							SNew(SVerticalBox).Visibility(OnCount)
+							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f, 0.0f, 0.0f)
+							[
+								Text(ReadText([Gain]() { return FString(Gain().By == FDashGain::EBy::Cars ? TEXT("미선적 차량") : TEXT("지연 선박")); }), 13.5f, FSlateColor(Ink()))
+							]
+							+ SVerticalBox::Slot().AutoHeight()
+							[
+								BigChange([Gain](bool bNone) { const FDashGain G = Gain(); return Num(bNone ? G.None : G.Plan); },
+									ReadText([Gain]() { return FString(Gain().By == FDashGain::EBy::Cars ? TEXT("대") : TEXT("척")); }), 46.0f, 21.0f, Tone)
+							]
+							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 3.0f)
+							[
+								Text(ReadText([Gain]() { return TimeGainText(Gain()); }), 13.5f, FSlateColor(Sub()))
+							]
 						]
 						+ SVerticalBox::Slot().AutoHeight()
 						[
 							SNew(SHorizontalBox)
-							+ SHorizontalBox::Slot().AutoWidth()[Text(LOCTEXT("LoadDone", "선적 완료 "), 14.0f)]
+							+ SHorizontalBox::Slot().AutoWidth()[Text(Named([](const FDashOrder& O) { return FirstShipName(O) + TEXT("선적 완료 "); }), 14.0f)]
 							+ SHorizontalBox::Slot().AutoWidth()[Text(ReadText([Done]() { return Done(true); }), 14.0f, FSlateColor(Sub()))]
 							+ SHorizontalBox::Slot().AutoWidth()[Text(FText::FromString(TEXT(" → ")), 14.0f)]
 							+ SHorizontalBox::Slot().AutoWidth()[Text(ReadText([Done]() { return Done(false); }), 14.0f, FSlateColor(Ink()), true)]
@@ -765,9 +817,9 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f, 20.0f, 0.0f)[Ships]
 					]
 				]
-				+ SHorizontalBox::Slot().FillWidth(356.0f)[EffectMetric(Owner, LOCTEXT("Rehandles", "재이동 횟수"), TEXT("회"), [](const FDashSummary& S) { return static_cast<double>(S.Relocations); })]
+				+ SHorizontalBox::Slot().FillWidth(356.0f)[EffectMetric(Owner, Named([](const FDashOrder& O) { return FirstShipName(O) + TEXT("재이동 횟수"); }), TEXT("회"), [](const FDashSummary& S) { return static_cast<double>(S.Relocations); })]
 				+ SHorizontalBox::Slot().FillWidth(356.0f)[EffectMetric(Owner, LOCTEXT("OutOfOrder", "선적 순서 위반"), TEXT("대"), [](const FDashSummary& S) { return static_cast<double>(S.OutOfOrder); })]
-				+ SHorizontalBox::Slot().FillWidth(328.0f)[EffectMetric(Owner, LOCTEXT("Distance", "AMR 이동 거리"), TEXT("km"), [](const FDashSummary& S) { return S.AmrDistanceM < 0.0 ? -1.0 : S.AmrDistanceM / 1000.0; }, 0.0f)]
+				+ SHorizontalBox::Slot().FillWidth(328.0f)[EffectMetric(Owner, Named(DistanceName), TEXT("km"), [](const FDashSummary& S) { return S.AmrDistanceM < 0.0 ? -1.0 : S.AmrDistanceM / 1000.0; }, 0.0f)]
 			]
 		];
 }

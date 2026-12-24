@@ -384,6 +384,7 @@ void ATwinFactory::SpawnUnits()
 			const Twin::FSlot& Slot = Slots[static_cast<size_t>(S)];
 			const FString MeshName = UTF8_TO_TCHAR(Scene.MeshName(Slot).c_str());
 			UStaticMeshComponent* Part = Unit->AddPart(UTF8_TO_TCHAR(Slot.Label.c_str()), FindMesh(MeshName));
+			Part->SetCastShadow(false);                    // 지붕 밑이라 햇빛 그림자가 거의 안 보이는데, 움직이는 부품 수천 개를 매 프레임 다시 그린다
 			Views[S].Component = Part;
 			if (Car == INDEX_NONE)
 			{
@@ -1602,6 +1603,52 @@ int64 ATwinFactory::GetNextPlanSeq() const
 		Take(Plan.Row(Flow.Source(S).Id, SourceNext[S]));
 	}
 	return Best;
+}
+
+TArray<TPair<int64, double>> ATwinFactory::GetDelayedPlan() const
+{
+	TArray<TPair<int64, double>> Out;
+	if (!bSimMode || Plan.Size() == 0 || !Flow.IsReady())
+	{
+		return Out;
+	}
+	const auto Take = [this, &Out](int32 Source, int64 Nth, double DelayS)
+	{
+		const Twin::FPlanRow* Row = Plan.Row(Flow.Source(Source).Id, Nth);
+		if (Row)
+		{
+			Out.Emplace(Row->Seq, SourceTime(Source, Nth) + DelayS);
+		}
+		return Row != nullptr;
+	};
+	for (int32 S = 1; S < Flow.NumSources() && SourceDelays.IsValidIndex(S) && SourceNext.IsValidIndex(S); ++S)
+	{
+		const FSourceDelay& Delay = SourceDelays[S];
+		if (Delay.Next < Delay.To)
+		{
+			for (int64 Nth = Delay.Next; Nth < Delay.To; ++Nth)
+			{
+				Take(S, Nth, Delay.DelayS);
+			}
+			continue;                                       // 앞선 지연이 남은 공장은 새 지연을 받지 않는다 (DelaySource)
+		}
+		// 시작 시각을 기다리는 지연은 가장 이른 것 하나만. 그 시각부터 나올 앞 Count 대
+		const FOps* Op = Ops.FindByPredicate([S](const FOps& O) { return O.Kind == 4 && O.Ship == S; });
+		if (Op)
+		{
+			int64 Nth = FMath::Max(SourceNext[S], Delay.To);
+			while (Plan.Row(Flow.Source(S).Id, Nth) && SourceTime(S, Nth) < Op->T)
+			{
+				++Nth;
+			}
+			for (int32 K = 0; K < Op->Count && Take(S, Nth, Op->DelayS); ++K)
+			{
+				++Nth;
+			}
+		}
+	}
+	Out.Sort([](const TPair<int64, double>& A, const TPair<int64, double>& B) { return A.Key < B.Key; });
+	return Out;
 }
 
 void ATwinFactory::PreloadYard()

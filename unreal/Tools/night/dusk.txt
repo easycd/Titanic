@@ -1,0 +1,10 @@
+first_warm|20|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Sky 23|Titanic.Camera yard
+yard_midnight|4|Titanic.Sky 23
+d_1750|6|Titanic.Sky 17.5
+d_1800|6|Titanic.Sky 18.0
+d_1815|6|Titanic.Sky 18.2
+d_1825|6|Titanic.Sky 18.4
+d_0625|6|Titanic.Sky 6.35
+air_night|4|Titanic.Sky 23|Titanic.Camera at 2900 -700 260 3300 0 0
+moon|4|Titanic.Sky 22|Titanic.Camera at 3560 -330 6 3580 -430 95
+moon_1|4|Titanic.Sky 24.5

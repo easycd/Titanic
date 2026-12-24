@@ -1,0 +1,5 @@
+sites|factory+ext_north+ext_road
+base|Titanic.Shadow world 1|Titanic.Cull world 0|ShowFlag.InstancedStaticMeshes 1
+trees0|ShowFlag.InstancedStaticMeshes 0
+wshadow0|Titanic.Shadow world 0
+base2|ShowFlag.InstancedStaticMeshes 1

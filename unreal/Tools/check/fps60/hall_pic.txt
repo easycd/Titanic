@@ -1,0 +1,7 @@
+sites|factory
+n1|Titanic.Shadow hall 1|Titanic.Sky 12
+n0|Titanic.Shadow hall 0
+m1|Titanic.Sky 9
+m0|Titanic.Sky 9|Titanic.Shadow hall 0
+d1|Titanic.Sky 18.2
+d0|Titanic.Sky 18.2|Titanic.Shadow hall 0

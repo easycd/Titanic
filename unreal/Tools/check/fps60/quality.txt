@@ -1,0 +1,17 @@
+start|8|Titanic.Sky 12|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Labels 1|Titanic.Pause
+q_pier_80|4|Titanic.Camera pier|r.ScreenPercentage 80|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2|r.VolumetricCloud.ViewRaySampleMaxCount 64
+q_pier_67|3|r.TSR.History.ScreenPercentage 100|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1|r.VolumetricCloud.ViewRaySampleMaxCount 32|r.ScreenPercentage 67
+q_pier_73|3|r.ScreenPercentage 73
+q_pier_67h|3|r.ScreenPercentage 67|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3
+q_north_80|4|Titanic.Camera at 1250.0 900.0 130.0 1450.0 480.0 0.0|r.ScreenPercentage 80|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2|r.VolumetricCloud.ViewRaySampleMaxCount 64
+q_north_67|3|r.TSR.History.ScreenPercentage 100|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1|r.VolumetricCloud.ViewRaySampleMaxCount 32|r.ScreenPercentage 67
+q_north_73|3|r.ScreenPercentage 73
+q_north_67h|3|r.ScreenPercentage 67|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3
+q_yard_80|4|Titanic.Camera yard|r.ScreenPercentage 80|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2|r.VolumetricCloud.ViewRaySampleMaxCount 64
+q_yard_67|3|r.TSR.History.ScreenPercentage 100|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1|r.VolumetricCloud.ViewRaySampleMaxCount 32|r.ScreenPercentage 67
+q_yard_73|3|r.ScreenPercentage 73
+q_yard_67h|3|r.ScreenPercentage 67|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3
+q_door_80|4|Titanic.Camera door|r.ScreenPercentage 80|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2|r.VolumetricCloud.ViewRaySampleMaxCount 64
+q_door_67|3|r.TSR.History.ScreenPercentage 100|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1|r.VolumetricCloud.ViewRaySampleMaxCount 32|r.ScreenPercentage 67
+q_door_73|3|r.ScreenPercentage 73
+q_door_67h|3|r.ScreenPercentage 67|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3

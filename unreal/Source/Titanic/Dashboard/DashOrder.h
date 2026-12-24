@@ -1,5 +1,5 @@
 // 대응안 비교 요청과 결과 (docs/dashboard/api.md). 서버에 M1 을 보내고 M5 를 조회한다.
-// 서버에 닿지 않으면 그때의 야적장 상태로 가짜 응답을 만든다 (docs/dashboard/backend.md 의 "가짜 응답").
+// 서버에 닿지 않으면 연결 실패로 보인다. bFakeWhenOffline 을 켰으면 그때의 야적장 상태로 가짜 응답을 만든다 (docs/dashboard/backend.md 의 "가짜 응답").
 #pragma once
 
 #include "CoreMinimal.h"
@@ -38,7 +38,6 @@ struct FDashShipEta
 {
 	FString Ship;
 	double PlannedS = 0.0, ExpectedS = 0.0;
-	double DoneS = -1.0;                                   // 그 배의 차를 모두 실은 시각. 칸이 없거나 null 이면 -1
 	bool bOnTime = true;
 };
 
@@ -47,6 +46,9 @@ struct FDashSummary
 {
 	int32 Relocations = 0, OutOfOrder = 0, Blocked = 0, Departures = 0, Moved = 0;
 	int32 NotLoaded = -1;                                  // 미선적 차량: 끝까지 막힌 칸에 갇혀 배에 싣지 못하는 차. 칸이 없거나 null 이면 -1 (0 과 다르다)
+	// LoadTimeS, Relocations, AmrDistanceM 이 먼저 떠나는 배까지다. 서버 응답은 load_time_all_s 가 있으면 그렇고, 없으면(옛 응답) 모든 배다
+	bool bFirstShip = false;
+	int32 FirstNotLoaded = -1;                             // 먼저 떠나는 배의 미선적 차량 (ships[].not_loaded). 모르면 -1
 	double LoadTimeS = 0.0, ExitWaitAvgS = 0.0, ExitWaitMaxS = 0.0, AmrWorkS = 0.0, AmrDistanceM = 0.0;   // 서버가 null 로 준 ExitWait*, AmrDistanceM 은 -1 (값 없음)
 	TArray<FDashShipEta> Ships;
 };
@@ -87,7 +89,7 @@ struct FDashImpact
 	TArray<FString> DelayLeft;                             // 고른 공장 가운데 앞선 출고 지연이 남아 있는 곳
 };
 
-enum class EDashJob : uint8 { Queued, Running, Done, Failed };
+enum class EDashJob : uint8 { Queued, Running, Done, Failed, Cancelled };
 
 struct FDashJob
 {
@@ -118,6 +120,7 @@ struct FDashOrder
 	double SentReal = 0.0, ElapsedS = 0.0;                 // 요청을 보낸 실제 시각, 결과까지 걸린 시간
 
 	bool IsFinished() const { return Status == EDashOrder::Done || Status == EDashOrder::Failed; }
+	FString FirstShip() const;                             // 먼저 떠나는 배. 응답에 배가 없으면 빈 글
 };
 
 class FDashClient : public TSharedFromThis<FDashClient>
@@ -135,14 +138,16 @@ public:
 	static bool CanSend(const ATwinFactory* Factory);
 	static const TCHAR* NoSend() { return TEXT("시뮬레이션 모드에서만 계산 가능"); }
 
-	// 요청을 보낸다. 서버 주소는 UTwinDashboardSettings::ServerUrl
+	// 요청을 보낸다. 서버 주소는 UTwinDashboardSettings::Server()
 	void Submit(const ATwinFactory& Factory, const FDashEventInput& Event);
 	void Tick(double RealTime);                            // 결과 조회와 제한 시간
-	void Retry(int32 Level);                               // 실패한 단계를 다시 계산 (attempts)
-	// 사람이 그만뒀다. 늦게 온 응답은 버린다 (IdempotencyKey 가 달라진다). 서버의 취소 API 가 생기면 여기서만 부른다. 지금 서버는 보낸 계산을 끝까지 한다
-	void Cancel() { Clear(); }
-	void Clear() { Order = FDashOrder(); IdempotencyKey.Reset(); bWaiting = false; }
-	void Restore(const FDashOrder& In) { Order = In; bWaiting = false; }      // 다시 실행: 적용했던 응답을 되돌려 놓는다
+	void Retry(int32 Level);                               // 실패한 단계를 다시 계산 (attempts). 접수되지 않은 요청이면 통째로 다시 보낸다
+	// 사람이 그만뒀다. 서버에 남은 계산을 취소하고, 늦게 온 응답은 버린다 (IdempotencyKey 가 달라진다).
+	// 아직 주문 번호를 받지 못했으면 번호가 오는 때에 취소한다 (Send)
+	void Cancel() { DropOrder(); Clear(); }
+	void Clear() { Order = FDashOrder(); IdempotencyKey.Reset(); bWaiting = false; bKeep = false; }
+	void Keep() { bKeep = true; }                          // 이 주문의 대응안을 적용했다. 이제 서버에서 취소하지 않는다
+	void Restore(const FDashOrder& In) { Order = In; bWaiting = false; bKeep = true; }      // 다시 실행: 적용했던 응답을 되돌려 놓는다
 	const FDashOrder& Get() const { return Order; }
 
 	static constexpr double PollInterval = 1.0, TimeLimit = 30.0;
@@ -156,12 +161,17 @@ private:
 	void Poll();
 	void Parse(const FString& Body);
 	void UseFake();
+	void Offline();                                        // 서버에 닿지 않았다. 설정에 따라 연결 실패나 가짜 응답
+	void Start();                                          // SentBody 를 처음부터 보낸다
 	void Send();
+	void DropOrder() const;                                // 지금 주문을 버린다. 서버에 남은 계산이 있으면 취소를 보낸다
+	static void SendCancel(const FString& OrderId);        // 실패해도 화면은 막지 않고 로그만 남긴다
 
 	FDashOrder Order;
 	FString IdempotencyKey;
 	double NextPoll = 0.0;
 	bool bWaiting = false;                                 // 응답을 기다리는 요청이 있다
+	bool bKeep = false;                                    // 적용한 주문이라 서버에서 취소하지 않는다
 	FString SentBody;                                      // 보낸 요청 본문 (429 뒤에 다시 보낸다)
 	int32 Busy = 0;                                        // 429 를 받은 횟수
 	double NextSend = 0.0;

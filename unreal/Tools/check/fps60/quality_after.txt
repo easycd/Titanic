@@ -1,0 +1,9 @@
+start2|8|Titanic.Sky 12|Titanic.Time 90000|Titanic.TimeScale 1|Titanic.Labels 1|Titanic.Pause
+n_pier_80|4|Titanic.Camera pier|r.ScreenPercentage 80|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2|r.VolumetricCloud.ViewRaySampleMaxCount 64
+n_pier_67|3|r.TSR.History.ScreenPercentage 100|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1|r.VolumetricCloud.ViewRaySampleMaxCount 32|r.ScreenPercentage 67
+n_north_80|4|Titanic.Camera at 1250.0 900.0 130.0 1450.0 480.0 0.0|r.ScreenPercentage 80|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2|r.VolumetricCloud.ViewRaySampleMaxCount 64
+n_north_67|3|r.TSR.History.ScreenPercentage 100|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1|r.VolumetricCloud.ViewRaySampleMaxCount 32|r.ScreenPercentage 67
+n_yard_80|4|Titanic.Camera yard|r.ScreenPercentage 80|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2|r.VolumetricCloud.ViewRaySampleMaxCount 64
+n_yard_67|3|r.TSR.History.ScreenPercentage 100|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1|r.VolumetricCloud.ViewRaySampleMaxCount 32|r.ScreenPercentage 67
+n_door_80|4|Titanic.Camera door|r.ScreenPercentage 80|r.TSR.History.ScreenPercentage 200|r.TSR.History.UpdateQuality 3|r.TSR.RejectionAntiAliasingQuality 2|r.VolumetricCloud.ViewRaySampleMaxCount 64
+n_door_67|3|r.TSR.History.ScreenPercentage 100|r.TSR.History.UpdateQuality 2|r.TSR.RejectionAntiAliasingQuality 1|r.VolumetricCloud.ViewRaySampleMaxCount 32|r.ScreenPercentage 67

@@ -20,6 +20,9 @@ public:
 	// Only:    비어 있지 않으면 이름에 이 글자가 들어간 GLB 만 임포트한다 (쉼표로 여러 개). 나머지 메시는 그대로 둔다
 	bool Run(bool bMeshes, bool bLevel, const FString& Only = FString());
 
+	// 별, 달, 새 등, 바닥 빛 지도와 그 재질 (SourceArt/Night). 다른 에셋은 건드리지 않는다 (TwinNight.cpp)
+	bool BuildNight();
+
 private:
 	bool ImportMeshes(const FString& Only);
 	bool BuildLevel();
@@ -31,6 +34,7 @@ private:
 	void DigitalMaterials();
 	UMaterialInterface* Material(const FTwinGlbMaterial& Source);
 	UStaticMesh* ImportMesh(const FString& MeshName, const FTwinGlb& Glb, const Twin::FPartDef* Part);
+	UStaticMesh* ImportLook(const FString& MeshName, const FTwinGlb& Glb, UMaterialInterface* Look);
 	void PlaceStatics(UWorld* World);
 	void PlaceTrees(UWorld* World);
 	void PlaceEnvironment(UWorld* World);

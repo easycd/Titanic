@@ -214,6 +214,17 @@ FString FDashClient::RequestJson(const ATwinFactory& Factory, const FDashEventIn
 	}
 	W->WriteValue(TEXT("next_seq"), NextSeq >= 0 ? NextSeq : MaxSeq + 1);
 
+	// 앞서 적용한 출고 지연으로 아직 나오지 않은 차. 뒤의 차가 먼저 나와 next_seq 앞에 남기도 한다
+	W->WriteArrayStart(TEXT("delayed"));
+	for (const TPair<int64, double>& Car : Factory.GetDelayedPlan())
+	{
+		W->WriteObjectStart();
+		W->WriteValue(TEXT("seq"), Car.Key);
+		W->WriteValue(TEXT("off_s"), FMath::FloorToInt64(Car.Value));
+		W->WriteObjectEnd();
+	}
+	W->WriteArrayEnd();
+
 	// 빈칸이 아닌 칸. 차가 오는 중인 칸은 reserved
 	W->WriteArrayStart(TEXT("slots"));
 	TSet<int32> Taken;
@@ -793,6 +804,7 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 		// 전용 조가 옮기면 선적 조의 시간을 쓰지 않는다
 		// 주차 조를 줄여 선적 조를 늘리면 늘어난 시간의 대부분을 되찾는다 (고장 58분 지연이 정시로, 지연 31분 지연이 정시로 줄었다)
 		const double Relief = Event.Kind != EDashEvent::ZoneClosed && !Job.Robots.IsEmpty() ? 0.2 : 1.0;
+		S.bFirstShip = true;
 		S.LoadTimeS = FMath::RoundToDouble(BaseLoad + Extra * Relief * (1.0 - Cover) - Bonus + (Job.Robots.IsEmpty() ? S.Moved * OrderMoveS / Pairs * 0.15 : 0.0));
 		// 재이동과 순서 위반은 지금부터 늘어날 수 (실제값도 적용한 때부터 잰다)
 		S.Relocations = FMath::Max(0, FMath::RoundToInt32(Affected * (1.0 - Cover) * 0.8) - (L == 3 ? (Pick[3].Num() - Pick[2].Num()) / 2 : 0));
@@ -850,13 +862,68 @@ void FDashClient::FakeOrder(const ATwinFactory& Factory, const FDashEventInput& 
 	Out.Status = EDashOrder::Done;
 }
 
+FString FDashOrder::FirstShip() const
+{
+	for (const FDashJob& Job : Jobs)
+	{
+		const FDashShipEta* First = nullptr;
+		for (const FDashShipEta& E : Job.Summary.Ships)
+		{
+			First = E.PlannedS > BaseS && (!First || E.PlannedS < First->PlannedS) ? &E : First;
+		}
+		if (First)
+		{
+			return First->Ship;
+		}
+	}
+	return FString();
+}
+
 bool FDashClient::CanSend(const ATwinFactory* Factory)
 {
 	return Factory && Factory->IsSimulation();
 }
 
+void FDashClient::DropOrder() const
+{
+	// 가짜 응답은 서버에 없고, 적용한 주문은 실제값을 보낼 때까지 쓴다
+	const bool bLeft = Algo::AnyOf(Order.Jobs, [](const FDashJob& J) { return J.Status != EDashJob::Done && J.Status != EDashJob::Cancelled; });
+	if (!Order.bFake && !bKeep && !Order.OrderId.IsEmpty() && bLeft)
+	{
+		SendCancel(Order.OrderId);
+	}
+}
+
+void FDashClient::SendCancel(const FString& OrderId)
+{
+	const FString Base = UTwinDashboardSettings::Server();
+	if (Base.IsEmpty() || OrderId.IsEmpty())
+	{
+		return;
+	}
+	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(OrderEndpoint(Base, FString::Printf(TEXT("api/orders/%s/cancel"), *OrderId)));
+	Request->SetVerb(TEXT("POST"));
+	Request->SetTimeout(ReplyLimit);
+	Request->OnProcessRequestComplete().BindLambda([OrderId](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
+	{
+		const int32 Code = bOk && Response.IsValid() ? Response->GetResponseCode() : 0;
+		if (Code == 200)
+		{
+			UE_LOG(LogTitanic, Display, TEXT("서버의 계산을 취소했습니다: %s"), *OrderId);
+		}
+		else
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("서버의 계산을 취소하지 못했습니다 (응답 %d): %s"), Code, *OrderId);
+		}
+	});
+	Request->ProcessRequest();
+}
+
 void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Event)
 {
+	DropOrder();                                           // `수정` 뒤에 다시 요청했다. 앞 주문은 더 보지 않는다
+	bKeep = false;
 	if (!CanSend(&Factory))
 	{
 		Order = FDashOrder();
@@ -879,22 +946,26 @@ void FDashClient::Submit(const ATwinFactory& Factory, const FDashEventInput& Eve
 	}
 	FactoryRef = &Factory;
 	IdempotencyKey = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphensLower);
-	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
-	if (Base.IsEmpty())
-	{
-		UseFake();
-		return;
-	}
 	SentBody = RequestJson(Factory, Event);
+	bWaiting = false;                                      // 앞선 요청의 응답은 버린다 (키가 다르다)
+	Start();
+}
+
+void FDashClient::Start()
+{
 	Busy = 0;
 	NextSend = 0.0;
-	bWaiting = false;                                      // 앞선 요청의 응답은 버린다 (키가 다르다)
+	if (UTwinDashboardSettings::Server().IsEmpty())
+	{
+		Offline();
+		return;
+	}
 	Send();
 }
 
 void FDashClient::Send()
 {
-	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const FString Base = UTwinDashboardSettings::Server();
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(OrderEndpoint(Base, TEXT("api/orders")));
 	Request->SetVerb(TEXT("POST"));
@@ -906,17 +977,25 @@ void FDashClient::Send()
 	Request->OnProcessRequestComplete().BindLambda([Weak, Key = IdempotencyKey](FHttpRequestPtr, FHttpResponsePtr Response, bool bOk)
 	{
 		const TSharedPtr<FDashClient> Self = Weak.Pin();
+		const int32 Code = Response.IsValid() ? Response->GetResponseCode() : 0;
 		if (!Self.IsValid() || Self->IdempotencyKey != Key || Self->Order.Status != EDashOrder::Sending)
 		{
+			// 주문 번호가 오기 전에 그만뒀다. 이제 온 번호로 취소한다
+			TSharedPtr<FJsonObject> Late;
+			FString OrderId;
+			if (Self.IsValid() && bOk && (Code == 200 || Code == 202)
+				&& FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response->GetContentAsString()), Late) && Late.IsValid()
+				&& Late->TryGetStringField(TEXT("order_id"), OrderId) && OrderId != Self->Order.OrderId)
+			{
+				SendCancel(OrderId);
+			}
 			return;
 		}
 		Self->bWaiting = false;
-		const int32 Code = Response.IsValid() ? Response->GetResponseCode() : 0;
 		if (!bOk || Code == 0)
 		{
-			// 서버에 연결되지 않았다(응답 없음). 이때만 가짜 응답을 쓴다
-			UE_LOG(LogTitanic, Display, TEXT("서버에 닿지 않아 가짜 응답을 씁니다"));
-			Self->UseFake();
+			// 서버에 연결되지 않았다(응답 없음). 가짜 응답은 이때만 쓸 수 있다
+			Self->Offline();
 			return;
 		}
 		if (Code == 429 && Self->Busy + 1 < BusyTries)
@@ -953,6 +1032,25 @@ void FDashClient::Send()
 	});
 	bWaiting = true;
 	Request->ProcessRequest();
+}
+
+void FDashClient::Offline()
+{
+	if (GetDefault<UTwinDashboardSettings>()->bFakeWhenOffline)
+	{
+		UE_LOG(LogTitanic, Display, TEXT("서버에 닿지 않아 가짜 응답을 씁니다"));
+		UseFake();
+		return;
+	}
+	// 카드마다 실패와 `다시 계산` 을 보인다
+	for (FDashJob& Job : Order.Jobs)
+	{
+		Job.Status = EDashJob::Failed;
+		Job.Failure = TEXT("서버 연결 안 됨");
+	}
+	Order.Status = EDashOrder::Failed;
+	Order.Error = TEXT("서버에 연결할 수 없습니다");
+	UE_LOG(LogTitanic, Warning, TEXT("서버에 연결할 수 없습니다: %s"), *UTwinDashboardSettings::Server());
 }
 
 void FDashClient::UseFake()
@@ -1008,7 +1106,7 @@ void FDashClient::Tick(double RealTime)
 
 void FDashClient::Poll()
 {
-	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const FString Base = UTwinDashboardSettings::Server();
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(OrderEndpoint(Base, TEXT("api/orders/") + Order.OrderId));
 	Request->SetVerb(TEXT("GET"));
@@ -1066,7 +1164,8 @@ void FDashClient::Parse(const FString& Body)
 			J->TryGetStringField(TEXT("job_id"), Job.JobId);
 			FString Status;
 			J->TryGetStringField(TEXT("status"), Status);
-			Job.Status = Status == TEXT("DONE") ? EDashJob::Done : Status == TEXT("FAILED") ? EDashJob::Failed : Status == TEXT("RUNNING") ? EDashJob::Running : EDashJob::Queued;
+			Job.Status = Status == TEXT("DONE") ? EDashJob::Done : Status == TEXT("FAILED") ? EDashJob::Failed : Status == TEXT("RUNNING") ? EDashJob::Running
+				: Status == TEXT("CANCELLED") ? EDashJob::Cancelled : EDashJob::Queued;
 			J->TryGetStringField(TEXT("failure_reason"), Job.Failure);
 			const TSharedPtr<FJsonObject>* Summary = nullptr;
 			if (J->TryGetObjectField(TEXT("summary"), Summary))
@@ -1079,6 +1178,7 @@ void FDashClient::Parse(const FString& Body)
 				Out.Blocked = static_cast<int32>(Number(S, TEXT("blocked")));
 				Out.NotLoaded = FMath::RoundToInt32(Maybe(S, TEXT("not_loaded")));
 				Out.LoadTimeS = Number(S, TEXT("load_time_s"));
+				Out.bFirstShip = Maybe(S, TEXT("load_time_all_s")) >= 0.0;
 				Out.ExitWaitAvgS = Maybe(S, TEXT("exit_wait_avg_s"));
 				Out.ExitWaitMaxS = Maybe(S, TEXT("exit_wait_max_s"));
 				Out.Departures = static_cast<int32>(Number(S, TEXT("departures")));
@@ -1086,6 +1186,8 @@ void FDashClient::Parse(const FString& Body)
 				Out.AmrWorkS = Number(S, TEXT("amr_work_s"));
 				Out.AmrDistanceM = Maybe(S, TEXT("amr_distance_m"));
 				Out.Ships.Reset();
+				Out.FirstNotLoaded = -1;
+				double FirstPlanned = 0.0;
 				const TArray<TSharedPtr<FJsonValue>>* Ships = nullptr;
 				if (S->TryGetArrayField(TEXT("ships"), Ships))
 				{
@@ -1096,8 +1198,12 @@ void FDashClient::Parse(const FString& Body)
 						Ship->TryGetStringField(TEXT("ship"), Eta.Ship);
 						Eta.PlannedS = Number(Ship, TEXT("planned_s"));
 						Eta.ExpectedS = Number(Ship, TEXT("expected_s"));
-						Eta.DoneS = Maybe(Ship, TEXT("done_s"));
 						Ship->TryGetBoolField(TEXT("on_time"), Eta.bOnTime);
+						if (Out.bFirstShip && Eta.PlannedS > Order.BaseS && (FirstPlanned <= 0.0 || Eta.PlannedS < FirstPlanned))
+						{
+							FirstPlanned = Eta.PlannedS;
+							Out.FirstNotLoaded = FMath::RoundToInt32(Maybe(Ship, TEXT("not_loaded")));
+						}
 					}
 				}
 			}
@@ -1161,9 +1267,16 @@ void FDashClient::Parse(const FString& Body)
 	bool bAllEnded = true;
 	for (const FDashJob& Job : Order.Jobs)
 	{
-		bAllEnded &= Job.Status == EDashJob::Done || Job.Status == EDashJob::Failed;
+		bAllEnded &= Job.Status == EDashJob::Done || Job.Status == EDashJob::Failed || Job.Status == EDashJob::Cancelled;
 	}
-	if (Status == TEXT("DONE") || (bAllEnded && Order.Recommended != INDEX_NONE))
+	if (Status == TEXT("CANCELLED"))
+	{
+		// 취소된 요청은 더 바뀌지 않는다. 다시 묻지 않는다
+		Order.Status = EDashOrder::Done;
+		Order.Error = TEXT("취소된 요청입니다. 새로 요청해 주세요.");
+		Order.ElapsedS = FPlatformTime::Seconds() - Order.SentReal;
+	}
+	else if (Status == TEXT("DONE") || (bAllEnded && Order.Recommended != INDEX_NONE))
 	{
 		Order.Status = EDashOrder::Done;
 		Order.ElapsedS = FPlatformTime::Seconds() - Order.SentReal;
@@ -1193,13 +1306,27 @@ void FDashClient::Retry(int32 Level)
 		}
 		return;
 	}
+	if (Order.OrderId.IsEmpty())
+	{
+		// 서버에 닿지 않아 접수되지 않았다. 같은 본문과 키로 다시 보낸다 (응답만 잃었으면 서버는 앞의 주문을 돌려준다)
+		for (FDashJob& Each : Order.Jobs)
+		{
+			Each.Status = EDashJob::Queued;
+			Each.Failure.Reset();
+		}
+		Order.Error.Reset();
+		Order.Status = EDashOrder::Sending;
+		Order.SentReal = FPlatformTime::Seconds();
+		Start();
+		return;
+	}
 	FDashJob& Job = Order.Jobs[Level];
 	Job.Status = EDashJob::Queued;
 	Job.Failure.Reset();
 	Order.Error.Reset();
 	Order.Status = EDashOrder::Running;
 	Order.SentReal = FPlatformTime::Seconds();
-	const FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	const FString Base = UTwinDashboardSettings::Server();
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
 	Request->SetURL(OrderEndpoint(Base, FString::Printf(TEXT("api/orders/%s/jobs/%s/attempts"), *Order.OrderId, *Job.JobId)));
 	Request->SetVerb(TEXT("POST"));

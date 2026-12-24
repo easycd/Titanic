@@ -85,9 +85,11 @@ def test_recommend(client, m3):
     assert r.json()["level"] in LEVELS and r.json()["reason"]
 
 
-def _result(level, moved, load_time_s, late=None, not_loaded=None):
+def _result(level, moved, load_time_s, late=None, not_loaded=None, load_all=None):
     summary = dict(relocations=0, out_of_order=0, blocked=0, load_time_s=load_time_s, exit_wait_avg_s=3, exit_wait_max_s=65,
                    departures=0, moved=moved)
+    if load_all is not None:
+        summary["load_time_all_s"] = load_all
     if not_loaded is not None:
         summary["not_loaded"] = not_loaded
     if late is not None:
@@ -131,6 +133,17 @@ def test_recommend_reason(client, results, want, has, lacks):
     assert body["level"] == want
     assert all(s in body["reason"] for s in has), body["reason"]
     assert not any(s in body["reason"] for s in lacks), body["reason"]
+
+
+def test_recommend_reason_uses_measured_ship(client):
+    """고르기는 두 배(load_time_all_s)로 하되, 문장의 선적 시간은 잰 배(load_time_s)로 쓴다.
+    대시보드 카드의 단축 시간(무대응 load_time_s - 단계 load_time_s)과 숫자가 맞아야 한다 (2026-12-24)"""
+    results = [_result("NONE", 0, 100000, late=1, load_all=240000), _result("SMALL", 0, 92800, late=1, load_all=239000),
+               _result("MEDIUM", 0, 92800, late=1, load_all=239500)]
+    body = client.post("/recommend", json=dict(events=[], results=results)).json()
+    assert body["level"] == "SMALL"                     # 두 배 기준으로 고른다
+    assert "2.0시간 일찍" in body["reason"], body["reason"]   # 잰 배: 100000 - 92800 = 2시간
+    assert "조금" not in body["reason"], body["reason"]       # 두 배 기준이면 1000초라 "조금"
 
 
 B1_HALF = [dict(type="ZONE_CLOSED", target="B1", amount=0.5, start_s=57600, duration_s=43200)]

@@ -1,0 +1,8 @@
+sites|factory+yard
+base|Titanic.Shadow hall 1|Titanic.Shadow yard 1|Titanic.Shadow parked 1|Titanic.Shadow world 1|Titanic.Shadow parked auto
+hall0|Titanic.Shadow hall 0
+yard0|Titanic.Shadow yard 0
+parked0|Titanic.Shadow parked 0
+world0|Titanic.Shadow world 0
+pstatic|Titanic.Shadow parked static
+base2|Titanic.Shadow parked auto

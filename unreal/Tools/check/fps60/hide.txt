@@ -1,0 +1,6 @@
+sites|ext_north+ext_road+ext_main_air+ext_yard_edge
+base|Titanic.Hide tree 0|Titanic.Hide parked 0|Titanic.Hide surroundings 0
+tree0|Titanic.Hide tree 1
+parked0|Titanic.Hide parked 1
+surr0|Titanic.Hide surroundings 1
+base2|Titanic.Hide tree 0

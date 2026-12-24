@@ -5,6 +5,10 @@
 
 int32 UTitanicBuildCommandlet::Main(const FString& Params)
 {
+	if (FParse::Param(*Params, TEXT("night")))
+	{
+		return FTwinBuilder().BuildNight() ? 0 : 1;
+	}
 	const bool bMeshes = FParse::Param(*Params, TEXT("meshes"));
 	const bool bLevel = FParse::Param(*Params, TEXT("level"));
 	const bool bAll = !bMeshes && !bLevel;
