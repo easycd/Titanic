@@ -273,6 +273,10 @@ class _Plan:
                     if s.get("state") != "empty" and s["slot"] in yard.slot}
         self.reserved = {s["slot"] for s in y.get("slots", []) if s.get("state") == "reserved"}
         self.pending: set[str] = set()          # 아직 비울 차가 선 칸
+        # 받을 칸으로 쓰지 않을 칸: 기준 시각에 찬 칸과 이미 한 번 받을 칸으로 쓴 칸. Unreal 코어는 목록을 받을 때
+        # 받을 칸이 그때 비어 있고 다른 줄이 잡지 않았는지만 보고, 아니면 그 줄을 건너뛴다(FYardFlow::QueueRelocations).
+        # 목록 안에서 비운 칸에 다른 차를 넣으면 그 줄이 건너뛰어지고, 그 칸에 들어온 차를 다시 옮기는 줄도 생겼다
+        self.no_reuse: set[str] = set(self.occ)
         self.moves: list[dict] = []
         self.by_lot: dict[str, list[str]] = {}
         for sl in yard.order:
@@ -290,11 +294,15 @@ class _Plan:
 
     def fillable(self, slot: str) -> bool:
         y = self.yard
-        if slot in self.occ or slot in self.closed:
+        if slot in self.occ or slot in self.closed or slot in self.no_reuse:
             return False
         if any(p in self.pending for p in y.stacks[y.slot[slot]["stack"]]):
             return False                        # 비울 차가 남은 줄에 넣으면 다시 막는다
         return all(d in self.occ for d in y.deeper(slot))
+
+    def _open(self, slot: str) -> bool:
+        """받을 칸 목록에 넣을 수 있는 다음 칸인가"""
+        return slot not in self.closed and slot not in self.no_reuse
 
     def _frontier(self, stack) -> str | None:
         """줄에서 다음에 세울 칸: 안쪽부터 처음 빈 칸. 그보다 안쪽은 모두 찼다(fillable 의 마지막 조건)."""
@@ -310,7 +318,7 @@ class _Plan:
                 if st not in self._front:
                     self._front[st] = self._frontier(st)
                 f = self._front[st]
-                if f is not None and f not in self.closed:
+                if f is not None and self._open(f):
                     out.append((pos[f], f))
             out.sort()
             self._cands[key] = out
@@ -337,9 +345,9 @@ class _Plan:
             if name != lot:
                 continue
             c = self._cands[key]
-            if old is not None and old not in self.closed:
+            if old is not None and self._open(old):
                 del c[bisect.bisect_left(c, (pos[old], old))]
-            if new is not None and new not in self.closed:
+            if new is not None and self._open(new):
                 bisect.insort(c, (pos[new], new))
 
     def relocate(self, slot: str, to: str) -> str:
@@ -347,6 +355,7 @@ class _Plan:
         vin = self.occ[slot]
         self._put(slot, None)
         self._put(to, vin)
+        self.no_reuse.add(to)                   # 찬 뒤에 넣는다: 목록에서 빼는 때와 넣는 때 _open 이 같은 답을 내야 한다
         return vin
 
     def region_rank(self, vin: str | None) -> int:
@@ -543,7 +552,7 @@ def propose_scored(req: dict, yard) -> tuple[list[dict], list[dict], tuple | Non
         return state, state.moves, assignments
 
     tries = [targets[:n] for n in sorted({len(targets), len(targets) // 2, 0}, reverse=True)]
-    if level == "LARGE":                        # 앞을 막을 차를 더 옮겨 본다
+    if level == "LARGE" and targets:            # 앞을 막을 차를 더 옮겨 본다 (MEDIUM 에 더해서. 갇힐 차가 없으면 옮기지 않는다)
         state, _, _ = build(targets)
         lots = {yard.slot[sl]["lot"] for sl in closed}
         blockers = [sl for sl, _ in simple_model.relocations_in(yard, state.occ, state.region_rank)
