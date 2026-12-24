@@ -101,6 +101,7 @@ PALETTE = {
     "t_gloss": ("ffffff", 0.4, 0.32),
     "t_lit": ("ffffff", 0.0, 0.85, 1.0, 0.45),      # 스스로 조금 빛나는 면 (배 안, 바닥 표시)
     "t_metal": ("ffffff", 0.7, 0.45),
+    "ship_hull": ("ffffff", 0.0, 0.42),             # 배의 외판. UV 는 배 기준 m
     "road_0": ("37383a", 0.0, 0.88),
     "road_1": ("37383a", 0.0, 0.88),
     "road_2": ("37383a", 0.0, 0.88),
@@ -123,7 +124,7 @@ PALETTE = {
 DETAIL = {
     "g_soft": 1, "g_canopy": 2, "g_asphalt": 3, "g_hard": 4, "b_flat": 4, "g_water": 5, "b_wall": 6, "b_panel": 7,
     "b_roof": 8, "g_rock": 9, "g_reed": 10, "b_glass": 11, "g_bare": 12, "g_farm": 13, "g_park": 14, "t_leaf": 15,
-    "b_iso": 18, "g_plant": 19, "g_slab": 20, "b_solar": 21, "b_rib": 22,
+    "b_iso": 18, "g_plant": 19, "g_slab": 20, "b_solar": 21, "b_rib": 22, "ship_hull": 23,
 }
 DETAIL.update({f"road_{n}": 32 + n for n in range(0, 9)})
 DETAIL.update({f"road_o{n}": 48 + n for n in range(1, 5)})

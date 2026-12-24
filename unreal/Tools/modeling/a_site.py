@@ -1718,7 +1718,9 @@ def build_yard(a, G, R, data):
             obox(port, c[0], c[1], yaw, 0.55, 0.55, top, top + 0.6, "t_matte", T("2b2f33"), hull=True)
     for s in yard["ships"]:
         left = np.array([-math.sin(math.radians(s["yaw"])), math.cos(math.radians(s["yaw"]))])
-        siteship.build(port, s, Z_WATER, top, Y.SHIP["gap"], -1 if float(left @ out) > 0 else 1)
+        shell = K.Buf()                                             # 배의 겉은 따로 둔다. 이름이 __port 로 끝나야 디지털 보기에 남는다
+        siteship.build(port, shell, s, Z_WATER, top, Y.SHIP["gap"], -1 if float(left @ out) > 0 else 1)
+        shell.into(a.part(s["id"].lower() + "__port"))
     port.into(a.part("port"))
 
     rows = list(Y.slots(yard))

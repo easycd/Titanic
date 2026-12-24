@@ -730,6 +730,22 @@ UStaticMesh* FTwinBuilder::ImportMesh(const FString& MeshName, const FTwinGlb& G
 			Model.ScreenSize.Default = Screen[Lod];
 		}
 	}
+	else if (MeshName.EndsWith(TEXT("__port")) && !MeshName.EndsWith(TEXT("surroundings__port")))
+	{
+		// 배의 겉모양. 멀리서는 난간과 줄이 화소보다 가늘어 엔진이 줄인 단계로 그린다.
+		static const float Percent[] = {1.0f, 0.45f, 0.15f};
+		static const float Screen[] = {1.0f, 0.35f, 0.12f};
+		const FMeshBuildSettings Base = Settings;
+		Mesh->SetNumSourceModels(UE_ARRAY_COUNT(Percent));
+		Mesh->SetAutoComputeLODScreenSize(false);
+		for (int32 Lod = 0; Lod < UE_ARRAY_COUNT(Percent); ++Lod)
+		{
+			FStaticMeshSourceModel& Model = Mesh->GetSourceModel(Lod);
+			Model.BuildSettings = Base;
+			Model.ReductionSettings.PercentTriangles = Percent[Lod];
+			Model.ScreenSize.Default = Screen[Lod];
+		}
+	}
 	Mesh->CreateMeshDescription(0, MoveTemp(Desc));
 	Mesh->CommitMeshDescription(0, UStaticMesh::FCommitMeshDescriptionParams());
 	Mesh->SetStaticMaterials(StaticMaterials);

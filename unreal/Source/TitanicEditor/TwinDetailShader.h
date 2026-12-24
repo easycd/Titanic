@@ -8,7 +8,7 @@
 #include "CoreMinimal.h"
 
 // 그래프를 다시 만들어야 하는지 판단하는 표시. 셰이더를 고치면 숫자를 올린다.
-static const TCHAR* TwinDetailVersion = TEXT("// TwinDetail 10");
+static const TCHAR* TwinDetailVersion = TEXT("// TwinDetail 11");
 
 // 컴파일러의 문자열 길이 제한 때문에 여러 토막으로 나눠 잇는다.
 static const TCHAR* TwinDetailCode =
@@ -310,6 +310,27 @@ else if (K == 22)                                         // 골강판 지붕 (U
 	Col *= (0.93 + 0.11 * Sheet) * (0.84 + 0.22 * Run) * (0.84 + 0.30 * Big) * (1.0 - 0.25 * Lap);
 	Col = lerp(Col, Col * float3(0.78, 0.60, 0.46), saturate(Run * 2.4 - 1.75) * saturate(Big * 3.0 - 1.2) * 0.7);      // 녹물 자국
 	OutRough = saturate(Rough + 0.12 * (Run - 0.5));
+}
+)HLSL")
+TEXT(R"HLSL(else if (K == 23)                                         // 배의 외판 (UV 는 배 기준 m, v 가 수면에서 잰 높이). 강판 한 장 11 x 2.5 m
+{
+	float2 Cell = float2(11.0, 2.5);
+	float2 w = max(abs(dUx), abs(dUy));
+	float Row = floor(UV.y / Cell.y);
+	float2 g = float2(UV.x / Cell.x + 0.5 * frac(Row * 0.5) * 2.0, UV.y / Cell.y);
+	float2 q = (0.5 - abs(frac(g) - 0.5)) * Cell;                 // 이음매까지의 거리
+	float2 J = (1.0 - smoothstep(0.02, 0.02 + w, q)) * saturate(1.5 - w * 5.0);
+	float r = D.Hash(float3(floor(g), 23.0));
+	float2 Dent = D.Noise(float3(UV * 0.45, 5.0)).xy * saturate(1.5 - Px * 3.0);      // 강판이 조금씩 우는 모양
+	OutNormal = normalize(Nn + Tu * Dent.x * 0.018 + float3(0, 0, 1) * Dent.y * 0.018);
+	float Big = D.Fbm3(float3(UV * 0.05, 1.0)).w;
+	float Run = D.Noise(float3(UV.x * 1.6, UV.y * 0.10, 2.0)).w, Thin = D.Noise(float3(UV.x * 5.0, UV.y * 0.16, 6.0)).w;
+	Col *= (0.97 + 0.05 * r) * (0.88 + 0.22 * Big) * (0.94 + 0.10 * Run) * (1.0 - 0.22 * max(J.x, J.y));
+	float Rust = saturate(Run * 2.6 - 1.75) * saturate(Thin * 2.4 - 0.9) * saturate(1.5 - Px * 1.5);
+	float Wet = saturate((3.2 - UV.y) / 2.8) * saturate(D.Fbm3(float3(UV.x * 0.5, UV.y * 0.3, 8.0)).w * 3.0 - 1.1);      // 수면 가까이 낀 때
+	Col = lerp(Col, float3(0.147, 0.042, 0.012), 0.45 * Rust);
+	Col = lerp(Col, float3(0.050, 0.042, 0.023), 0.55 * Wet);
+	OutRough = saturate(Rough + 0.10 * (Big - 0.5) + 0.25 * Rust + 0.20 * Wet);
 }
 )HLSL")
 TEXT(R"HLSL(else if (K == 16 || K == 17 || K >= 32)                    // 도로와 보도. 색을 텍스처(Atlas)에서 읽는다. UV 는 (폭 0~1, 길이 m)
