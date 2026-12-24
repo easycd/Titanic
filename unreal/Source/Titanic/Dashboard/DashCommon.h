@@ -148,6 +148,12 @@ struct FDashGain
 	bool IsWorse() const { return By == EBy::Time ? Cut < 0.0 : Plan > None; }
 };
 
+// 예측에서 다 싣고 끝났나. 미선적 차량이 남으면 LoadTimeS 는 실은 차까지라 선적 완료 시각이 아니다 (응답의 done_s 도 null)
+inline bool IsAllLoaded(const FDashSummary& S)
+{
+	return (S.FirstNotLoaded >= 0 ? S.FirstNotLoaded : S.NotLoaded) <= 0;
+}
+
 // 두 요약에 다 있는 배 가운데 지연인 배 수
 inline int32 LateShips(const FDashSummary& S, const FDashSummary& Other)
 {

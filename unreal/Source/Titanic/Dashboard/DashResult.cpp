@@ -167,13 +167,13 @@ TArray<FRow> Rows(const FDashRun& Run)
 		const FDashGain G = RunGain(Run);
 		R.Tone[5] = G.By != FDashGain::EBy::Cars ? 0 : G.IsWorse() ? 2 : 1;
 	}
-	// 걸린 시간과 끝난 시각. 예측값이 모든 배를 센 옛 응답이면 잰 배만인 실제값과 견주지 않는다
+	// 걸린 시간과 끝난 시각. 미선적 차량이 남는 예측은 끝난 시각이 없다. 예측값이 모든 배를 센 옛 응답이면 잰 배만인 실제값과 견주지 않는다
 	const bool bSame = P.bFirstShip || P.Ships.Num() <= 1;
 	{
 		const bool bDone = Measured(Run);
-		const auto Load = [](double From, double Seconds) { return Span(Seconds) + TEXT(" · ") + Clock(From + Seconds, false); };
-		Add(FirstShipName(O) + TEXT("선적 시간"), Load(O.BaseS, N.LoadTimeS), Load(O.BaseS, P.LoadTimeS), bDone ? Load(Run.LoadStart, A.LoadTimeS) : FString(TEXT("-")),
-			bDone && bSame ? Signed(A.LoadTimeS - P.LoadTimeS) : FString(TEXT("-")),
+		const auto Load = [](double From, const FDashSummary& S) { return Span(S.LoadTimeS) + (IsAllLoaded(S) ? TEXT(" · ") + Clock(From + S.LoadTimeS, false) : FString()); };
+		Add(FirstShipName(O) + TEXT("선적 시간"), Load(O.BaseS, N), Load(O.BaseS, P), bDone ? Span(A.LoadTimeS) + TEXT(" · ") + Clock(Run.LoadStart + A.LoadTimeS, false) : FString(TEXT("-")),
+			bDone && bSame && IsAllLoaded(P) ? Signed(A.LoadTimeS - P.LoadTimeS) : FString(TEXT("-")),
 			TimeGainText(RunGain(Run)));
 	}
 	const FDashSummary& Names = P.Ships.IsEmpty() ? N : P;

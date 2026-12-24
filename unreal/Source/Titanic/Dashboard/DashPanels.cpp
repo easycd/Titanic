@@ -696,7 +696,7 @@ TSharedRef<SWidget> Effect(const FOwner& Owner)
 	{
 		const FDashSummary* S = Predicted(Owner, bNone);
 		const TSharedPtr<STwinDashboard> D = Owner.Pin();
-		return S && D.IsValid() ? Clock(D->GetRun().Order.BaseS + S->LoadTimeS, false) : FString(TEXT("-"));
+		return S && D.IsValid() && IsAllLoaded(*S) ? Clock(D->GetRun().Order.BaseS + S->LoadTimeS, false) : FString(TEXT("-"));
 	};
 	// 어느 배까지 센 숫자인지 붙인 이름. 적용한 대응안이 없으면 붙지 않는다
 	const auto Named = [Owner](TFunction<FString(const FDashOrder&)> Name)
