@@ -31,10 +31,8 @@ OUT = os.path.join(ROOT, "SourceArt", "Imported")
 # 차마다: 원본 파일, 앞이 -Z 인지, 도장 재질 이름, 재질 이름을 직접 정해 줄 것, 줄인 뒤의 삼각형 수
 CARS = {
     "ioniq5": dict(file="ioniq_5.glb", paint=["M_Gravity_Gold_Matte"], atlas=["M_Ioniq"], target=0),
-    "gv80": dict(file="gv80.glb", paint=["body"], target=150000),
     "tucson": dict(file="tucson.glb", paint=["CarPaint_AO_1", "door_paint"], target=150000,
                    mats={"rubber_doord": "car_trim"}),
-    "palisade": dict(file="palisade.glb", flip=True, paint=["material-DDP4J"], target=150000),
     # G80 은 재질 이름이 내용과 맞지 않아 자리와 색을 보고 정했다 (차체, 유리와 지붕, 휠, 캘리퍼, 디스크, 전조등)
     "g80": dict(file="g80.glb", paint=["rockit3d_material_glass_painted_ral5"], target=150000,
                 mats={"rockit3d_material_glass_painted_ral1": "car_gloss_black", "rouge": "car_satin", "M07_Charcoal_Gleam": "car_satin",
