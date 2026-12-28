@@ -1,6 +1,6 @@
 """밖에서 구해 온 차량 모델. import_cars.py 가 바꿔 둔 SourceArt/Imported/<이름>.npz 를 읽어 야적장용 에셋으로 만든다.
 
-에셋 이름은 <이름>_yard 이고, 어느 공장 차가 어느 에셋을 쓰는지는 Tools/layout/yard.py 의 FACTORIES 가 정한다.
+에셋 이름은 <이름>_yard 이고, 어느 차종이 어느 에셋을 쓰는지는 Content/Data/car_models.json 이 정한다.
 출처와 라이선스는 docs/vehicle-models.md 에 있다.
 """
 import json
@@ -13,7 +13,7 @@ from asset import Asset
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.abspath(os.path.join(HERE, "..", "..", "SourceArt", "Imported"))
-NAMES = ["ioniq5", "gv80", "tucson", "palisade", "g80"]
+NAMES = ["ioniq5", "tucson", "g80"]
 
 
 def load(name):
